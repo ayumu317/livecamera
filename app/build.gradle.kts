@@ -11,16 +11,6 @@ val localProperties = Properties().apply {
     }
 }
 
-fun buildConfigBoolean(name: String, defaultValue: Boolean = false): Boolean {
-    val value = (project.findProperty(name) as String?)
-        ?: localProperties.getProperty(name)
-        ?: return defaultValue
-    return value.equals("true", ignoreCase = true)
-            || value == "1"
-            || value.equals("yes", ignoreCase = true)
-            || value.equals("on", ignoreCase = true)
-}
-
 fun buildConfigString(name: String, defaultValue: String = ""): String {
     val value = (project.findProperty(name) as String?)
         ?: localProperties.getProperty(name)
@@ -46,19 +36,18 @@ android {
         versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "ARK_API_KEY", "\"${buildConfigString("ARK_API_KEY")}\"")
-        buildConfigField("String", "DOUBAO_MODEL_ID", "\"${buildConfigString("DOUBAO_MODEL_ID")}\"")
-        buildConfigField("String", "DOUBAO_RESPONSES_URL", "\"${buildConfigString("DOUBAO_RESPONSES_URL")}\"")
-        buildConfigField("String", "DOUBAO_BASE_URL", "\"${buildConfigString("DOUBAO_BASE_URL")}\"")
-        buildConfigField("String", "DOUBAO_API_KEY", "\"${buildConfigString("DOUBAO_API_KEY")}\"")
-        buildConfigField("String", "DOUBAO_MODEL", "\"${buildConfigString("DOUBAO_MODEL")}\"")
-        buildConfigField("String", "NGROK_BASE_URL", "\"${buildConfigString("NGROK_BASE_URL")}\"")
-        buildConfigField("String", "MANAGEMENT_BASE_URL", "\"${buildConfigString("MANAGEMENT_BASE_URL", "https://backend-production-d4a53.up.railway.app")}\"")
-        buildConfigField("String", "SERPAPI_KEY", "\"${buildConfigString("SERPAPI_KEY")}\"")
+        val sitesBaseUrl = buildConfigString(
+            "SITES_BASE_URL",
+            "https://livecamera-lbs-services.aym317.chatgpt.site"
+        )
+        val doubaoModelId = buildConfigString(
+            "DOUBAO_MODEL_ID",
+            "doubao-seed-2-0-lite-260428"
+        )
+        buildConfigField("String", "SITES_BASE_URL", "\"$sitesBaseUrl\"")
+        buildConfigField("String", "MANAGEMENT_BASE_URL", "\"$sitesBaseUrl\"")
+        buildConfigField("String", "DOUBAO_MODEL_ID", "\"$doubaoModelId\"")
         buildConfigField("String", "TENCENT_MAP_SDK_KEY", "\"${buildConfigString("TENCENT_MAP_SDK_KEY")}\"")
-        buildConfigField("String", "SERPAPI_COST_CNY_PER_SEARCH", "\"${buildConfigString("SERPAPI_COST_CNY_PER_SEARCH")}\"")
-        buildConfigField("String", "TENCENT_LOCATION_COST_CNY_PER_CALL", "\"${buildConfigString("TENCENT_LOCATION_COST_CNY_PER_CALL")}\"")
-        buildConfigField("String", "LOCATION_GATEWAY_COST_CNY_PER_CALL", "\"${buildConfigString("LOCATION_GATEWAY_COST_CNY_PER_CALL")}\"")
         manifestPlaceholders["TencentMapSDK_KEY"] = buildConfigString("TENCENT_MAP_SDK_KEY")
     }
 
@@ -104,17 +93,4 @@ dependencies {
     testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.ext.junit)
     androidTestImplementation(libs.espresso.core)
-}
-
-val startNgrok by tasks.registering(Exec::class) {
-    group = "application"
-    description = "Ensure an HTTPS ngrok tunnel is available before building the Android app."
-    workingDir = rootProject.projectDir
-    commandLine("node", rootProject.file("scripts/start-ngrok.js").absolutePath)
-}
-
-tasks.matching { it.name == "preBuild" }.configureEach {
-    if (buildConfigBoolean("ENABLE_NGROK_PREBUILD", false)) {
-        dependsOn(startNgrok)
-    }
 }

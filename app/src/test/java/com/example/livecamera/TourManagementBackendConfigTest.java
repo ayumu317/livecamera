@@ -9,7 +9,7 @@ import org.junit.Test;
 public class TourManagementBackendConfigTest {
 
     @Test
-    public void blankValuesResolveToPublicRailwayBackend() {
+    public void blankValuesResolveToConfiguredSitesDefault() {
         assertEquals(
                 TourManagementBackendConfig.DEFAULT_PUBLIC_BASE_URL,
                 TourManagementBackendConfig.resolveBaseUrl("", "")
@@ -17,14 +17,13 @@ public class TourManagementBackendConfigTest {
     }
 
     @Test
-    public void legacyLocalDefaultsResolveToPublicRailwayBackend() {
+    public void localHttpOverrideRemainsAvailableForDebugBuilds() {
         assertEquals(
-                TourManagementBackendConfig.DEFAULT_PUBLIC_BASE_URL,
-                TourManagementBackendConfig.resolveBaseUrl("", "http://192.168.100.185:5000")
-        );
-        assertEquals(
-                TourManagementBackendConfig.DEFAULT_PUBLIC_BASE_URL,
-                TourManagementBackendConfig.resolveBaseUrl("", "http://10.18.117.136:5000")
+                "http://127.0.0.1:8787",
+                TourManagementBackendConfig.resolveBaseUrl(
+                        "http://127.0.0.1:8787/",
+                        "https://sites.example.com"
+                )
         );
     }
 
@@ -50,5 +49,13 @@ public class TourManagementBackendConfigTest {
         assertTrue(TourManagementBackendConfig.isValidHttpUrl("http://127.0.0.1:5000"));
         assertFalse(TourManagementBackendConfig.isValidHttpUrl("ftp://backend.example.com"));
         assertFalse(TourManagementBackendConfig.isValidHttpUrl("backend.example.com"));
+    }
+
+    @Test
+    public void shortLabelExplainsMissingSitesConfiguration() {
+        assertEquals(
+                "Sites 服务未配置",
+                TourManagementBackendConfig.shortLabel("")
+        );
     }
 }

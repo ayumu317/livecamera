@@ -1,13 +1,13 @@
 package com.example.livecamera;
 
-import android.util.Log;
+import android.content.Context;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
@@ -21,13 +21,28 @@ import okhttp3.ResponseBody;
 
 public class SerpApiClient {
 
-    private static final String DEBUG_TAG = "TOUR_DEBUG";
-    private static final String SERP_API_BASE_URL = "https://serpapi.com/search.json";
+    private static final String IMAGE_SEARCH_PATH = "api/app/metadata/serpapi/image";
 
     private final OkHttpClient okHttpClient;
+    @Nullable
+    private final SitesApiSupport sitesApiSupport;
+    @Nullable
+    private volatile String lastUsageEventId;
 
+    /**
+     * Kept for unit-test/source compatibility. Network calls require the Context constructor.
+     */
     public SerpApiClient() {
-        okHttpClient = new OkHttpClient.Builder()
+        this((SitesApiSupport) null);
+    }
+
+    public SerpApiClient(@NonNull Context context) {
+        this(new SitesApiSupport(context));
+    }
+
+    SerpApiClient(@Nullable SitesApiSupport sitesApiSupport) {
+        this.sitesApiSupport = sitesApiSupport;
+        this.okHttpClient = new OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
@@ -40,49 +55,51 @@ public class SerpApiClient {
         void onFailure(Exception e);
     }
 
+    @Nullable
+    public String getLastUsageEventId() {
+        return lastUsageEventId;
+    }
+
     public void fetchFallbackImage(String animeName, String locationName, Callback callback) {
         fetchImageByQuery(buildQuery(animeName, locationName), callback);
     }
 
     public void fetchImageByQuery(String query, Callback callback) {
+        lastUsageEventId = null;
         if (callback == null) {
             return;
         }
-        String apiKey = BuildConfig.SERPAPI_KEY;
-        if (isBlank(apiKey)) {
-            callback.onFailure(new IllegalStateException("请先在 local.properties 中配置 SERPAPI_KEY"));
-            return;
-        }
-
-        HttpUrl baseUrl = HttpUrl.parse(SERP_API_BASE_URL);
-        if (baseUrl == null) {
-            callback.onFailure(new IllegalStateException("SerpApi 地址配置错误"));
-            return;
-        }
-
         String safeQuery = query == null ? "" : query.trim();
         if (isBlank(safeQuery)) {
             callback.onFailure(new IllegalArgumentException("SerpApi 搜图关键词为空"));
             return;
         }
-        HttpUrl url = baseUrl.newBuilder()
-                .addQueryParameter("engine", "google_images")
-                .addQueryParameter("q", safeQuery)
-                .addQueryParameter("api_key", apiKey)
-                .build();
+        if (sitesApiSupport == null) {
+            callback.onFailure(new IllegalStateException(
+                    "SerpApiClient 需要 Context 才能访问 Sites 图片搜索网关"
+            ));
+            return;
+        }
 
-        Log.d(DEBUG_TAG, "SerpApi 搜图关键词: " + safeQuery);
+        final HttpUrl requestUrl;
+        try {
+            requestUrl = sitesApiSupport.addIdentity(
+                            sitesApiSupport.newUrlBuilder(IMAGE_SEARCH_PATH)
+                    )
+                    .addQueryParameter("query", safeQuery)
+                    .build();
+        } catch (Exception exception) {
+            callback.onFailure(exception);
+            return;
+        }
 
-        Request request = new Request.Builder()
-                .url(url)
+        Request request = sitesApiSupport.newRequestBuilder(requestUrl)
                 .get()
                 .build();
-
         okHttpClient.newCall(request).enqueue(new okhttp3.Callback() {
             @Override
-            public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                Log.e(DEBUG_TAG, "SerpApi 搜图请求失败", e);
-                callback.onFailure(new IOException("全网搜图失败: " + safeMessage(e, "网络异常"), e));
+            public void onFailure(@NonNull Call call, @NonNull IOException exception) {
+                callback.onFailure(new IOException("全网搜图失败，请检查网络后重试", exception));
             }
 
             @Override
@@ -90,31 +107,47 @@ public class SerpApiClient {
                 try (ResponseBody responseBody = response.body()) {
                     String body = responseBody != null ? responseBody.string() : "";
                     if (!response.isSuccessful()) {
-                        callback.onFailure(new IOException("SerpApi 请求失败（HTTP " + response.code() + "）"));
+                        callback.onFailure(SitesApiSupport.httpError(response.code(), body));
                         return;
                     }
-                    if (body.trim().isEmpty()) {
-                        callback.onFailure(new IOException("SerpApi 返回为空"));
-                        return;
+                    try {
+                        ImageSearchResult result = parseGatewayResult(body);
+                        if (isBlank(result.imageUrl)) {
+                            callback.onFailure(new IOException("全网未搜到可用参考图"));
+                            return;
+                        }
+                        lastUsageEventId = result.usageEventId;
+                        callback.onSuccess(result.imageUrl);
+                    } catch (Exception exception) {
+                        callback.onFailure(exception);
                     }
-                    String imageUrl = parseImageUrl(body);
-                    if (isBlank(imageUrl)) {
-                        callback.onFailure(new IOException("全网未搜到可用参考图"));
-                        return;
-                    }
-                    callback.onSuccess(imageUrl);
                 }
             }
         });
     }
 
-    private String parseImageUrl(String body) {
-        JsonObject rootObject = JsonParser.parseString(body).getAsJsonObject();
-        if (!rootObject.has("images_results") || !rootObject.get("images_results").isJsonArray()) {
+    @NonNull
+    static ImageSearchResult parseGatewayResult(@Nullable String body) throws IOException {
+        JsonElement data = SitesApiSupport.unwrapDataElement(body);
+        if (data == null || !data.isJsonObject()) {
+            throw new IOException("Sites 图片搜索响应格式错误");
+        }
+        JsonObject object = data.getAsJsonObject();
+        String imageUrl = getString(object, "image_url");
+        if (isBlank(imageUrl)) {
+            imageUrl = parseLegacyImageUrl(object);
+        }
+        return new ImageSearchResult(imageUrl, extractUsageEventId(object));
+    }
+
+    @NonNull
+    private static String parseLegacyImageUrl(@NonNull JsonObject rootObject) {
+        if (!rootObject.has("images_results")
+                || !rootObject.get("images_results").isJsonArray()) {
             return "";
         }
         JsonArray imagesResults = rootObject.getAsJsonArray("images_results");
-        if (imagesResults.size() == 0) {
+        if (imagesResults.isEmpty()) {
             return "";
         }
         JsonElement firstItem = imagesResults.get(0);
@@ -123,20 +156,35 @@ public class SerpApiClient {
         }
         JsonObject imageObject = firstItem.getAsJsonObject();
         String original = getString(imageObject, "original");
-        if (!isBlank(original)) {
-            return original;
-        }
-        return getString(imageObject, "thumbnail");
+        return !isBlank(original) ? original : getString(imageObject, "thumbnail");
     }
 
+    @Nullable
+    private static String extractUsageEventId(@NonNull JsonObject object) {
+        String direct = getString(object, "usage_event_id");
+        if (!isBlank(direct)) {
+            return direct;
+        }
+        if (!object.has("usage") || !object.get("usage").isJsonObject()) {
+            return null;
+        }
+        String nested = getString(object.getAsJsonObject("usage"), "usage_event_id");
+        return isBlank(nested) ? null : nested;
+    }
+
+    @NonNull
     private String buildQuery(String animeName, String locationName) {
         String safeAnimeName = animeName == null ? "" : animeName.trim();
         String safeLocationName = locationName == null ? "" : locationName.trim();
         return (safeAnimeName + " " + safeLocationName + " 聖地巡礼").trim();
     }
 
-    private String getString(JsonObject jsonObject, String key) {
-        if (jsonObject == null || key == null || !jsonObject.has(key) || jsonObject.get(key).isJsonNull()) {
+    @NonNull
+    private static String getString(@Nullable JsonObject jsonObject, @Nullable String key) {
+        if (jsonObject == null
+                || key == null
+                || !jsonObject.has(key)
+                || jsonObject.get(key).isJsonNull()) {
             return "";
         }
         try {
@@ -146,12 +194,18 @@ public class SerpApiClient {
         }
     }
 
-    private String safeMessage(Exception exception, String fallback) {
-        String message = exception.getMessage();
-        return isBlank(message) ? fallback : message;
+    private static boolean isBlank(@Nullable String value) {
+        return value == null || value.trim().isEmpty();
     }
 
-    private boolean isBlank(String value) {
-        return value == null || value.trim().isEmpty();
+    static final class ImageSearchResult {
+        final String imageUrl;
+        @Nullable
+        final String usageEventId;
+
+        ImageSearchResult(@Nullable String imageUrl, @Nullable String usageEventId) {
+            this.imageUrl = imageUrl == null ? "" : imageUrl;
+            this.usageEventId = usageEventId;
+        }
     }
 }

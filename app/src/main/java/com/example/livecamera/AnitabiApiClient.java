@@ -1,8 +1,10 @@
 package com.example.livecamera;
 
+import android.content.Context;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
@@ -20,45 +22,37 @@ import java.util.regex.Pattern;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.HttpUrl;
-import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
-import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 public class AnitabiApiClient {
 
     private static final String TAG = "AnitabiApiClient";
-    private static final String ANITABI_BASE_URL = "https://api.anitabi.cn/";
-    private static final String BANGUMI_SEARCH_BASE_URL = "https://api.bgm.tv/search/subject/";
-    private static final String BANGUMI_V0_SEARCH_BASE_URL = "https://api.bgm.tv/v0/search/subjects";
-    private static final String BANGUMI_SUBJECT_BASE_URL = "https://api.bgm.tv/v0/subjects/";
-    private static final String BANGUMI_USER_AGENT =
-            "ayumu317/LiveCamera-LBS/2.0 (Android) (https://github.com/ayumu317/livecamera)";
     private static final int MIN_BANGUMI_SEARCH_SCORE = 20;
-    private static final int BANGUMI_CONNECT_TIMEOUT_SECONDS = 5;
-    private static final int BANGUMI_READ_TIMEOUT_SECONDS = 6;
-    private static final int BANGUMI_CALL_TIMEOUT_SECONDS = 8;
-    private static final MediaType JSON_MEDIA_TYPE = MediaType.parse("application/json; charset=utf-8");
     private static final Pattern LABEL_PREFIX_PATTERN =
             Pattern.compile("^(动漫名称|动画名称|作品名称|番剧名称)\\s*[：:]\\s*");
 
     private final OkHttpClient okHttpClient;
-    private final OkHttpClient bangumiHttpClient;
     private final Gson gson;
+    @Nullable
+    private final SitesApiSupport sitesApiSupport;
 
     public AnitabiApiClient() {
+        this((SitesApiSupport) null);
+    }
+
+    public AnitabiApiClient(@NonNull Context context) {
+        this(new SitesApiSupport(context));
+    }
+
+    AnitabiApiClient(@Nullable SitesApiSupport sitesApiSupport) {
+        this.sitesApiSupport = sitesApiSupport;
         this.okHttpClient = new OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
-                .build();
-        this.bangumiHttpClient = okHttpClient.newBuilder()
-                .connectTimeout(BANGUMI_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .readTimeout(BANGUMI_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .writeTimeout(BANGUMI_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .callTimeout(BANGUMI_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .build();
         this.gson = new Gson();
     }
@@ -78,15 +72,15 @@ public class AnitabiApiClient {
             return;
         }
 
-        HttpUrl url = HttpUrl.parse(ANITABI_BASE_URL)
-                .newBuilder()
-                .addPathSegment("bangumi")
-                .addPathSegment(String.valueOf(subjectId))
-                .addPathSegment("lite")
-                .build();
+        HttpUrl url = buildSitesUrl(
+                "api/app/metadata/anitabi/" + subjectId + "/lite",
+                callback
+        );
+        if (url == null) {
+            return;
+        }
 
-        Request request = new Request.Builder()
-                .url(url)
+        Request request = sitesApiSupport.newRequestBuilder(url)
                 .get()
                 .build();
 
@@ -115,18 +109,18 @@ public class AnitabiApiClient {
             return;
         }
 
-        HttpUrl.Builder urlBuilder = HttpUrl.parse(ANITABI_BASE_URL)
-                .newBuilder()
-                .addPathSegment("bangumi")
-                .addPathSegment(String.valueOf(subjectId))
-                .addPathSegment("points")
-                .addPathSegment("detail");
+        HttpUrl.Builder urlBuilder = buildSitesUrlBuilder(
+                "api/app/metadata/anitabi/" + subjectId + "/points",
+                callback
+        );
+        if (urlBuilder == null) {
+            return;
+        }
         if (haveImage) {
-            urlBuilder.addQueryParameter("haveImage", "true");
+            urlBuilder.addQueryParameter("have_image", "true");
         }
 
-        Request request = new Request.Builder()
-                .url(urlBuilder.build())
+        Request request = sitesApiSupport.newRequestBuilder(urlBuilder.build())
                 .get()
                 .build();
 
@@ -148,23 +142,19 @@ public class AnitabiApiClient {
             return;
         }
         if (subjectId <= 0) {
-            callback.onFailure(new IllegalArgumentException("subjectId 蹇呴』澶т簬 0"));
+            callback.onFailure(new IllegalArgumentException("subjectId 必须大于 0"));
             return;
         }
 
-        HttpUrl baseUrl = HttpUrl.parse(BANGUMI_SUBJECT_BASE_URL);
-        if (baseUrl == null) {
-            callback.onFailure(new IOException("Bangumi subject 鍦板潃閰嶇疆閿欒"));
+        HttpUrl url = buildSitesUrl(
+                "api/app/metadata/bangumi/subject/" + subjectId,
+                callback
+        );
+        if (url == null) {
             return;
         }
 
-        HttpUrl url = baseUrl.newBuilder()
-                .addPathSegment(String.valueOf(subjectId))
-                .build();
-
-        Request request = new Request.Builder()
-                .url(url)
-                .header("User-Agent", BANGUMI_USER_AGENT)
+        Request request = sitesApiSupport.newRequestBuilder(url)
                 .get()
                 .build();
 
@@ -173,7 +163,7 @@ public class AnitabiApiClient {
             public BangumiSubjectInfo parse(String responseBody) throws Exception {
                 BangumiSubjectInfo response = gson.fromJson(responseBody, BangumiSubjectInfo.class);
                 if (response == null) {
-                    throw new IOException("Bangumi subject 杩斿洖涓虹┖");
+                    throw new IOException("Bangumi subject 返回为空");
                 }
                 return response;
             }
@@ -181,27 +171,11 @@ public class AnitabiApiClient {
     }
 
     public void searchSubjectIdByName(String keyword, ApiCallback<Integer> callback) {
-        searchSubjectIdByName(keyword, true, callback);
+        searchBangumiV0SubjectIdByName(keyword, callback);
     }
 
     public void searchBangumiSubjectIdByName(String keyword, ApiCallback<Integer> callback) {
-        if (callback == null) {
-            return;
-        }
-        searchBangumiV0SubjectIdByName(keyword, new ApiCallback<Integer>() {
-            @Override
-            public void onSuccess(Integer data) {
-                callback.onSuccess(data);
-            }
-
-            @Override
-            public void onFailure(Exception e) {
-                Log.d(TAG, "Bangumi v0 search unavailable: keyword=" + normalizeKeyword(keyword)
-                        + ", reason=" + safeMessage(e, "unknown")
-                        + "; trying legacy search");
-                searchSubjectIdByName(keyword, false, callback);
-            }
-        });
+        searchBangumiV0SubjectIdByName(keyword, callback);
     }
 
     public void searchBangumiWorkInfoByName(String keyword, ApiCallback<BangumiLiteResponse> callback) {
@@ -250,54 +224,6 @@ public class AnitabiApiClient {
         });
     }
 
-    private void searchSubjectIdByName(String keyword, boolean requireAnitabiAvailable, ApiCallback<Integer> callback) {
-        if (callback == null) {
-            return;
-        }
-
-        String normalizedKeyword = normalizeKeyword(keyword);
-        if (isBlank(normalizedKeyword)) {
-            callback.onFailure(new IllegalArgumentException("搜索关键词不能为空"));
-            return;
-        }
-
-        HttpUrl baseUrl = HttpUrl.parse(BANGUMI_SEARCH_BASE_URL);
-        if (baseUrl == null) {
-            callback.onFailure(new IOException("Bangumi 搜索地址配置错误"));
-            return;
-        }
-
-        HttpUrl url = baseUrl.newBuilder()
-                .addPathSegment(normalizedKeyword)
-                .addQueryParameter("type", "2")
-                .build();
-
-        Request request = new Request.Builder()
-                .url(url)
-                .header("User-Agent", BANGUMI_USER_AGENT)
-                .get()
-                .build();
-
-        executeRequest(request, BangumiSearchResponse.class, new ResponseParser<Integer>() {
-            @Override
-            public Integer parse(String responseBody) throws Exception {
-                BangumiSearchResponse response = gson.fromJson(responseBody, BangumiSearchResponse.class);
-                if (response == null || response.getList() == null || response.getList().isEmpty()) {
-                    throw new IOException("未找到对应 Bangumi subjectId");
-                }
-                Integer subjectId = requireAnitabiAvailable
-                        ? findFirstAnitabiAvailableSubjectId(response.getList())
-                        : findBestBangumiSubjectId(response.getList(), normalizedKeyword);
-                if (subjectId == null || subjectId <= 0) {
-                    throw new IOException(requireAnitabiAvailable
-                            ? "Bangumi 已找到作品，但 Anitabi 暂未收录对应巡礼条目"
-                            : "未找到可用 Bangumi subjectId");
-                }
-                return subjectId;
-            }
-        }, callback);
-    }
-
     private void searchBangumiV0SubjectIdByName(String keyword, ApiCallback<Integer> callback) {
         if (callback == null) {
             return;
@@ -307,30 +233,20 @@ public class AnitabiApiClient {
             callback.onFailure(new IllegalArgumentException("搜索关键词不能为空"));
             return;
         }
-        HttpUrl baseUrl = HttpUrl.parse(BANGUMI_V0_SEARCH_BASE_URL);
-        if (baseUrl == null) {
-            callback.onFailure(new IOException("Bangumi v0 搜索地址配置错误"));
+        HttpUrl.Builder urlBuilder = buildSitesUrlBuilder(
+                "api/app/metadata/bangumi/search",
+                callback
+        );
+        if (urlBuilder == null) {
             return;
         }
-        HttpUrl url = baseUrl.newBuilder()
+        HttpUrl url = urlBuilder
+                .addQueryParameter("keyword", normalizedKeyword)
                 .addQueryParameter("limit", "20")
-                .addQueryParameter("offset", "0")
                 .build();
 
-        JsonObject filterObject = new JsonObject();
-        com.google.gson.JsonArray typeArray = new com.google.gson.JsonArray();
-        typeArray.add(2);
-        filterObject.add("type", typeArray);
-
-        JsonObject requestObject = new JsonObject();
-        requestObject.addProperty("keyword", normalizedKeyword);
-        requestObject.add("filter", filterObject);
-
-        RequestBody body = RequestBody.create(requestObject.toString(), JSON_MEDIA_TYPE);
-        Request request = new Request.Builder()
-                .url(url)
-                .header("User-Agent", BANGUMI_USER_AGENT)
-                .post(body)
+        Request request = sitesApiSupport.newRequestBuilder(url)
+                .get()
                 .build();
 
         executeRequest(request, BangumiV0SearchResponse.class, new ResponseParser<Integer>() {
@@ -365,7 +281,7 @@ public class AnitabiApiClient {
             ResponseParser<T> parser,
             ApiCallback<T> callback
     ) {
-        getHttpClientForRequest(request).newCall(request).enqueue(new Callback() {
+        okHttpClient.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 callback.onFailure(new IOException("网络请求失败: " + safeMessage(e, "请检查网络后重试"), e));
@@ -385,7 +301,7 @@ public class AnitabiApiClient {
                     }
 
                     try {
-                        T data = parser.parse(body);
+                        T data = parser.parse(SitesApiSupport.unwrapData(body));
                         if (data == null) {
                             callback.onFailure(new IOException("接口解析结果为空"));
                             return;
@@ -399,10 +315,32 @@ public class AnitabiApiClient {
         });
     }
 
-    private OkHttpClient getHttpClientForRequest(Request request) {
-        HttpUrl url = request != null ? request.url() : null;
-        String host = url != null ? url.host() : "";
-        return "api.bgm.tv".equalsIgnoreCase(host) ? bangumiHttpClient : okHttpClient;
+    @Nullable
+    private <T> HttpUrl buildSitesUrl(
+            @NonNull String path,
+            @NonNull ApiCallback<T> callback
+    ) {
+        HttpUrl.Builder builder = buildSitesUrlBuilder(path, callback);
+        return builder != null ? builder.build() : null;
+    }
+
+    @Nullable
+    private <T> HttpUrl.Builder buildSitesUrlBuilder(
+            @NonNull String path,
+            @NonNull ApiCallback<T> callback
+    ) {
+        if (sitesApiSupport == null) {
+            callback.onFailure(new IllegalStateException(
+                    "AnitabiApiClient 需要 Context 才能访问 Sites 元数据网关"
+            ));
+            return null;
+        }
+        try {
+            return sitesApiSupport.addIdentity(sitesApiSupport.newUrlBuilder(path));
+        } catch (Exception exception) {
+            callback.onFailure(exception);
+            return null;
+        }
     }
 
     private Exception asException(Type type, Exception exception) {
@@ -477,25 +415,6 @@ public class AnitabiApiClient {
 
     private static boolean isBlankValue(String value) {
         return value == null || value.trim().isEmpty();
-    }
-
-    private Integer findFirstAnitabiAvailableSubjectId(List<BangumiSearchItem> items) {
-        if (items == null || items.isEmpty()) {
-            return null;
-        }
-
-        int maxCandidates = Math.min(items.size(), 10);
-        for (int i = 0; i < maxCandidates; i++) {
-            BangumiSearchItem item = items.get(i);
-            int subjectId = item != null ? parseIntSafely(item.getId()) : 0;
-            if (subjectId <= 0) {
-                continue;
-            }
-            if (isAnitabiSubjectAvailable(subjectId)) {
-                return subjectId;
-            }
-        }
-        return null;
     }
 
     private Integer findBestBangumiSubjectId(List<BangumiSearchItem> items, String keyword) {
@@ -651,30 +570,6 @@ public class AnitabiApiClient {
 
     private boolean isTvSeriesItem(BangumiSearchItem item) {
         return item != null && !isBlank(item.getPlatform()) && "TV".equalsIgnoreCase(item.getPlatform());
-    }
-
-    private boolean isAnitabiSubjectAvailable(int subjectId) {
-        HttpUrl url = HttpUrl.parse(ANITABI_BASE_URL)
-                .newBuilder()
-                .addPathSegment("bangumi")
-                .addPathSegment(String.valueOf(subjectId))
-                .addPathSegment("lite")
-                .build();
-
-        Request request = new Request.Builder()
-                .url(url)
-                .get()
-                .build();
-
-        try (Response response = okHttpClient.newCall(request).execute()) {
-            if (!response.isSuccessful()) {
-                return false;
-            }
-            ResponseBody body = response.body();
-            return body != null && !isBlank(body.string());
-        } catch (Exception ignored) {
-            return false;
-        }
     }
 
     private interface ResponseParser<T> {

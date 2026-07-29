@@ -238,6 +238,8 @@ public class MainActivity extends AppCompatActivity {
     private Integer lastManagementRecognitionId;
     private String lastManagementSupplementText;
     private DoubaoVisionClient.UsageStats lastDoubaoUsageStats;
+    private String lastDoubaoUsageEventId;
+    private final Set<String> currentUsageEventIds = new HashSet<>();
     private String lastManualCorrectedAnimeName;
     private String lastManualCorrectedLocationName;
     private String lastCorrectionSyncStatus;
@@ -394,11 +396,11 @@ public class MainActivity extends AppCompatActivity {
         registerBackHandling();
         loadAppSettings();
         initActivityResultLaunchers();
-        doubaoVisionClient = new DoubaoVisionClient();
-        anitabiApiClient = new AnitabiApiClient();
-        serpApiClient = new SerpApiClient();
+        doubaoVisionClient = new DoubaoVisionClient(this);
+        anitabiApiClient = new AnitabiApiClient(this);
+        serpApiClient = new SerpApiClient(this);
         tencentLocationHelper = new TencentLocationHelper(this);
-        locationSearchClient = new LocationSearchClient();
+        locationSearchClient = new LocationSearchClient(this);
         tourInfoApiClient = TourManagementBackendConfig.newClient(this);
         tourAuthSession = new TourAuthSession(this);
         trialAccessManager = new TrialAccessManager(this);
@@ -1724,6 +1726,7 @@ public class MainActivity extends AppCompatActivity {
                     if (isStaleSearch(searchGeneration)) {
                         return;
                     }
+                    captureUsageEventId(locationSearchClient.getLastUsageEventId());
                     applyGatewayLocationResult(parsedResult, locationResult);
                     if (parsedResult.isDomestic) {
                         renderDomesticTravelResult(parsedResult, true);
@@ -2841,6 +2844,7 @@ public class MainActivity extends AppCompatActivity {
                                 + ", stale=" + isStaleSearch(searchGeneration));
                         return;
                     }
+                    captureUsageEventId(serpApiClient.getLastUsageEventId());
                     boolean showedWorkCover = showWorkCoverImage(imageUrl);
                     boolean showedReferenceImage = showWorkImageIfPresent(imageUrl);
                     Log.d(DEBUG_TAG, "work cover fallback result: displayAnimeName=" + animeName
@@ -3472,6 +3476,7 @@ public class MainActivity extends AppCompatActivity {
                     if (isStaleSearch(searchGeneration)) {
                         return;
                     }
+                    captureUsageEventId(serpApiClient.getLastUsageEventId());
                     updateLoadingState(false);
                     renderWebSearchFallback(animeName, locationName, description, imageUrl);
                 });
@@ -6265,7 +6270,7 @@ public class MainActivity extends AppCompatActivity {
                 .put("recognition_mode", recognitionMode != null
                         ? recognitionMode.name().toLowerCase(Locale.ROOT)
                         : "auto")
-                .put("ai_model", chooseFirstNonBlank(BuildConfig.DOUBAO_MODEL_ID, BuildConfig.DOUBAO_MODEL, "doubao"))
+                .put("ai_model", chooseFirstNonBlank(BuildConfig.DOUBAO_MODEL_ID, "doubao"))
                 .put("recognized_theme", chooseFirstNonBlank(
                         animeName,
                         lastParsedResult != null ? lastParsedResult.animeTitle : null
@@ -6279,8 +6284,8 @@ public class MainActivity extends AppCompatActivity {
                 .put("description", description)
                 .put("user_confirmed", true)
                 .put("status", "saved");
+        addUsageEventIds(payload);
         addDoubaoUsagePayload(payload);
-        addExternalApiUsagePayload(payload);
         Log.d(DEBUG_TAG, "management record create start: anime=" + animeName
                 + ", location=" + locationName
                 + ", mode=" + (recognitionMode != null ? recognitionMode.name() : "null")
@@ -6517,10 +6522,6 @@ public class MainActivity extends AppCompatActivity {
         if (trialAccessManager == null) {
             trialAccessManager = new TrialAccessManager(this);
         }
-        if (!trialAccessManager.hasRecognitionQuota()) {
-            showTrialLimitDialog();
-            return;
-        }
         if (tourInfoApiClient == null) {
             showToast("试用额度暂时无法校验，请登录或稍后重试");
             return;
@@ -6531,7 +6532,7 @@ public class MainActivity extends AppCompatActivity {
         }
         showToast("正在校验免费试用额度");
         String deviceId = trialAccessManager.getDeviceId();
-        tourInfoApiClient.consumeTrial(
+        tourInfoApiClient.getTrialStatus(
                 deviceId,
                 TrialAccessManager.FEATURE_RECOGNITION,
                 getCurrentManagementAuthToken(),
@@ -6544,10 +6545,8 @@ public class MainActivity extends AppCompatActivity {
                                 showTrialLimitDialog();
                                 return;
                             }
-                            TrialAccessManager.TrialSnapshot snapshot = trialAccessManager.markRecognitionConsumed();
-                            Log.d(DEBUG_TAG, "anonymous trial consumed, remaining=" + snapshot.getRemaining());
-                            if (snapshot.getRemaining() > 0) {
-                                showToast("今日免费试用剩余 " + snapshot.getRemaining() + " 次");
+                            if (data.getRemaining() != null && data.getRemaining() > 0) {
+                                showToast("今日免费试用剩余 " + data.getRemaining() + " 次");
                             }
                             onAllowed.run();
                         });
@@ -6597,6 +6596,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void cacheDoubaoUsage(@Nullable DoubaoVisionClient.RecognitionResponse response) {
         lastDoubaoUsageStats = response == null ? null : response.usageStats;
+        lastDoubaoUsageEventId = response == null ? null : response.usageEventId;
+        captureUsageEventId(lastDoubaoUsageEventId);
+        if (response != null
+                && (tourAuthSession == null || !tourAuthSession.isLoggedIn())
+                && trialAccessManager != null) {
+            TrialAccessManager.TrialSnapshot snapshot = trialAccessManager.markRecognitionConsumed();
+            Log.d(DEBUG_TAG, "anonymous trial mirrored locally, remaining=" + snapshot.getRemaining());
+        }
         if (lastDoubaoUsageStats == null || !lastDoubaoUsageStats.hasUsage()) {
             Log.d(DEBUG_TAG, "doubao usage missing in response");
             return;
@@ -6611,6 +6618,11 @@ public class MainActivity extends AppCompatActivity {
         if (payload == null) {
             return;
         }
+        if (!isBlank(lastDoubaoUsageEventId)) {
+            payload.put("usage_available", true);
+            Log.d(DEBUG_TAG, "management usage linked by Sites usage event");
+            return;
+        }
         boolean hasProviderUsage = lastDoubaoUsageStats != null && lastDoubaoUsageStats.hasUsage();
         if (!hasProviderUsage) {
             payload.put("usage_available", false);
@@ -6619,8 +6631,8 @@ public class MainActivity extends AppCompatActivity {
         }
         payload.put("service_provider", "doubao")
                 .put("service_type", "vision_recognition")
-                .put("endpoint", BuildConfig.DOUBAO_RESPONSES_URL)
-                .put("model_id", chooseFirstNonBlank(BuildConfig.DOUBAO_MODEL_ID, BuildConfig.DOUBAO_MODEL))
+                .put("endpoint", TourManagementBackendConfig.resolveBaseUrl(this) + "/api/app/vision/identify")
+                .put("model_id", chooseFirstNonBlank(BuildConfig.DOUBAO_MODEL_ID, "doubao"))
                 .put("input_tokens", lastDoubaoUsageStats.inputTokens)
                 .put("output_tokens", lastDoubaoUsageStats.outputTokens)
                 .put("total_tokens", lastDoubaoUsageStats.totalTokens)
@@ -6633,6 +6645,20 @@ public class MainActivity extends AppCompatActivity {
                 + ", cachedInputTokens=" + lastDoubaoUsageStats.cachedInputTokens
                 + ", outputTokens=" + lastDoubaoUsageStats.outputTokens
                 + ", totalTokens=" + lastDoubaoUsageStats.totalTokens);
+    }
+
+    private void addUsageEventIds(@Nullable TourInfoApiClient.RecognitionRecordPayload payload) {
+        if (payload == null || currentUsageEventIds.isEmpty()) {
+            return;
+        }
+        payload.put("usage_event_ids", new ArrayList<>(currentUsageEventIds));
+        Log.d(DEBUG_TAG, "linking Sites usage events, count=" + currentUsageEventIds.size());
+    }
+
+    private void captureUsageEventId(@Nullable String usageEventId) {
+        if (!isBlank(usageEventId)) {
+            currentUsageEventIds.add(usageEventId.trim());
+        }
     }
 
     private void addExternalApiUsagePayload(TourInfoApiClient.RecognitionRecordPayload payload) {
@@ -6862,20 +6888,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private double calculateConfiguredExternalApiCostCny() {
-        return currentSerpApiSearchCount * parseBuildConfigDouble(BuildConfig.SERPAPI_COST_CNY_PER_SEARCH)
-                + currentTencentLocationCallCount * parseBuildConfigDouble(BuildConfig.TENCENT_LOCATION_COST_CNY_PER_CALL)
-                + currentLocationGatewayCallCount * parseBuildConfigDouble(BuildConfig.LOCATION_GATEWAY_COST_CNY_PER_CALL);
-    }
-
-    private double parseBuildConfigDouble(@Nullable String value) {
-        if (isBlank(value)) {
-            return 0d;
-        }
-        try {
-            return Double.parseDouble(value.trim());
-        } catch (Exception ignored) {
-            return 0d;
-        }
+        return 0d;
     }
     private DoubaoOfficialCost calculateDoubaoOfficialCost(DoubaoVisionClient.UsageStats usageStats) {
         int inputTokens = Math.max(0, usageStats.inputTokens);
@@ -7208,6 +7221,8 @@ public class MainActivity extends AppCompatActivity {
         currentTencentLocationCallCount = 0;
         currentLocationGatewayCallCount = 0;
         lastDoubaoUsageStats = null;
+        lastDoubaoUsageEventId = null;
+        currentUsageEventIds.clear();
     }
 
     private boolean isStaleSearch(int searchGeneration) {

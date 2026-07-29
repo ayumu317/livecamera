@@ -1,10 +1,12 @@
 package com.example.livecamera;
 
+import android.content.Context;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
@@ -18,11 +20,13 @@ import okhttp3.ResponseBody;
 
 public class LocationSearchClient {
 
-    public static final String BASE_URL = BuildConfig.NGROK_BASE_URL;
-
-    private static final String SEARCH_PATH = "api/location/search";
+    private static final String SEARCH_PATH = "api/app/location/search";
 
     private final OkHttpClient okHttpClient;
+    @Nullable
+    private final SitesApiSupport sitesApiSupport;
+    @Nullable
+    private volatile String lastUsageEventId;
 
     public interface Callback {
         void onSuccess(@NonNull LocationResult locationResult);
@@ -75,7 +79,19 @@ public class LocationSearchClient {
         }
     }
 
+    /**
+     * Kept for unit-test/source compatibility. Network calls require the Context constructor.
+     */
     public LocationSearchClient() {
+        this((SitesApiSupport) null);
+    }
+
+    public LocationSearchClient(@NonNull Context context) {
+        this(new SitesApiSupport(context));
+    }
+
+    LocationSearchClient(@Nullable SitesApiSupport sitesApiSupport) {
+        this.sitesApiSupport = sitesApiSupport;
         okHttpClient = new OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
@@ -83,7 +99,17 @@ public class LocationSearchClient {
                 .build();
     }
 
-    public void search(@Nullable String keyword, boolean isDomestic, @Nullable Callback callback) {
+    @Nullable
+    public String getLastUsageEventId() {
+        return lastUsageEventId;
+    }
+
+    public void search(
+            @Nullable String keyword,
+            boolean isDomestic,
+            @Nullable Callback callback
+    ) {
+        lastUsageEventId = null;
         if (callback == null) {
             return;
         }
@@ -91,33 +117,33 @@ public class LocationSearchClient {
             callback.onFailure(new IllegalArgumentException("地点关键词为空，无法调用定位网关"));
             return;
         }
-
-        if (isBlank(BASE_URL)) {
-            callback.onFailure(new IllegalStateException("NGROK_BASE_URL is missing. Run node scripts/start-ngrok.js before building the app."));
+        if (sitesApiSupport == null) {
+            callback.onFailure(new IllegalStateException(
+                    "LocationSearchClient 需要 Context 才能访问 Sites 地点网关"
+            ));
             return;
         }
 
-        HttpUrl baseHttpUrl = HttpUrl.parse(BASE_URL);
-        if (baseHttpUrl == null) {
-            callback.onFailure(new IllegalStateException("BASE_URL 配置不合法: " + BASE_URL));
+        final HttpUrl requestUrl;
+        try {
+            requestUrl = sitesApiSupport.addIdentity(
+                            sitesApiSupport.newUrlBuilder(SEARCH_PATH)
+                    )
+                    .addQueryParameter("keyword", keyword.trim())
+                    .addQueryParameter("isDomestic", String.valueOf(isDomestic))
+                    .build();
+        } catch (Exception exception) {
+            callback.onFailure(exception);
             return;
         }
 
-        HttpUrl requestUrl = baseHttpUrl.newBuilder()
-                .addPathSegments(SEARCH_PATH)
-                .addQueryParameter("keyword", keyword.trim())
-                .addQueryParameter("isDomestic", String.valueOf(isDomestic))
-                .build();
-
-        Request request = new Request.Builder()
-                .url(requestUrl)
+        Request request = sitesApiSupport.newRequestBuilder(requestUrl)
                 .get()
                 .build();
-
         okHttpClient.newCall(request).enqueue(new okhttp3.Callback() {
             @Override
-            public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                callback.onFailure(new IOException("定位网关请求失败: " + safeMessage(e), e));
+            public void onFailure(@NonNull Call call, @NonNull IOException exception) {
+                callback.onFailure(new IOException("定位网关请求失败，请检查网络后重试", exception));
             }
 
             @Override
@@ -129,35 +155,61 @@ public class LocationSearchClient {
                         return;
                     }
                     if (!response.isSuccessful()) {
-                        callback.onFailure(new IOException("定位网关请求失败，HTTP " + response.code()));
+                        callback.onFailure(
+                                SitesApiSupport.httpError(response.code(), responseText)
+                        );
                         return;
                     }
-                    if (isBlank(responseText)) {
-                        callback.onFailure(new IOException("定位网关返回为空"));
-                        return;
+                    try {
+                        GatewayLocationResult result = parseGatewayResult(responseText);
+                        lastUsageEventId = result.usageEventId;
+                        callback.onSuccess(result.locationResult);
+                    } catch (Exception exception) {
+                        callback.onFailure(exception);
                     }
-                    callback.onSuccess(parseLocationResult(responseText));
                 }
             }
         });
     }
 
-    private LocationResult parseLocationResult(String responseText) {
-        try {
-            JsonObject jsonObject = JsonParser.parseString(responseText).getAsJsonObject();
-            return new LocationResult(
-                    getString(jsonObject, "name"),
-                    getString(jsonObject, "address"),
-                    getDouble(jsonObject, "longitude"),
-                    getDouble(jsonObject, "latitude")
-            );
-        } catch (Exception e) {
-            throw new IllegalStateException("定位网关响应解析失败", e);
+    @NonNull
+    static GatewayLocationResult parseGatewayResult(@Nullable String responseText)
+            throws IOException {
+        JsonElement data = SitesApiSupport.unwrapDataElement(responseText);
+        if (data == null || !data.isJsonObject()) {
+            throw new IOException("定位网关响应格式错误");
         }
+        JsonObject object = data.getAsJsonObject();
+        LocationResult locationResult = new LocationResult(
+                getString(object, "name"),
+                getString(object, "address"),
+                getDouble(object, "longitude"),
+                getDouble(object, "latitude")
+        );
+        if (isBlank(locationResult.getName()) && !locationResult.hasCoordinates()) {
+            throw new IOException("定位网关未返回有效地点");
+        }
+        return new GatewayLocationResult(
+                locationResult,
+                extractUsageEventId(object)
+        );
+    }
+
+    @Nullable
+    private static String extractUsageEventId(@NonNull JsonObject object) {
+        String direct = getString(object, "usage_event_id");
+        if (!isBlank(direct)) {
+            return direct;
+        }
+        if (!object.has("usage") || !object.get("usage").isJsonObject()) {
+            return null;
+        }
+        String nested = getString(object.getAsJsonObject("usage"), "usage_event_id");
+        return isBlank(nested) ? null : nested;
     }
 
     @NonNull
-    private String getString(@NonNull JsonObject jsonObject, @NonNull String key) {
+    private static String getString(@NonNull JsonObject jsonObject, @NonNull String key) {
         if (!jsonObject.has(key) || jsonObject.get(key).isJsonNull()) {
             return "";
         }
@@ -169,7 +221,7 @@ public class LocationSearchClient {
     }
 
     @Nullable
-    private Double getDouble(@NonNull JsonObject jsonObject, @NonNull String key) {
+    private static Double getDouble(@NonNull JsonObject jsonObject, @NonNull String key) {
         if (!jsonObject.has(key) || jsonObject.get(key).isJsonNull()) {
             return null;
         }
@@ -180,13 +232,21 @@ public class LocationSearchClient {
         }
     }
 
-    @NonNull
-    private String safeMessage(@NonNull Exception exception) {
-        String message = exception.getMessage();
-        return isBlank(message) ? "未知网络错误" : message;
+    private static boolean isBlank(@Nullable String value) {
+        return value == null || value.trim().isEmpty();
     }
 
-    private boolean isBlank(@Nullable String value) {
-        return value == null || value.trim().isEmpty();
+    static final class GatewayLocationResult {
+        final LocationResult locationResult;
+        @Nullable
+        final String usageEventId;
+
+        GatewayLocationResult(
+                @NonNull LocationResult locationResult,
+                @Nullable String usageEventId
+        ) {
+            this.locationResult = locationResult;
+            this.usageEventId = usageEventId;
+        }
     }
 }

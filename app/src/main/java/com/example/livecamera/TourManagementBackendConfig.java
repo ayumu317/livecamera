@@ -10,12 +10,9 @@ import okhttp3.HttpUrl;
 
 public final class TourManagementBackendConfig {
 
-    public static final String DEFAULT_PUBLIC_BASE_URL = "https://backend-production-d4a53.up.railway.app";
+    public static final String DEFAULT_PUBLIC_BASE_URL = BuildConfig.SITES_BASE_URL;
     public static final String PREFS_NAME = "livecamera_settings";
     public static final String PREF_MANAGEMENT_BASE_URL_OVERRIDE = "management_base_url_override";
-
-    private static final String LEGACY_DEVICE_TEST_HOST = "http://192.168.100.185:5000";
-    private static final String LEGACY_LOCAL_DEFAULT_HOST = "http://10.18.117.136:5000";
 
     private TourManagementBackendConfig() {
     }
@@ -28,7 +25,9 @@ public final class TourManagementBackendConfig {
         SharedPreferences preferences = context.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         return resolveBaseUrl(
-                preferences.getString(PREF_MANAGEMENT_BASE_URL_OVERRIDE, ""),
+                BuildConfig.DEBUG
+                        ? preferences.getString(PREF_MANAGEMENT_BASE_URL_OVERRIDE, "")
+                        : "",
                 BuildConfig.MANAGEMENT_BASE_URL
         );
     }
@@ -53,16 +52,16 @@ public final class TourManagementBackendConfig {
         SharedPreferences preferences = context.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String normalizedOverride = normalizeBaseUrl(preferences.getString(PREF_MANAGEMENT_BASE_URL_OVERRIDE, ""));
-        return isValidHttpUrl(normalizedOverride) && !isLegacyDefault(normalizedOverride);
+        return BuildConfig.DEBUG && isValidHttpUrl(normalizedOverride);
     }
 
     static String resolveBaseUrl(@Nullable String overrideValue, @Nullable String buildDefaultValue) {
         String normalizedOverride = normalizeBaseUrl(overrideValue);
-        if (isValidHttpUrl(normalizedOverride) && !isLegacyDefault(normalizedOverride)) {
+        if (isValidHttpUrl(normalizedOverride)) {
             return normalizedOverride;
         }
         String normalizedDefault = normalizeBaseUrl(buildDefaultValue);
-        if (isValidHttpUrl(normalizedDefault) && !isLegacyDefault(normalizedDefault)) {
+        if (isValidHttpUrl(normalizedDefault)) {
             return normalizedDefault;
         }
         return DEFAULT_PUBLIC_BASE_URL;
@@ -91,13 +90,9 @@ public final class TourManagementBackendConfig {
         String normalized = normalizeBaseUrl(value);
         HttpUrl parsed = HttpUrl.parse(normalized);
         if (parsed == null) {
-            return DEFAULT_PUBLIC_BASE_URL;
+            return "Sites 服务未配置";
         }
         return parsed.host();
-    }
-
-    private static boolean isLegacyDefault(@NonNull String value) {
-        return LEGACY_DEVICE_TEST_HOST.equals(value) || LEGACY_LOCAL_DEFAULT_HOST.equals(value);
     }
 
     private static boolean isBlank(@Nullable String value) {
