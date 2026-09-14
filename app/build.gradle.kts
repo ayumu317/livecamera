@@ -38,7 +38,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val sitesBaseUrl = buildConfigString(
             "SITES_BASE_URL",
-            "https://livecamera-lbs-services.aym317.chatgpt.site"
+            "https://api.xunli.work"
         )
         val doubaoModelId = buildConfigString(
             "DOUBAO_MODEL_ID",
@@ -85,6 +85,8 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    implementation("org.chromium.net:cronet-embedded:500.0.2")
+    implementation("com.google.net.cronet:cronet-okhttp:0.1.1")
     implementation("com.tencent.map.geolocation:TencentLocationSdk-openplatform:7.6.1.12")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     annotationProcessor("androidx.room:room-compiler:2.6.1")

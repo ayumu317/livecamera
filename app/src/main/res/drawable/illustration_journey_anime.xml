@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="144dp" android:height="80dp" android:viewportWidth="144" android:viewportHeight="80">
+    <!-- Original travel-guide character and manga scenery; decorative only. -->
+    <path android:fillColor="#E8EDFF" android:pathData="M13,16L85,8 91,65 19,73Z" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#B8C8EF" android:strokeWidth="1.2" android:pathData="M18,20L81,13 85,45 22,52ZM23,56L86,49 88,61 25,68Z" />
+    <path android:fillColor="#DCEEE7" android:pathData="M21,42L36,29 47,37 60,24 84,39 85,45 22,52Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M26,27C22,23 28,18 32,21C35,15 43,19 41,24Z" />
+    <path android:strokeColor="#8FA7D1" android:strokeWidth="1" android:fillColor="@android:color/transparent" android:pathData="M31,61L76,56M49,45V34L58,28 67,33V43M54,43V36H61V43" />
+    <!-- Cat-eared guide with a mint scarf and small camera. -->
+    <path android:fillColor="#FFFFFF" android:strokeColor="#637DAE" android:strokeWidth="1.5" android:strokeLineJoin="round" android:pathData="M91,31L91,13 104,23Q111,21 118,24L129,16 128,36Q136,56 119,61L96,59Q80,53 91,31Z" />
+    <path android:fillColor="#F2B8C6" android:pathData="M95,20L96,31 102,26ZM121,28L126,22 125,33ZM93,43a4,2 0,1 0,8 0a4,2 0,1 0,-8 0M119,44a4,2 0,1 0,8 0a4,2 0,1 0,-8 0" />
+    <path android:strokeColor="#415878" android:strokeWidth="1.8" android:strokeLineCap="round" android:fillColor="@android:color/transparent" android:pathData="M100,36v3M120,37v3M107,45q3,4 6,0" />
+    <path android:fillColor="#59B89F" android:pathData="M94,56Q110,63 126,56L124,64 112,66 105,76 99,72 104,64 94,63Z" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#637DAE" android:strokeWidth="1.3" android:pathData="M95,64L90,73Q110,79 130,72L125,63M92,66Q85,60 84,65Q83,70 91,72" />
+    <path android:fillColor="#5E78F6" android:pathData="M112,65h13v9h-13ZM116,63h5v3h-5Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M116,69a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0" />
+    <path android:fillColor="#F2B8C6" android:pathData="M6,42Q0,32 8,34Q15,31 12,39ZM71,5Q67,-1 75,1Q81,5 75,8ZM135,46Q143,40 143,48Q141,54 136,52Z" />
+    <path android:fillColor="#E9BC65" android:pathData="M132,4L134,10 140,12 134,14 132,20 130,14 124,12 130,10ZM10,60L12,64 16,66 12,68 10,72 8,68 4,66 8,64Z" />
+</vector>

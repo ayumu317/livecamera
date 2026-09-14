@@ -18,7 +18,7 @@ public final class TourManagementBackendConfig {
     }
 
     public static TourInfoApiClient newClient(@NonNull Context context) {
-        return new TourInfoApiClient(resolveBaseUrl(context));
+        return new TourInfoApiClient(context, resolveBaseUrl(context));
     }
 
     public static String resolveBaseUrl(@NonNull Context context) {

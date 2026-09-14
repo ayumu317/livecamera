@@ -6,7 +6,7 @@
             android:id="@+id/nav_mode_auto"
             android:checked="true"
             android:icon="@android:drawable/ic_menu_search"
-            android:title="智能识别" />
+            android:title="@string/home_mode_auto" />
 
         <item
             android:id="@+id/nav_mode_anime"

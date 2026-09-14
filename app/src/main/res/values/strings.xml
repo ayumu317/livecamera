@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">巡礼匹配助手</string>
-    <string name="title_scene_matcher">圣地巡礼实景匹配助手</string>
-    <string name="subtitle_scene_matcher">拍下眼前风景，去寻找它在动画世界中的对应瞬间</string>
-    <string name="preview_placeholder">上传旅途中的实景照片\nAI 将为你匹配动画原片与巡礼线索</string>
     <string name="action_identify">开始识别</string>
     <string name="action_back">返回</string>
     <string name="action_open_diary">巡礼日记</string>
@@ -24,7 +21,6 @@
     <string name="result_anime_title">《作品标题占位》</string>
     <string name="result_location_name">现实地点名称占位</string>
     <string name="result_summary_placeholder">大模型的分析结果将显示在这里，例如镜头出现的集数、剧情上下文、巡礼站位建议，以及现场值得留意的画面细节。</string>
-    <string name="label_live_scene">现场实景</string>
     <string name="label_reference_frame">动画原片参考</string>
     <string name="label_ai_commentary">AI 巡礼解说</string>
     <string name="label_domestic_address">景点地址</string>
@@ -33,4 +29,18 @@
     <string name="cd_open_camera">打开相机</string>
     <string name="cd_open_gallery">打开相册</string>
     <string name="cd_reference_frame">动画原片分镜参考图</string>
+    <string name="home_brand">巡礼 · 发现沿途</string>
+    <string name="home_open_menu">打开导航菜单</string>
+    <string name="home_title_auto">让眼前风景，有迹可寻</string>
+    <string name="home_title_anime">走进故事发生的地方</string>
+    <string name="home_title_domestic">读懂风景，再出发</string>
+    <string name="home_mode_auto">自动判断</string>
+    <string name="home_mode_anime">动漫巡礼</string>
+    <string name="home_mode_domestic">国内旅行</string>
+    <string name="home_preview_auto">选择一张照片</string>
+    <string name="home_preview_anime">寻找心中的那一幕</string>
+    <string name="home_preview_domestic">发现下一站风景</string>
+    <string name="home_camera">拍照</string>
+    <string name="home_gallery">相册</string>
+    <string name="home_drawer_title">我的巡礼手帐</string>
 </resources>

@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp" android:height="200dp" android:viewportWidth="400" android:viewportHeight="800">
+    <path android:fillColor="#F5F8FF" android:pathData="M0,0H400V800H0Z" />
+    <path android:fillColor="#0C5E78F6" android:pathData="M260,0H400V210C346,191 276,155 260,0Z" />
+    <path android:fillColor="#0959B89F" android:pathData="M0,560C80,545 114,681 100,800H0Z" />
+    <path android:strokeColor="#185E78F6" android:strokeWidth="1" android:fillColor="@android:color/transparent"
+        android:pathData="M302,0C286,75 412,80 360,155S306,220 398,280M316,0C300,70 430,88 374,162S320,220 410,284M-8,560C62,545 60,638 30,682S20,758 100,798" />
+    <path android:strokeColor="#2459B89F" android:strokeWidth="1.2" android:fillColor="@android:color/transparent"
+        android:pathData="M365,37h12m-6,-6v12M18,479h10m-5,-5v10M377,697h10m-5,-5v10" />
+    <path android:fillColor="#E3EBFC" android:pathData="M309,0A81,81 0,0 0,400 115V0Z" />
+    <path android:fillColor="#FDFEFF" android:pathData="M284,65C279,51 294,43 306,50C310,30 340,29 347,48C365,42 378,58 371,69H287Z" />
+    <path android:fillColor="#E6EFF8" android:pathData="M0,605C80,560 127,643 201,613S323,549 400,582V800H0Z" />
+    <path android:fillColor="#DCEDEB" android:pathData="M0,694C89,626 157,688 223,668S347,624 400,656V800H0Z" />
+    <path android:fillColor="#ECF3FC" android:pathData="M0,760C117,714 153,783 239,732S341,704 400,716V800H0Z" />
+    <path android:strokeColor="#95BDC7" android:strokeWidth="1.5" android:fillColor="@android:color/transparent"
+        android:pathData="M12,737C68,663 163,753 215,682S307,591 377,637" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#7FA4B5" android:strokeWidth="1.5"
+        android:pathData="M75,704a5,5 0,1 0,10 0a5,5 0,1 0,-10 0M284,631a5,5 0,1 0,10 0a5,5 0,1 0,-10 0" />
+    <path android:strokeColor="#ADBFDB" android:strokeWidth="1.2" android:strokeLineCap="round" android:fillColor="@android:color/transparent"
+        android:pathData="M301,574l37,-9 -18,32 -4,-15 -15,-8M316,582l22,-17M28,600h18m-9,-9v18M356,741h12m-6,-6v12" />
+</vector>

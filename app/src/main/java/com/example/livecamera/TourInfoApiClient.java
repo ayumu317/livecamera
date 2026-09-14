@@ -1,5 +1,6 @@
 package com.example.livecamera;
 
+import android.content.Context;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -10,6 +11,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
+import com.google.net.cronet.okhttptransport.CronetInterceptor;
+
+import org.chromium.net.CronetEngine;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -32,6 +36,7 @@ public class TourInfoApiClient {
     private static final String TAG = "TourInfoApiClient";
     private static final String DEFAULT_BASE_URL = BuildConfig.MANAGEMENT_BASE_URL;
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    private static final String APP_USER_AGENT = "LiveCamera-LBS-Android/" + BuildConfig.VERSION_NAME;
 
     private final OkHttpClient httpClient;
     private final Gson gson;
@@ -42,13 +47,33 @@ public class TourInfoApiClient {
     }
 
     public TourInfoApiClient(@Nullable String baseUrl) {
+        this(null, baseUrl);
+    }
+
+    public TourInfoApiClient(@Nullable Context context, @Nullable String baseUrl) {
         this.baseUrl = normalizeBaseUrl(baseUrl);
         this.gson = new Gson();
-        this.httpClient = new OkHttpClient.Builder()
+        this.httpClient = newHttpClient(context);
+    }
+
+    @NonNull
+    private static OkHttpClient newHttpClient(@Nullable Context context) {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .connectTimeout(2, TimeUnit.SECONDS)
                 .readTimeout(3, TimeUnit.SECONDS)
-                .writeTimeout(3, TimeUnit.SECONDS)
-                .build();
+                .writeTimeout(3, TimeUnit.SECONDS);
+        if (context == null) {
+            return builder.build();
+        }
+        try {
+            Context appContext = context.getApplicationContext();
+            CronetEngine cronetEngine = new CronetEngine.Builder(appContext).build();
+            builder.addInterceptor(CronetInterceptor.newBuilder(cronetEngine).build());
+            Log.i(TAG, "Using Cronet transport for management API requests");
+        } catch (Exception exception) {
+            Log.w(TAG, "Cronet unavailable; falling back to OkHttp", exception);
+        }
+        return builder.build();
     }
 
     public interface ApiCallback<T> {
@@ -469,7 +494,8 @@ public class TourInfoApiClient {
             @Nullable String token,
             @Nullable ApiCallback<T> callback
     ) {
-        Request request = addAuthHeader(new Request.Builder().url(url).get(), token).build();
+        Request request = addCommonHeaders(new Request.Builder().url(url).get());
+        request = addAuthHeader(request.newBuilder(), token).build();
         enqueue(request, dataType, callback);
     }
 
@@ -490,7 +516,8 @@ public class TourInfoApiClient {
             @Nullable ApiCallback<T> callback
     ) {
         RequestBody requestBody = RequestBody.create(gson.toJson(payload), JSON);
-        Request request = addAuthHeader(new Request.Builder().url(url).post(requestBody), token).build();
+        Request request = addCommonHeaders(new Request.Builder().url(url).post(requestBody));
+        request = addAuthHeader(request.newBuilder(), token).build();
         enqueue(request, dataType, callback);
     }
 
@@ -502,8 +529,17 @@ public class TourInfoApiClient {
             @Nullable ApiCallback<T> callback
     ) {
         RequestBody requestBody = RequestBody.create(gson.toJson(payload), JSON);
-        Request request = addAuthHeader(new Request.Builder().url(url).put(requestBody), token).build();
+        Request request = addCommonHeaders(new Request.Builder().url(url).put(requestBody));
+        request = addAuthHeader(request.newBuilder(), token).build();
         enqueue(request, dataType, callback);
+    }
+
+    private Request addCommonHeaders(@NonNull Request.Builder builder) {
+        return builder
+                .header("Accept", "application/json")
+                .header("User-Agent", APP_USER_AGENT)
+                .header("X-Client-Platform", "android")
+                .build();
     }
 
     private Request.Builder addAuthHeader(@NonNull Request.Builder builder, @Nullable String token) {
@@ -527,9 +563,25 @@ public class TourInfoApiClient {
             @Override
             public void onResponse(@NonNull Call call, @NonNull Response response) {
                 try (Response closeable = response) {
+                    if (BuildConfig.DEBUG && "/api/auth/login".equals(request.url().encodedPath())) {
+                        Log.w(TAG, "Login response host=" + request.url().host()
+                                + ", status=" + closeable.code());
+                    }
                     if (!closeable.isSuccessful()) {
                         String body = closeable.body() != null ? closeable.body().string() : "";
-                        notifyFailure(callback, new IOException(parseErrorMessage(body, closeable.code())));
+                        Log.w(TAG, "HTTP failure host=" + request.url().host()
+                                + ", method=" + request.method()
+                                + ", path=" + request.url().encodedPath()
+                                + ", status=" + closeable.code()
+                                + ", server=" + safeHeader(closeable, "Server")
+                                + ", contentType=" + safeHeader(closeable, "Content-Type")
+                                + ", cfRay=" + safeHeader(closeable, "CF-Ray")
+                                + ", bodyLength=" + body.length()
+                                + ", bodyKind=" + classifyResponseBody(body));
+                        String message = isCloudflareHtmlBlock(closeable)
+                                ? "服务连接被安全网关拦截，请稍后重试"
+                                : parseErrorMessage(body, closeable.code());
+                        notifyFailure(callback, new IOException(message));
                         return;
                     }
                     String body = closeable.body() != null ? closeable.body().string() : "";
@@ -539,6 +591,37 @@ public class TourInfoApiClient {
                 }
             }
         });
+    }
+
+    private boolean isCloudflareHtmlBlock(@NonNull Response response) {
+        String server = response.header("Server");
+        String contentType = response.header("Content-Type");
+        return response.code() == 403
+                && server != null
+                && server.toLowerCase().contains("cloudflare")
+                && contentType != null
+                && contentType.toLowerCase().contains("text/html");
+    }
+
+    @NonNull
+    private String safeHeader(@NonNull Response response, @NonNull String name) {
+        String value = response.header(name);
+        return isBlank(value) ? "-" : value;
+    }
+
+    @NonNull
+    private String classifyResponseBody(@Nullable String body) {
+        if (isBlank(body)) {
+            return "empty";
+        }
+        String trimmed = body.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            return "json";
+        }
+        if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.startsWith("<HTML")) {
+            return "html";
+        }
+        return "text";
     }
 
     @SuppressWarnings("unchecked")

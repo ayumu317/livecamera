@@ -136,6 +136,7 @@ public class MainActivity extends AppCompatActivity {
     private ShapeableImageView ivResultReference;
     private ShapeableImageView ivWorkCover;
     private TextView tvPreviewPlaceholderHint;
+    private ImageView ivPreviewIllustration;
     private LinearLayout layoutActionButtons;
     private MaterialButton btnOpenCamera;
     private MaterialButton btnOpenGallery;
@@ -178,7 +179,6 @@ public class MainActivity extends AppCompatActivity {
     private Chip chipConfidence;
     private ProgressBar pbLoading;
     private TextView tvDesc;
-    private View previewScrimView;
     private View scanlineView;
     private DrawerLayout drawerLayout;
     private NavigationView navigationView;
@@ -477,6 +477,7 @@ public class MainActivity extends AppCompatActivity {
         ivResultReference = findViewById(R.id.iv_result_reference);
         ivWorkCover = findOptionalViewByName("iv_work_cover");
         tvPreviewPlaceholderHint = findViewById(R.id.tvPreviewPlaceholderHint);
+        ivPreviewIllustration = findViewById(R.id.ivPreviewIllustration);
         layoutActionButtons = findViewById(R.id.layoutActionButtons);
         btnOpenCamera = findViewById(R.id.btn_camera);
         btnOpenGallery = findViewById(R.id.btn_gallery);
@@ -519,7 +520,7 @@ public class MainActivity extends AppCompatActivity {
         pbLoading = findOptionalViewByName("pb_loading");
         tvDesc = findOptionalViewByName("tv_desc");
         scanlineView = findOptionalViewByName("v_scanline");
-        previewScrimView = resolvePreviewScrimView();
+        configureHomeModeLayout();
     }
 
     private void initViewState() {
@@ -680,6 +681,53 @@ public class MainActivity extends AppCompatActivity {
         applyIdentifyModeButtonState(btnModeDomestic, currentIdentifyMode == IdentifyMode.DOMESTIC);
         applyIdentifyModeButtonState(btnModeAuto, currentIdentifyMode == IdentifyMode.AUTO);
         updateNavigationModeState();
+        updateHomePresentation();
+    }
+
+    private void configureHomeModeLayout() {
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.tvPageIntro), true);
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.tvHomeTitle), true);
+        LinearLayout modes = findViewById(R.id.layoutIdentifyMode);
+        boolean stacked = getResources().getConfiguration().fontScale >= 1.3f
+                || getResources().getConfiguration().screenWidthDp < 360;
+        modes.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        MaterialButton[] buttons = {btnModeAuto, btnModeAnime, btnModeDomestic};
+        for (int i = 0; i < buttons.length; i++) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    stacked ? ViewGroup.LayoutParams.MATCH_PARENT : 0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, stacked ? 0 : 1);
+            params.setMargins(0, stacked && i > 0 ? dp(6) : 0,
+                    !stacked && i < buttons.length - 1 ? dp(8) : 0, 0);
+            buttons[i].setLayoutParams(params);
+        }
+    }
+
+    // Presentation only: preserve the existing recognition mode and result state.
+    private void updateHomePresentation() {
+        int title = R.string.home_title_auto;
+        int hint = R.string.home_preview_auto;
+        int illustration = R.drawable.illustration_journey_auto;
+        int background = R.drawable.bg_journey_page;
+        if (currentIdentifyMode == IdentifyMode.ANIME) {
+            title = R.string.home_title_anime;
+            hint = R.string.home_preview_anime;
+            illustration = R.drawable.illustration_journey_anime;
+            background = R.drawable.bg_journey_anime;
+        } else if (currentIdentifyMode == IdentifyMode.DOMESTIC) {
+            title = R.string.home_title_domestic;
+            hint = R.string.home_preview_domestic;
+            illustration = R.drawable.illustration_journey_domestic;
+            background = R.drawable.bg_journey_domestic;
+        }
+        ((TextView) findViewById(R.id.tvHomeTitle)).setText(title);
+        findViewById(R.id.main).setBackgroundResource(background);
+        tvPreviewPlaceholderHint.setText(hint);
+        ivPreviewIllustration.setImageResource(illustration);
+        if (navigationView != null && navigationView.getHeaderCount() > 0) {
+            ImageView decoration = navigationView.getHeaderView(0).findViewById(R.id.ivDrawerIllustration);
+            decoration.setImageResource(illustration);
+            navigationView.getHeaderView(0).setBackgroundResource(background);
+        }
     }
 
     private void applyIdentifyModeButtonState(@Nullable MaterialButton button, boolean selected) {
@@ -946,7 +994,13 @@ public class MainActivity extends AppCompatActivity {
         int primaryColor = getThemePrimaryColor();
         ColorStateList primaryTint = ColorStateList.valueOf(primaryColor);
         if (btnStartMatch != null) {
-            btnStartMatch.setBackgroundTintList(primaryTint);
+            int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
+            btnStartMatch.setBackgroundTintList(new ColorStateList(states,
+                    new int[] {Color.parseColor("#DEE4F0"), primaryColor}));
+            ColorStateList foreground = new ColorStateList(states,
+                    new int[] {Color.parseColor("#667085"), Color.WHITE});
+            btnStartMatch.setTextColor(foreground);
+            btnStartMatch.setIconTint(foreground);
         }
         if (btnSaveRecord != null) {
             btnSaveRecord.setBackgroundTintList(primaryTint);
@@ -957,7 +1011,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (navigationView != null) {
             navigationView.setItemIconTintList(primaryTint);
-            navigationView.setItemTextColor(primaryTint);
+            navigationView.setItemTextColor(new ColorStateList(
+                    new int[][] {new int[] {android.R.attr.state_checked}, new int[] {}},
+                    new int[] {primaryColor, ContextCompat.getColor(this, R.color.text_primary)}));
         }
         applyResultModeVisualStyle(currentResultMode);
     }
@@ -4934,21 +4990,24 @@ public class MainActivity extends AppCompatActivity {
         clearResultDisplay();
         updateLoadingState(false);
         btnStartMatch.setText(getString(R.string.action_identify));
-        btnStartMatch.setEnabled(true);
+        btnStartMatch.setEnabled(false);
     }
 
     private void updatePreviewUi(boolean hasLoadedImage) {
         hasLoadedPreviewImage = hasLoadedImage;
         tvPreviewPlaceholderHint.setVisibility(hasLoadedImage ? View.GONE : View.VISIBLE);
-        layoutActionButtons.setVisibility(hasLoadedImage ? View.GONE : View.VISIBLE);
+        ivPreviewIllustration.setVisibility(hasLoadedImage ? View.GONE : View.VISIBLE);
+        layoutActionButtons.setVisibility(View.VISIBLE);
+        View previewContainer = findViewById(R.id.layoutPreviewContent);
+        ViewGroup.LayoutParams previewParams = previewContainer.getLayoutParams();
+        previewParams.height = hasLoadedImage
+                ? dp(Math.max(200, Math.min(320, (getResources().getConfiguration().screenWidthDp - 40) * 3 / 4)))
+                : ViewGroup.LayoutParams.WRAP_CONTENT;
+        previewContainer.setLayoutParams(previewParams);
         btnOpenCamera.setVisibility(View.VISIBLE);
         btnOpenGallery.setVisibility(View.VISIBLE);
-        if (previewScrimView != null) {
-            previewScrimView.setVisibility(hasLoadedImage ? View.GONE : View.VISIBLE);
-        }
         Log.d(TAG, "Preview UI state updated, hasLoadedImage=" + hasLoadedImage
-                + ", actionButtonsVisibility=" + layoutActionButtons.getVisibility()
-                + ", scrimVisibility=" + (previewScrimView != null ? previewScrimView.getVisibility() : -1));
+                + ", actionButtonsVisibility=" + layoutActionButtons.getVisibility());
     }
 
     private boolean canOpenImageUri(Uri imageUri) {
@@ -4971,29 +5030,6 @@ public class MainActivity extends AppCompatActivity {
                 + ", scheme=" + uri.getScheme()
                 + ", authority=" + uri.getAuthority()
                 + ", path=" + uri.getPath());
-    }
-
-    @Nullable
-    private View resolvePreviewScrimView() {
-        if (ivScenePreview == null || !(ivScenePreview.getParent() instanceof ViewGroup)) {
-            return null;
-        }
-        ViewGroup previewContainer = (ViewGroup) ivScenePreview.getParent();
-        for (int i = 0; i < previewContainer.getChildCount(); i++) {
-            View child = previewContainer.getChildAt(i);
-            if (child == ivScenePreview
-                    || child == tvPreviewPlaceholderHint
-                    || child == layoutActionButtons
-                    || child == scanlineView) {
-                continue;
-            }
-            if (child.getId() == View.NO_ID) {
-                Log.d(TAG, "Preview scrim view resolved at child index=" + i);
-                return child;
-            }
-        }
-        Log.w(TAG, "Preview scrim view not found in preview container");
-        return null;
     }
 
     @Nullable

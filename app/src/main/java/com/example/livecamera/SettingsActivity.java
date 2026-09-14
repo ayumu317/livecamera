@@ -218,7 +218,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void testManagementBackendConnection() {
         String baseUrl = TourManagementBackendConfig.resolveBaseUrl(this);
-        TourInfoApiClient client = new TourInfoApiClient(baseUrl);
+        TourInfoApiClient client = new TourInfoApiClient(this, baseUrl);
         client.getRecognitionAssist("Tokyo", TourAuthSession.LOCAL_APP_USER_ID, new TourInfoApiClient.ApiCallback<TourRecognitionAssistResponse>() {
             @Override
             public void onSuccess(TourRecognitionAssistResponse data) {
