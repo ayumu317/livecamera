@@ -10,6 +10,8 @@ Take or upload a photo, let multimodal AI understand the scene, then continue th
 Current version: **v2.0**
 [Download latest APK](https://github.com/ayumu317/livecamera/releases/latest)
 
+> **Network notice (2026-09-14): The current version requires a VPN for sign-in and backend-dependent online features. Direct mobile-data or Wi-Fi access may be blocked by the Cloudflare security gateway (HTTP 403). This issue remains unresolved and is not a password error. Diary entries already stored on the device remain available offline.**
+
 ## Feature Blocks
 
 | Module | What It Does |
