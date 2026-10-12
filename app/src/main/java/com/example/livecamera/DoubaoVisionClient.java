@@ -39,7 +39,7 @@ public class DoubaoVisionClient {
     }
 
     public DoubaoVisionClient(@NonNull Context context) {
-        this(new SitesApiSupport(context), newHttpClient());
+        this(new SitesApiSupport(context), SitesHttpClientFactory.create(context, true));
     }
 
     DoubaoVisionClient(
@@ -292,7 +292,13 @@ public class DoubaoVisionClient {
         httpClient.newCall(request).enqueue(new okhttp3.Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException exception) {
-                callback.onFailure(new IOException("Sites 识别请求失败，请检查网络后重试", exception));
+                callback.onFailure(new IOException(SitesNetworkFailure.isProxyConnectionFailure(exception)
+                        ? "代理连接失败，请检查手机的 VPN 或代理连接后重试"
+                        : exception instanceof java.io.InterruptedIOException
+                        ? "识别连接超时，请稍后重试；重复提交前请确认上一请求状态"
+                        : exception instanceof java.net.UnknownHostException
+                        ? "无法解析识别服务地址，请检查当前网络或 VPN 的 DNS 设置"
+                        : "无法连接识别服务，请检查当前网络或 VPN 连接", exception));
             }
 
             @Override
@@ -302,9 +308,12 @@ public class DoubaoVisionClient {
                             ? closeableResponse.body().string()
                             : "";
                     if (!closeableResponse.isSuccessful()) {
-                        callback.onFailure(
-                                SitesApiSupport.httpError(closeableResponse.code(), responseBody)
-                        );
+                        if (closeableResponse.code() == 403
+                                && closeableResponse.header("Content-Type", "").contains("text/html")) {
+                            callback.onFailure(new IOException("识别服务被安全网关拒绝（HTTP 403）；已开启 VPN 仍失败时需检查服务入口"));
+                        } else {
+                            callback.onFailure(SitesApiSupport.httpError(closeableResponse.code(), responseBody));
+                        }
                         return;
                     }
                     callback.onSuccess(parseGatewayResponse(responseBody));

@@ -48,6 +48,9 @@ public class SettingsActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // These screens use a light journey background in both system themes.
+        androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(true);
         setContentView(R.layout.activity_settings);
         settings = getSharedPreferences(TourManagementBackendConfig.PREFS_NAME, MODE_PRIVATE);
         applyWindowInsets();
@@ -73,6 +76,8 @@ public class SettingsActivity extends AppCompatActivity {
         rowSaveAction = findViewById(R.id.rowSaveAction);
         rowColorTheme = findViewById(R.id.rowColorTheme);
         rowManagementBackend = findViewById(R.id.rowManagementBackend);
+        rowManagementBackend.setVisibility(BuildConfig.DEBUG ? View.VISIBLE : View.GONE);
+        findViewById(R.id.tvBackendSettingsHeading).setVisibility(BuildConfig.DEBUG ? View.VISIBLE : View.GONE);
         rowFeatureGuide = findViewById(R.id.rowFeatureGuide);
     }
 
@@ -138,10 +143,11 @@ public class SettingsActivity extends AppCompatActivity {
         tvTitle.setText(title);
         tvSummary.setText(summary);
         tvValue.setText(value);
+        row.setContentDescription(title + "，" + value);
     }
 
     private void chooseDefaultMode() {
-        String[] labels = new String[] {"智能识别", "动漫巡礼", "国内旅行"};
+        String[] labels = new String[] {"自动判断", "动漫巡礼", "国内旅行"};
         String[] values = new String[] {"AUTO", "ANIME", "DOMESTIC"};
         showChoiceDialog("默认识别模式", labels, values, getDefaultModeValue(), PREF_DEFAULT_MODE);
     }
@@ -172,7 +178,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void openManagementBackendDialog() {
-        String[] actions = new String[] {"编辑后台地址", "恢复默认 Railway", "测试当前连接"};
+        String[] actions = new String[] {"编辑后台地址", "恢复默认服务地址", "测试当前连接"};
         new MaterialAlertDialogBuilder(this)
                 .setTitle("后台连接")
                 .setMessage("当前地址：\n" + TourManagementBackendConfig.resolveBaseUrl(this))
@@ -182,7 +188,7 @@ public class SettingsActivity extends AppCompatActivity {
                     } else if (which == 1) {
                         TourManagementBackendConfig.clearOverride(this);
                         refreshSettingRows();
-                        Toast.makeText(this, "已恢复默认 Railway 后台", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "已恢复默认服务地址 后台", Toast.LENGTH_SHORT).show();
                     } else {
                         testManagementBackendConnection();
                     }
@@ -295,7 +301,7 @@ public class SettingsActivity extends AppCompatActivity {
         if ("DOMESTIC".equals(value)) {
             return "国内旅行";
         }
-        return "智能识别";
+        return "自动判断";
     }
 
     private String getPreviewModeLabel(String value) {

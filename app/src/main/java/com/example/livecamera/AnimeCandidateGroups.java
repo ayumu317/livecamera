@@ -1,0 +1,168 @@
+package com.example.livecamera;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+
+/** Result-scoped identities. Aliases aid lookup, but never merge different full titles. */
+final class AnimeCandidateGroups {
+    static final class Work {
+        final String nameCn;
+        final String nameJa;
+        final List<String> aliases;
+
+        Work(String nameCn, String nameJa, List<String> aliases) {
+            this.nameCn = clean(nameCn);
+            this.nameJa = clean(nameJa);
+            this.aliases = Collections.unmodifiableList(unique(aliases));
+        }
+
+        String preferredName() { return nameCn.isEmpty() ? nameJa : nameCn; }
+        List<String> displayNames() {
+            List<String> names = new ArrayList<>();
+            add(names, nameCn);
+            add(names, nameJa);
+            return names;
+        }
+        List<String> searchNames() {
+            List<String> names = displayNames();
+            for (String alias : aliases) add(names, alias);
+            return names;
+        }
+        boolean matches(String name) { return contains(searchNames(), name); }
+    }
+
+    private AnimeCandidateGroups() { }
+
+    static List<Work> parse(JsonObject result) {
+        List<Work> groups = new ArrayList<>();
+        JsonElement value = result.get("anime_candidates");
+        if (value != null && value.isJsonArray()) {
+            int count = 0;
+            for (JsonElement item : value.getAsJsonArray()) {
+                if (++count > 40) break;
+                if (!item.isJsonObject()) continue;
+                JsonObject object = item.getAsJsonObject();
+                Work work = new Work(text(object.get("name_cn")), text(object.get("name_ja")), strings(object.get("aliases")));
+                if (work.preferredName().isEmpty()) continue;
+                int duplicate = -1;
+                for (int i = 0; i < groups.size(); i++) if (sameWork(groups.get(i), work)) { duplicate = i; break; }
+                if (duplicate < 0) groups.add(work);
+                else {
+                    Work old = groups.get(duplicate);
+                    List<String> aliases = old.searchNames();
+                    aliases.addAll(work.searchNames());
+                    groups.set(duplicate, new Work(old.nameCn.isEmpty() ? work.nameCn : old.nameCn,
+                            old.nameJa.isEmpty() ? work.nameJa : old.nameJa, aliases));
+                }
+            }
+        }
+        return withLegacyNames(groups, strings(result.get("anime_names")));
+    }
+
+    static List<Work> withLegacyNames(List<Work> metadata, List<String> names) {
+        List<Work> groups = metadata == null ? new ArrayList<>() : new ArrayList<>(metadata);
+        for (String name : unique(names)) {
+            // A shared alias is not selectable by itself; retain the distinct full work cards.
+            boolean represented = false;
+            for (Work work : groups) if (work.matches(name)) { represented = true; break; }
+            if (!represented) {
+                Work legacy = legacy(name);
+                for (Work work : groups) if (sameWork(work, legacy)) { represented = true; break; }
+                if (!represented) groups.add(legacy);
+            }
+        }
+        return groups;
+    }
+
+    static List<String> preferredNames(List<Work> groups) {
+        List<String> names = new ArrayList<>();
+        for (Work work : groups) add(names, work.preferredName());
+        return names;
+    }
+
+    static Work find(List<Work> groups, String name) {
+        if (groups != null) {
+            for (Work work : groups) if (contains(work.displayNames(), name)) return work;
+            Work found = null;
+            for (Work work : groups) if (work.matches(name)) {
+                if (found != null) return legacy(name); // ambiguous short alias
+                found = work;
+            }
+            if (found != null) return found;
+        }
+        return legacy(name);
+    }
+
+    static String selectionName(Work selected, String name, List<Work> groups) {
+        // If two editions share the same translated title, submit the chosen
+        // edition's distinct full JP title rather than an ambiguous CN label.
+        for (Work other : groups) {
+            if (other != selected && contains(other.displayNames(), name)) {
+                for (String fullName : selected.displayNames()) {
+                    boolean unique = true;
+                    for (Work work : groups) if (work != selected && contains(work.displayNames(), fullName)) unique = false;
+                    if (unique) return fullName;
+                }
+            }
+        }
+        return name;
+    }
+
+    static String key(String value) {
+        // Do not strip punctuation: けいおん! and けいおん!! are different seasons.
+        return Normalizer.normalize(clean(value), Normalizer.Form.NFKC)
+                .toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+    }
+
+    private static Work legacy(String name) {
+        List<String> known = AnimeCandidateAliases.displayNames(name);
+        if (known.size() > 1) return new Work(known.get(0), known.get(1), Collections.singletonList(name));
+        boolean japanese = clean(name).matches(".*[\\u3040-\\u30ff].*");
+        return new Work(japanese ? "" : name, japanese ? name : "", Collections.emptyList());
+    }
+
+    private static boolean sameWork(Work a, Work b) {
+        if (!a.nameCn.isEmpty() && !b.nameCn.isEmpty() && !key(a.nameCn).equals(key(b.nameCn))) return false;
+        if (!a.nameJa.isEmpty() && !b.nameJa.isEmpty() && !key(a.nameJa).equals(key(b.nameJa))) return false;
+        for (String name : a.displayNames()) if (contains(b.displayNames(), name)) return true;
+        return false;
+    }
+
+    private static String clean(String value) {
+        String text = value == null ? "" : value.trim();
+        return text.substring(0, Math.min(300, text.length()));
+    }
+    private static String text(JsonElement value) {
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                ? clean(value.getAsString()) : "";
+    }
+    private static List<String> strings(JsonElement value) {
+        List<String> names = new ArrayList<>();
+        if (value != null && value.isJsonArray()) {
+            int count = 0;
+            for (JsonElement item : value.getAsJsonArray()) {
+                if (++count > 40) break;
+                add(names, text(item));
+            }
+        }
+        return names;
+    }
+    private static List<String> unique(List<String> values) {
+        List<String> result = new ArrayList<>();
+        if (values != null) for (String value : values) add(result, value);
+        return result;
+    }
+    private static boolean contains(List<String> names, String name) {
+        for (String value : names) if (key(value).equals(key(name))) return true;
+        return false;
+    }
+    private static void add(List<String> names, String name) {
+        String value = clean(name);
+        if (!value.isEmpty() && !contains(names, value)) names.add(value);
+    }
+}

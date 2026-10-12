@@ -17,30 +17,38 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:paddingStart="16dp"
         android:paddingTop="14dp"
         android:paddingEnd="16dp"
         android:paddingBottom="14dp">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/tvSettingTitle"
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="16sp"
                 android:textStyle="bold"
                 tools:text="默认识别模式" />
 
+            <TextView android:layout_width="24dp" android:layout_height="wrap_content"
+                android:layout_marginStart="12dp" android:gravity="center"
+                android:text="›" android:textSize="26sp" android:textColor="@color/brand_primary"
+                android:importantForAccessibility="no" tools:ignore="HardcodedText" />
+        </LinearLayout>
+
             <TextView
                 android:id="@+id/tvSettingSummary"
+                android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
@@ -48,16 +56,14 @@
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
                 tools:text="启动后默认使用智能识别" />
-        </LinearLayout>
-
         <TextView
             android:id="@+id/tvSettingValue"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginTop="10dp"
             android:includeFontPadding="false"
             android:textColor="@color/brand_primary"
-            android:textSize="14sp"
+            android:textSize="15sp"
             android:textStyle="bold"
             tools:text="智能识别" />
     </LinearLayout>

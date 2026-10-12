@@ -11,16 +11,13 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
-import com.google.net.cronet.okhttptransport.CronetInterceptor;
 
-import org.chromium.net.CronetEngine;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -58,22 +55,7 @@ public class TourInfoApiClient {
 
     @NonNull
     private static OkHttpClient newHttpClient(@Nullable Context context) {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .connectTimeout(2, TimeUnit.SECONDS)
-                .readTimeout(3, TimeUnit.SECONDS)
-                .writeTimeout(3, TimeUnit.SECONDS);
-        if (context == null) {
-            return builder.build();
-        }
-        try {
-            Context appContext = context.getApplicationContext();
-            CronetEngine cronetEngine = new CronetEngine.Builder(appContext).build();
-            builder.addInterceptor(CronetInterceptor.newBuilder(cronetEngine).build());
-            Log.i(TAG, "Using Cronet transport for management API requests");
-        } catch (Exception exception) {
-            Log.w(TAG, "Cronet unavailable; falling back to OkHttp", exception);
-        }
-        return builder.build();
+        return SitesHttpClientFactory.create(context, false);
     }
 
     public interface ApiCallback<T> {

@@ -20,7 +20,7 @@
         <com.google.android.material.imageview.ShapeableImageView
             android:id="@+id/ivRecordPhoto"
             android:layout_width="match_parent"
-            android:layout_height="188dp"
+            android:layout_height="220dp"
             android:background="@color/image_placeholder"
             android:contentDescription="@string/diary_record_image"
             android:scaleType="centerCrop"
@@ -33,7 +33,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:includeFontPadding="false"
-            android:maxLines="2"
             android:textColor="@color/text_primary"
             android:textSize="19sp"
             android:textStyle="bold"
@@ -45,7 +44,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:includeFontPadding="false"
-            android:maxLines="2"
             android:textColor="@color/text_secondary"
             android:textSize="14sp"
             android:textStyle="bold"
@@ -57,7 +55,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:textColor="@color/brand_primary"
-            android:textSize="12sp"
+            android:textSize="14sp"
             android:textStyle="bold"
             tools:text="记录时间：2026-03-20 21:30" />
 
@@ -67,12 +65,20 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:lineSpacingExtra="5dp"
-            android:maxLines="6"
+            android:maxLines="2"
+            android:ellipsize="end"
             android:textColor="@color/text_body"
             android:textSize="14sp"
             tools:text="这里显示本次巡礼结果的摘要说明，包括剧情场景、取景点信息与补充备注。" />
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRecordDetail" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="12dp"
+            android:text="查看详情" android:textColor="@color/brand_primary"
+            app:backgroundTint="@color/chip_brand_background" app:cornerRadius="16dp"
+            tools:ignore="HardcodedText" />
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnDeleteRecord"
+            android:visibility="gone"
             android:layout_width="wrap_content"
             android:layout_height="42dp"
             android:layout_gravity="end"

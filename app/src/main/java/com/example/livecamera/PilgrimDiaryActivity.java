@@ -47,8 +47,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final List<PilgrimRecord> currentRecords = new ArrayList<>();
 
+    private android.widget.EditText etDiarySearch;
     private MaterialButton btnDiaryBack;
     private MaterialButton btnExportDiary;
+    private MaterialButton btnDiaryClearSearch;
+    private MaterialButton btnDiaryEmptyAction;
+    private TextView tvDiaryCount;
+    private boolean diaryLoadFailed;
     private ProgressBar pbDiaryLoading;
     private TextView tvDiaryLoading;
     private MaterialCardView cardDiaryEmpty;
@@ -61,6 +66,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // These screens use a light journey background in both system themes.
+        androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(true);
         setContentView(R.layout.activity_pilgrim_diary);
         applyWindowInsets();
         bindViews();
@@ -77,14 +85,20 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private void applyWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mainDiary), (view, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
+            Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(systemBars.left, systemBars.top, systemBars.right,
+                    Math.max(systemBars.bottom, keyboard.bottom));
             return insets;
         });
     }
 
     private void bindViews() {
+        etDiarySearch = findViewById(R.id.etDiarySearch);
         btnDiaryBack = findViewById(R.id.btnDiaryBack);
         btnExportDiary = findViewById(R.id.btnExportDiary);
+        btnDiaryClearSearch = findViewById(R.id.btnDiaryClearSearch);
+        btnDiaryEmptyAction = findViewById(R.id.btnDiaryEmptyAction);
+        tvDiaryCount = findViewById(R.id.tvDiaryCount);
         pbDiaryLoading = findViewById(R.id.pbDiaryLoading);
         tvDiaryLoading = findViewById(R.id.tvDiaryLoading);
         cardDiaryEmpty = findViewById(R.id.cardDiaryEmpty);
@@ -95,11 +109,40 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void initListeners() {
+        etDiarySearch.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                renderFilteredRecords();
+            }
+            public void afterTextChanged(android.text.Editable s) { }
+        });
+        btnDiaryClearSearch.setOnClickListener(view -> clearDiarySearch());
+        btnDiaryEmptyAction.setOnClickListener(view -> {
+            if (diaryLoadFailed) {
+                loadRecords();
+            } else if (!currentRecords.isEmpty()) {
+                clearDiarySearch();
+            } else {
+                Intent intent = new Intent(this, MainActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(intent);
+                finish();
+            }
+        });
         btnDiaryBack.setOnClickListener(view -> finish());
         btnExportDiary.setOnClickListener(view -> showExportFormatDialog());
     }
 
+    private void clearDiarySearch() {
+        etDiarySearch.setText("");
+        etDiarySearch.clearFocus();
+        android.view.inputmethod.InputMethodManager keyboard =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(etDiarySearch.getWindowToken(), 0);
+    }
+
     private void loadRecords() {
+        diaryLoadFailed = false;
         showLoading(true);
         backgroundExecutor.execute(() -> {
             try {
@@ -109,7 +152,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 runSafelyOnUiThread(() -> renderRecords(records));
             } catch (Exception e) {
                 runSafelyOnUiThread(() -> {
+                    diaryLoadFailed = true;
                     showLoading(false);
+                    tvDiaryCount.setText("日记暂时未加载");
                     renderEmptyState(
                             getString(R.string.diary_load_failed),
                             getString(R.string.diary_empty_message)
@@ -125,6 +170,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void renderRecords(List<PilgrimRecord> records) {
+        diaryLoadFailed = false;
         showLoading(false);
         layoutDiaryRecords.removeAllViews();
         currentRecords.clear();
@@ -132,7 +178,29 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             currentRecords.addAll(records);
         }
         updateExportButtonState();
-        if (records == null || records.isEmpty()) {
+        renderFilteredRecords();
+    }
+
+    private void renderFilteredRecords() {
+        layoutDiaryRecords.removeAllViews();
+        String query = etDiarySearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+        btnDiaryClearSearch.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+        List<PilgrimRecord> records = new ArrayList<>();
+        for (PilgrimRecord record : currentRecords) {
+            String searchable = (chooseFirstNonBlank(record.animeName, "") + " "
+                    + chooseFirstNonBlank(record.locationName, "")).toLowerCase(Locale.ROOT);
+            if (query.isEmpty() || searchable.contains(query)) {
+                records.add(record);
+            }
+        }
+        tvDiaryCount.setText(query.isEmpty()
+                ? "共 " + currentRecords.size() + " 篇日记"
+                : "找到 " + records.size() + " / " + currentRecords.size() + " 篇");
+        if (!currentRecords.isEmpty() && records.isEmpty()) {
+            renderEmptyState("没有匹配的日记", "");
+            return;
+        }
+        if (records.isEmpty()) {
             renderEmptyState(
                     getString(R.string.diary_empty_title),
                     getString(R.string.diary_empty_message)
@@ -158,9 +226,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         TextView tvRecordDescription = itemView.findViewById(R.id.tvRecordDescription);
         MaterialButton btnDeleteRecord = itemView.findViewById(R.id.btnDeleteRecord);
 
-        tvRecordAnimeTitle.setText(chooseFirstNonBlank(record.animeName, "未命名作品"));
+        tvRecordAnimeTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvRecordLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
-        tvRecordTime.setText(getString(R.string.diary_record_time_prefix) + formatTimestamp(record.timestamp));
+        tvRecordTime.setText(formatTimestamp(record.timestamp));
         tvRecordDescription.setText(chooseFirstNonBlank(
                 record.description,
                 getString(R.string.diary_record_description_placeholder)
@@ -168,6 +236,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
 
         bindRecordImage(ivRecordPhoto, record);
         itemView.setOnClickListener(view -> showRecordDetail(record));
+        itemView.findViewById(R.id.btnRecordDetail).setOnClickListener(view -> showRecordDetail(record));
         btnDeleteRecord.setOnClickListener(view -> confirmDeleteRecord(record));
     }
 
@@ -179,7 +248,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         TextView tvDetailTime = detailView.findViewById(R.id.tvDetailTime);
         TextView tvDetailDescription = detailView.findViewById(R.id.tvDetailDescription);
 
-        tvDetailAnimeTitle.setText(chooseFirstNonBlank(record.animeName, "未命名作品"));
+        tvDetailAnimeTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvDetailLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
         tvDetailTime.setText(getString(R.string.diary_record_time_prefix) + formatTimestamp(record.timestamp));
         tvDetailDescription.setText(chooseFirstNonBlank(
@@ -327,7 +396,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         for (int i = 0; i < records.size(); i++) {
             PilgrimRecord record = records.get(i);
             builder.append(i + 1).append(". ")
-                    .append(chooseFirstNonBlank(record.animeName, "未命名作品"))
+                    .append(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"))
                     .append("\n");
             builder.append("地点：").append(chooseFirstNonBlank(record.locationName, "地点待补充")).append("\n");
             builder.append("时间：").append(formatTimestamp(record.timestamp)).append("\n");
@@ -380,6 +449,12 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     .load(record.referenceImageUrl)
                     .centerCrop();
         }
+        if (imageView.getId() == R.id.ivDetailPhoto) {
+            requestBuilder = requestBuilder.fitCenter();
+            if (hasLocalImage && hasReferenceImage) {
+                requestBuilder = requestBuilder.error(Glide.with(this).load(record.referenceImageUrl).fitCenter());
+            }
+        }
         requestBuilder.into(imageView);
     }
 
@@ -388,9 +463,14 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         cardDiaryEmpty.setVisibility(View.VISIBLE);
         tvDiaryEmptyTitle.setText(title);
         tvDiaryEmptyMessage.setText(message);
+        btnDiaryEmptyAction.setText(diaryLoadFailed ? "重新加载"
+                : currentRecords.isEmpty() ? "去识别图片" : "查看全部日记");
     }
 
     private void showLoading(boolean loading) {
+        etDiarySearch.setEnabled(!loading);
+        btnDiaryClearSearch.setEnabled(!loading);
+        if (loading) tvDiaryCount.setText("正在加载日记…");
         pbDiaryLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
         tvDiaryLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
         if (btnExportDiary != null) {

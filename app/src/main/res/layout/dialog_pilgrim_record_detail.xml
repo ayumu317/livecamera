@@ -18,7 +18,7 @@
             android:layout_height="220dp"
             android:background="@color/image_placeholder"
             android:contentDescription="@string/diary_record_image"
-            android:scaleType="centerCrop"
+            android:scaleType="fitCenter"
             app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.MediumComponent"
             tools:src="@android:drawable/screen_background_light_transparent" />
 
@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:includeFontPadding="false"
-            android:textColor="@color/text_primary"
+            android:textColor="?attr/colorOnSurface"
             android:textSize="20sp"
             android:textStyle="bold"
             tools:text="LoveLive! 虹咲学园校园偶像同好会" />
@@ -39,7 +39,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:includeFontPadding="false"
-            android:textColor="@color/brand_primary"
+            android:textColor="?attr/colorPrimary"
             android:textSize="16sp"
             android:textStyle="bold"
             tools:text="东京台场 彩虹大桥" />
@@ -49,7 +49,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="13sp"
             tools:text="保存时间：2026-05-10 18:30" />
 
@@ -59,8 +59,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:lineSpacingExtra="5dp"
-            android:textColor="@color/text_body"
-            android:textSize="14sp"
+            android:textColor="?attr/colorOnSurface"
+            android:textSize="16sp"
             tools:text="AI 巡礼解说内容会显示在这里。" />
     </LinearLayout>
 </ScrollView>

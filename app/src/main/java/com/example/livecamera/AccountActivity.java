@@ -21,7 +21,11 @@ public class AccountActivity extends AppCompatActivity {
     private TourAuthSession authSession;
     private TourInfoApiClient tourInfoApiClient;
     private TextView tvAccountStatus;
+    private TextView tvAccountFeedback;
     private TextView tvAccountUser;
+    private TextView tvAccountLoading;
+    private View layoutAccountLoading;
+    private boolean accountRequestInFlight;
     private EditText etAccountUsername;
     private EditText etAccountCredential;
     private EditText etProfileNickname;
@@ -43,6 +47,9 @@ public class AccountActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // These screens use a light journey background in both system themes.
+        androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(true);
         setContentView(R.layout.activity_account);
         authSession = new TourAuthSession(this);
         tourInfoApiClient = TourManagementBackendConfig.newClient(this);
@@ -64,7 +71,9 @@ public class AccountActivity extends AppCompatActivity {
     private void applyWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mainAccount), (view, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            view.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
+            Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(systemBars.left, systemBars.top, systemBars.right,
+                    Math.max(systemBars.bottom, keyboard.bottom));
             return insets;
         });
     }
@@ -73,7 +82,10 @@ public class AccountActivity extends AppCompatActivity {
         MaterialButton btnAccountBack = findViewById(R.id.btnAccountBack);
         btnAccountBack.setOnClickListener(view -> finish());
         tvAccountStatus = findViewById(R.id.tvAccountStatus);
+        tvAccountFeedback = findViewById(R.id.tvAccountFeedback);
         tvAccountUser = findViewById(R.id.tvAccountUser);
+        tvAccountLoading = findViewById(R.id.tvAccountLoading);
+        layoutAccountLoading = findViewById(R.id.layoutAccountLoading);
         etAccountUsername = findViewById(R.id.etAccountUsername);
         etAccountCredential = findViewById(R.id.etAccountCredential);
         etProfileNickname = findViewById(R.id.etProfileNickname);
@@ -95,6 +107,14 @@ public class AccountActivity extends AppCompatActivity {
     private void initListeners() {
         btnAccountLogin.setOnClickListener(view -> submitLogin());
         btnAccountRegister.setOnClickListener(view -> submitRegister());
+        etAccountUsername.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        etAccountCredential.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                if (!accountRequestInFlight) submitLogin();
+                return true;
+            }
+            return false;
+        });
         btnProfileSave.setOnClickListener(view -> submitProfileUpdate());
         btnChangeCredential.setOnClickListener(view -> submitCredentialChange());
         btnAccountLogout.setOnClickListener(view -> {
@@ -132,13 +152,14 @@ public class AccountActivity extends AppCompatActivity {
     }
 
     private void submitLogin() {
+        if (accountRequestInFlight) return;
         String username = getUsernameInput();
         String credential = getCredentialInput();
         if (isBlank(username) || isBlank(credential)) {
             showToast("请输入用户名和密码");
             return;
         }
-        setLoading(true);
+        setLoading(true, "正在登录…");
         tourInfoApiClient.login(username, credential, new TourInfoApiClient.ApiCallback<TourAuthResult>() {
             @Override
             public void onSuccess(TourAuthResult data) {
@@ -155,20 +176,21 @@ public class AccountActivity extends AppCompatActivity {
             public void onFailure(@NonNull Exception exception) {
                 runOnUiThread(() -> {
                     setLoading(false);
-                    showToast("登录失败：" + formatBackendError(exception));
+                    showAccountFeedback("登录失败：" + formatBackendError(exception));
                 });
             }
         });
     }
 
     private void submitRegister() {
+        if (accountRequestInFlight) return;
         String username = getUsernameInput();
         String credential = getCredentialInput();
         if (isBlank(username) || isBlank(credential)) {
             showToast("请输入用户名和密码");
             return;
         }
-        setLoading(true);
+        setLoading(true, "正在注册…");
         tourInfoApiClient.register(username, credential, credential, new TourInfoApiClient.ApiCallback<TourAuthResult>() {
             @Override
             public void onSuccess(TourAuthResult data) {
@@ -185,18 +207,19 @@ public class AccountActivity extends AppCompatActivity {
             public void onFailure(@NonNull Exception exception) {
                 runOnUiThread(() -> {
                     setLoading(false);
-                    showToast("注册失败：" + formatBackendError(exception));
+                    showAccountFeedback("注册失败：" + formatBackendError(exception));
                 });
             }
         });
     }
 
     private void submitProfileUpdate() {
+        if (accountRequestInFlight) return;
         if (!hasLoggedInSession()) {
             showToast("请先登录");
             return;
         }
-        setLoading(true);
+        setLoading(true, "正在保存资料…");
         TourInfoApiClient.ProfilePayload payload = new TourInfoApiClient.ProfilePayload()
                 .put("nickname", getText(etProfileNickname))
                 .put("phone", getText(etProfilePhone))
@@ -230,6 +253,7 @@ public class AccountActivity extends AppCompatActivity {
     }
 
     private void submitCredentialChange() {
+        if (accountRequestInFlight) return;
         if (!hasLoggedInSession()) {
             showToast("请先登录");
             return;
@@ -245,7 +269,7 @@ public class AccountActivity extends AppCompatActivity {
             showToast("两次输入的新密码不一致");
             return;
         }
-        setLoading(true);
+        setLoading(true, "正在修改密码…");
         tourInfoApiClient.changePassword(oldCredential, newCredential, confirmCredential, authSession.getToken(), new TourInfoApiClient.ApiCallback<Void>() {
             @Override
             public void onSuccess(Void data) {
@@ -273,22 +297,12 @@ public class AccountActivity extends AppCompatActivity {
 
     private void refreshAccountState() {
         boolean loggedIn = authSession != null && authSession.isLoggedIn();
-        if (loggedIn) {
-            tvAccountStatus.setText("已登录");
-            tvAccountUser.setText("账号：" + authSession.getDisplayName()
-                    + "\n用户标识：" + authSession.getCurrentAppUserId()
-                    + "\n角色：" + valueOrDefault(authSession.getRole(), "user")
-                    + "\n后台：" + currentBackendLabel());
-        } else {
-            tvAccountStatus.setText("未登录");
-            tvAccountUser.setText("未登录时后台增强会使用 android-local，不影响识别、导航和日记。"
-                    + "\n后台：" + currentBackendLabel());
-        }
-        if (!loggedIn) {
-            tvAccountStatus.setText("未登录");
-            tvAccountUser.setText("未登录每日可试用 3 次识别；登录后可正常使用识别、后台学习和后续付费权益。"
-                    + "\n后台：" + currentBackendLabel());
-        }
+        tvAccountStatus.setText(loggedIn ? "已登录" : "登录巡礼账号");
+        tvAccountUser.setText(loggedIn
+                ? authSession.getDisplayName() + " · " + ("admin".equals(authSession.getRole()) ? "管理员" : "用户")
+                : "未登录");
+        tvAccountUser.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+        findViewById(R.id.layoutAccountCredential).setVisibility(loggedIn ? View.GONE : View.VISIBLE);
         etAccountUsername.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
         etAccountCredential.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
         btnAccountLogin.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
@@ -299,6 +313,21 @@ public class AccountActivity extends AppCompatActivity {
     }
 
     private void setLoading(boolean loading) {
+        setLoading(loading, "正在处理…");
+    }
+
+    private void setLoading(boolean loading, String status) {
+        accountRequestInFlight = loading;
+        layoutAccountLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
+        tvAccountLoading.setText(status);
+        for (EditText field : new EditText[] {etAccountUsername, etAccountCredential,
+                etProfileNickname, etProfilePhone, etProfileEmail, etProfileAvatarUrl,
+                etOldCredential, etNewCredential, etConfirmCredential}) {
+            field.setEnabled(!loading);
+        }
+        if (loading && tvAccountFeedback != null) {
+            tvAccountFeedback.setVisibility(View.GONE);
+        }
         btnAccountLogin.setEnabled(!loading);
         btnAccountRegister.setEnabled(!loading);
         btnAccountLogout.setEnabled(!loading);
@@ -365,12 +394,29 @@ public class AccountActivity extends AppCompatActivity {
         return TourManagementBackendConfig.shortLabel(TourManagementBackendConfig.resolveBaseUrl(this));
     }
 
+    private void showAccountFeedback(String message) {
+        tvAccountFeedback.setText(message);
+        tvAccountFeedback.setVisibility(View.VISIBLE);
+    }
+
     private String formatBackendError(@NonNull Exception exception) {
-        String message = exception.getMessage();
-        if (isBlank(message)) {
-            return "无法连接后台，APP 原功能不受影响";
+        if (SitesNetworkFailure.isProxyConnectionFailure(exception)) {
+            return "代理连接失败，请检查手机的 VPN 或代理连接后重试";
         }
-        return message + "，后台：" + currentBackendLabel();
+        if (exception instanceof java.net.UnknownHostException) {
+            return "无法解析服务地址，请检查网络连接后重试";
+        }
+        if (exception instanceof java.io.InterruptedIOException) {
+            return "连接超时，请检查网络后重试";
+        }
+        String message = exception.getMessage();
+        if (message != null && message.contains("安全网关")) {
+            return "服务被安全网关拦截；已开启 VPN 仍失败时需检查服务入口";
+        }
+        if (isBlank(message)) {
+            return "无法连接服务，请检查网络后重试";
+        }
+        return message;
     }
 
     private boolean isBlank(String value) {

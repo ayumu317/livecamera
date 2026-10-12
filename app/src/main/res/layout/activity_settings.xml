@@ -5,7 +5,7 @@
     android:id="@+id/mainSettings"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/page_background"
+    android:background="@drawable/bg_journey_page"
     tools:context=".SettingsActivity">
 
     <LinearLayout
@@ -24,8 +24,8 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSettingsBack"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
-            android:minHeight="40dp"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:text="@string/action_back"
             android:textAllCaps="false"
             android:textColor="@color/brand_primary"
@@ -66,7 +66,7 @@
                 android:text="管理识别、显示、保存和外观偏好"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
-                tools:ignore="HardcodedText" />
+                tools:ignore="HardcodedText" android:visibility="gone" />
         </LinearLayout>
     </LinearLayout>
 
@@ -169,7 +169,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp" />
 
-            <TextView
+            <TextView android:id="@+id/tvBackendSettingsHeading"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
