@@ -18,10 +18,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Livecamera"
         android:usesCleartextTraffic="false">
-        <meta-data
-            android:name="TencentMapSDK"
-            android:value="${TencentMapSDK_KEY}" />
-
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -11,6 +11,27 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class LocationSearchClientTest {
 
+    @Test public void pilotCandidatesRequireExplicitCoordinateSystemAndAcceptZero() throws Exception {
+        LocationSearchClient.LocationResult value = LocationSearchClient.parseGatewayResult(
+                "{\"success\":true,\"data\":{\"name\":\"测试点\",\"coordinate_type\":\"WGS84\","
+                + "\"requires_confirmation\":true,\"candidates\":["
+                + "{\"name\":\"有效点\",\"latitude\":0,\"longitude\":0,\"coordinate_type\":\"WGS84\"},"
+                + "{\"name\":\"未知坐标系\",\"latitude\":1,\"longitude\":1},"
+                + "{\"name\":\"越界\",\"latitude\":200,\"longitude\":1,\"coordinate_type\":\"WGS84\"}]}}"
+        ).locationResult;
+        org.junit.Assert.assertFalse(value.hasNavigableCoordinates());
+        assertEquals(1, value.getCandidates().size());
+        assertTrue(value.getCandidates().get(0).hasNavigableCoordinates());
+    }
+
+    @Test public void legacyCoordinatesAreNotSilentlyTreatedAsWgs84() throws Exception {
+        LocationSearchClient.LocationResult value = LocationSearchClient.parseGatewayResult(
+                "{\"success\":true,\"data\":{\"name\":\"旧点位\",\"latitude\":30,\"longitude\":120}}"
+        ).locationResult;
+        assertTrue(value.hasCoordinates());
+        org.junit.Assert.assertFalse(value.hasNavigableCoordinates());
+    }
+
     @Test
     public void parsesSitesLocationAndUsageEvent() throws Exception {
         LocationSearchClient.GatewayLocationResult result =

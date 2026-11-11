@@ -42,13 +42,11 @@ android {
         )
         val doubaoModelId = buildConfigString(
             "DOUBAO_MODEL_ID",
-            "doubao-seed-2-0-lite-260428"
+            "doubao-seed-evolving"
         )
         buildConfigField("String", "SITES_BASE_URL", "\"$sitesBaseUrl\"")
         buildConfigField("String", "MANAGEMENT_BASE_URL", "\"$sitesBaseUrl\"")
         buildConfigField("String", "DOUBAO_MODEL_ID", "\"$doubaoModelId\"")
-        buildConfigField("String", "TENCENT_MAP_SDK_KEY", "\"${buildConfigString("TENCENT_MAP_SDK_KEY")}\"")
-        manifestPlaceholders["TencentMapSDK_KEY"] = buildConfigString("TENCENT_MAP_SDK_KEY")
     }
 
     buildTypes {
@@ -87,7 +85,6 @@ dependencies {
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
     implementation("org.chromium.net:cronet-embedded:500.0.2")
     implementation("com.google.net.cronet:cronet-okhttp:0.1.1")
-    implementation("com.tencent.map.geolocation:TencentLocationSdk-openplatform:7.6.1.12")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     annotationProcessor("androidx.room:room-compiler:2.6.1")
     testImplementation(libs.junit)

@@ -74,6 +74,7 @@ public class DoubaoVisionClient {
         public final UsageStats usageStats;
         @Nullable
         public final String usageEventId;
+        @Nullable public final String modelName;
 
         RecognitionResponse(String businessJson, @Nullable UsageStats usageStats) {
             this(businessJson, usageStats, null);
@@ -84,9 +85,15 @@ public class DoubaoVisionClient {
                 @Nullable UsageStats usageStats,
                 @Nullable String usageEventId
         ) {
+            this(businessJson, usageStats, usageEventId, null);
+        }
+
+        RecognitionResponse(String businessJson, @Nullable UsageStats usageStats,
+                @Nullable String usageEventId, @Nullable String modelName) {
             this.businessJson = businessJson;
             this.usageStats = usageStats;
             this.usageEventId = usageEventId;
+            this.modelName = modelName;
         }
     }
 
@@ -316,6 +323,7 @@ public class DoubaoVisionClient {
                         }
                         return;
                     }
+                    sitesApiSupport.captureAnonymousSession(closeableResponse);
                     callback.onSuccess(parseGatewayResponse(responseBody));
                 } catch (Exception exception) {
                     callback.onFailure(exception);
@@ -347,7 +355,8 @@ public class DoubaoVisionClient {
         return new RecognitionResponse(
                 businessJson,
                 extractUsageStats(data),
-                isBlank(usageEventId) ? null : usageEventId
+                isBlank(usageEventId) ? null : usageEventId,
+                data.optString("model", null)
         );
     }
 

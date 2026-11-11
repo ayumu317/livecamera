@@ -210,7 +210,7 @@ public class MainActivity extends AppCompatActivity {
     private DoubaoVisionClient doubaoVisionClient;
     private AnitabiApiClient anitabiApiClient;
     private SerpApiClient serpApiClient;
-    private TencentLocationHelper tencentLocationHelper;
+    private DeviceLocationProvider deviceLocationProvider;
     private LocationSearchClient locationSearchClient;
     private TourInfoApiClient tourInfoApiClient;
     private TourAuthSession tourAuthSession;
@@ -251,6 +251,7 @@ public class MainActivity extends AppCompatActivity {
     private Integer lastManagementRecognitionId;
     private String lastManagementSupplementText;
     private DoubaoVisionClient.UsageStats lastDoubaoUsageStats;
+    private String lastDoubaoModelId;
     private String lastDoubaoUsageEventId;
     private final Set<String> currentUsageEventIds = new HashSet<>();
     private String lastManualCorrectedAnimeName;
@@ -424,7 +425,7 @@ public class MainActivity extends AppCompatActivity {
         doubaoVisionClient = new DoubaoVisionClient(this);
         anitabiApiClient = new AnitabiApiClient(this);
         serpApiClient = new SerpApiClient(this);
-        tencentLocationHelper = new TencentLocationHelper(this);
+        deviceLocationProvider = new NativeLocationHelper(this);
         locationSearchClient = new LocationSearchClient(this);
         tourInfoApiClient = TourManagementBackendConfig.newClient(this);
         tourAuthSession = new TourAuthSession(this);
@@ -483,8 +484,8 @@ public class MainActivity extends AppCompatActivity {
         if (tourInfoApiClient != null) {
             tourInfoApiClient.cancelAll();
         }
-        if (tencentLocationHelper != null) {
-            tencentLocationHelper.stop();
+        if (deviceLocationProvider != null) {
+            deviceLocationProvider.stop();
         }
     }
 
@@ -1176,6 +1177,7 @@ public class MainActivity extends AppCompatActivity {
         showProcessingPlaceholder();
         updateLoadingState(true);
         lastDoubaoUsageStats = null;
+        lastDoubaoModelId = null;
         clearCurrentCandidateState();
         clearLocationRoutingState();
         int searchGeneration = beginNewSearchGeneration();
@@ -1586,6 +1588,7 @@ public class MainActivity extends AppCompatActivity {
         updateLoadingState(true);
         lastParsedResult = null;
         lastDoubaoUsageStats = null;
+        lastDoubaoModelId = null;
         clearCurrentResultSnapshot();
         clearCurrentCandidateState();
         clearLocationRoutingState();
@@ -1771,7 +1774,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void startSingleDeviceLocation(int searchGeneration) {
-        if (tencentLocationHelper == null || isStaleSearch(searchGeneration)) {
+        if (deviceLocationProvider == null || isStaleSearch(searchGeneration)) {
             return;
         }
         if (hasLocationPermission()) {
@@ -1786,18 +1789,17 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void requestCurrentDeviceLocation(int searchGeneration) {
-        if (tencentLocationHelper == null || isStaleSearch(searchGeneration)) {
+        if (deviceLocationProvider == null || isStaleSearch(searchGeneration)) {
             return;
         }
-        currentTencentLocationCallCount++;
-        tencentLocationHelper.startSingleLocation(new TencentLocationHelper.LocationCallback() {
+        deviceLocationProvider.startSingleLocation(new DeviceLocationProvider.LocationCallback() {
             @Override
             public void onSuccess(double latitude, double longitude, @Nullable String address) {
                 if (isStaleSearch(searchGeneration)) {
                     return;
                 }
                 currentDeviceLocation = new DeviceLocationSnapshot(latitude, longitude, address);
-                Log.d(DEBUG_TAG, "腾讯定位成功: lat=" + latitude + ", lng=" + longitude + ", address=" + address);
+                Log.d(DEBUG_TAG, "原生定位成功（WGS84）");
             }
 
             @Override
@@ -1805,7 +1807,7 @@ public class MainActivity extends AppCompatActivity {
                 if (isStaleSearch(searchGeneration)) {
                     return;
                 }
-                Log.w(DEBUG_TAG, "腾讯定位失败: " + reason);
+                Log.w(DEBUG_TAG, "原生定位失败: " + reason);
             }
         });
     }
@@ -1883,8 +1885,8 @@ public class MainActivity extends AppCompatActivity {
         currentNavigationTarget = new LocationNavigationTarget(
                 chooseFirstNonBlank(locationResult.getName(), parsedResult.locationName),
                 chooseFirstNonBlank(locationResult.getAddress(), parsedResult.locationName),
-                locationResult.getLatitude(),
-                locationResult.getLongitude()
+                locationResult.hasNavigableCoordinates() ? locationResult.getLatitude() : null,
+                locationResult.hasNavigableCoordinates() ? locationResult.getLongitude() : null
         );
         if (!locationResult.hasCoordinates()) {
             Log.w(DEBUG_TAG, "定位网关已命中，但缺少精确坐标: " + parsedResult.locationName);
@@ -1896,10 +1898,33 @@ public class MainActivity extends AppCompatActivity {
         if (!parsedResult.isDomestic && tvDesc != null) {
             String locationHint = chooseFirstNonBlank(
                     locationResult.getAddress(),
-                    "已从双引擎定位网关拿到精确坐标，稍后可直接在地图中导航"
+                    "地点坐标待确认，可先使用地图名称搜索"
             );
             tvDesc.setVisibility(View.VISIBLE);
-            tvDesc.setText("定位网关命中：" + locationHint);
+            tvDesc.setText("地点查询：" + locationHint);
+        }
+        List<LocationSearchClient.LocationResult> choices = locationResult.getCandidates();
+        if (!choices.isEmpty()) {
+            final int dialogSearchGeneration = activeSearchGeneration;
+            String[] labels = new String[choices.size() + 1];
+            for (int i = 0; i < choices.size(); i++) {
+                labels[i] = choices.get(i).getName() + "\n" + choices.get(i).getAddress();
+            }
+            labels[choices.size()] = "都不符合，使用地图名称搜索";
+            new androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("请确认目的地\n" + locationResult.getAttribution())
+                    .setItems(labels, (dialog, which) -> {
+                        if (isStaleSearch(dialogSearchGeneration)) return;
+                        if (which < choices.size()) {
+                            LocationSearchClient.LocationResult chosen = choices.get(which);
+                            currentNavigationTarget = new LocationNavigationTarget(chosen.getName(),
+                                    chosen.getAddress(), chosen.getLatitude(), chosen.getLongitude());
+                            showToast("已确认目的地：" + chosen.getName());
+                            if (parsedResult.isDomestic) renderDomesticTravelResult(parsedResult, true);
+                        }
+                    })
+                    .setNegativeButton("暂不选择", null)
+                    .show();
         }
     }
 
@@ -3237,7 +3262,7 @@ public class MainActivity extends AppCompatActivity {
             switchResultMode(ResultMode.DOMESTIC);
             cardResult.setVisibility(View.VISIBLE);
             chipResultState.setText("风景旅行");
-            chipConfidence.setText(buildResultQualityLabel(parsedResult, fromGateway ? "腾讯双引擎" : "AI 景点识别"));
+            chipConfidence.setText(buildResultQualityLabel(parsedResult, fromGateway ? "地点查询" : "AI 景点识别"));
             String locationDisplayName = getPreferredLocationDisplayName(parsedResult.locationName);
             tvAnimeTitle.setText(locationDisplayName);
             tvLocationName.setVisibility(View.GONE);
@@ -4971,8 +4996,8 @@ public class MainActivity extends AppCompatActivity {
         if (doubaoVisionClient != null) {
             doubaoVisionClient.cancelAll();
         }
-        if (tencentLocationHelper != null) {
-            tencentLocationHelper.stop();
+        if (deviceLocationProvider != null) {
+            deviceLocationProvider.stop();
         }
         lastParsedResult = null;
         clearCurrentResultSnapshot();
@@ -5755,13 +5780,16 @@ public class MainActivity extends AppCompatActivity {
         String locationLabel = Uri.encode(getPreferredLocationDisplayName(fallbackLocationName));
         double latitude = currentNavigationTarget.latitude;
         double longitude = currentNavigationTarget.longitude;
-        Uri geoUri = Uri.parse("geo:" + latitude + "," + longitude + "?q=" + latitude + "," + longitude + "(" + locationLabel + ")");
-        Intent geoIntent = new Intent(Intent.ACTION_VIEW, geoUri);
-        if (geoIntent.resolveActivity(getPackageManager()) != null) {
-            startActivity(geoIntent);
+        // A generic geo: intent doesn't state WGS84/GCJ-02. For domestic points
+        // delegate by verified name/address until a vendor conversion is ready.
+        if (lastParsedResult != null && lastParsedResult.isDomestic) {
+            String query = Uri.encode(chooseFirstNonBlank(currentNavigationTarget.address,
+                    currentNavigationTarget.displayName, fallbackLocationName));
+            Intent search = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + query));
+            if (search.resolveActivity(getPackageManager()) != null) startActivity(search);
+            else startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + query)));
             return;
         }
-
         StringBuilder directionsUrl = new StringBuilder("https://www.google.com/maps/dir/?api=1");
         if (currentDeviceLocation != null && currentDeviceLocation.hasCoordinates()) {
             directionsUrl.append("&origin=")
@@ -6343,7 +6371,7 @@ public class MainActivity extends AppCompatActivity {
                 .put("recognition_mode", recognitionMode != null
                         ? recognitionMode.name().toLowerCase(Locale.ROOT)
                         : "auto")
-                .put("ai_model", chooseFirstNonBlank(BuildConfig.DOUBAO_MODEL_ID, "doubao"))
+                .put("ai_model", chooseFirstNonBlank(lastDoubaoModelId, BuildConfig.DOUBAO_MODEL_ID, "doubao"))
                 .put("recognized_theme", chooseFirstNonBlank(
                         animeName,
                         lastParsedResult != null ? lastParsedResult.animeTitle : null
@@ -6668,6 +6696,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void cacheDoubaoUsage(@Nullable DoubaoVisionClient.RecognitionResponse response) {
+        lastDoubaoModelId = response == null ? null : response.modelName;
         lastDoubaoUsageStats = response == null ? null : response.usageStats;
         lastDoubaoUsageEventId = response == null ? null : response.usageEventId;
         captureUsageEventId(lastDoubaoUsageEventId);
@@ -6705,7 +6734,7 @@ public class MainActivity extends AppCompatActivity {
         payload.put("service_provider", "doubao")
                 .put("service_type", "vision_recognition")
                 .put("endpoint", TourManagementBackendConfig.resolveBaseUrl(this) + "/api/app/vision/identify")
-                .put("model_id", chooseFirstNonBlank(BuildConfig.DOUBAO_MODEL_ID, "doubao"))
+                .put("model_id", chooseFirstNonBlank(lastDoubaoModelId, BuildConfig.DOUBAO_MODEL_ID, "doubao"))
                 .put("input_tokens", lastDoubaoUsageStats.inputTokens)
                 .put("output_tokens", lastDoubaoUsageStats.outputTokens)
                 .put("total_tokens", lastDoubaoUsageStats.totalTokens)
@@ -6974,7 +7003,13 @@ public class MainActivity extends AppCompatActivity {
         double outputPrice = DOUBAO_LITE_TIER_1_OUTPUT_PRICE_PER_MILLION;
         String tierLabel = "输入长度 <= 32K";
 
-        if (inputTokens > DOUBAO_LITE_TIER_2_MAX_INPUT_TOKENS) {
+        String effectiveModel = chooseFirstNonBlank(lastDoubaoModelId, BuildConfig.DOUBAO_MODEL_ID, "");
+        if (effectiveModel.startsWith("doubao-seed-evolving") || "doubao-seed-2-1-pro-260915".equals(effectiveModel)) {
+            inputPrice = 6d;
+            cachedInputPrice = 1.2d;
+            outputPrice = 30d;
+            tierLabel = "Seed Evolving / Pro 官方估算";
+        } else if (inputTokens > DOUBAO_LITE_TIER_2_MAX_INPUT_TOKENS) {
             inputPrice = DOUBAO_LITE_TIER_3_INPUT_PRICE_PER_MILLION;
             cachedInputPrice = DOUBAO_LITE_TIER_3_CACHED_INPUT_PRICE_PER_MILLION;
             outputPrice = DOUBAO_LITE_TIER_3_OUTPUT_PRICE_PER_MILLION;
@@ -7294,6 +7329,7 @@ public class MainActivity extends AppCompatActivity {
         currentTencentLocationCallCount = 0;
         currentLocationGatewayCallCount = 0;
         lastDoubaoUsageStats = null;
+        lastDoubaoModelId = null;
         lastDoubaoUsageEventId = null;
         currentUsageEventIds.clear();
     }

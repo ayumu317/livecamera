@@ -9,6 +9,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.Call;
@@ -41,6 +43,9 @@ public class LocationSearchClient {
         private final String address;
         private final Double longitude;
         private final Double latitude;
+        private String coordinateType = "UNKNOWN";
+        private String attribution = "";
+        private final List<LocationResult> candidates = new ArrayList<>();
 
         public LocationResult(
                 @Nullable String name,
@@ -75,8 +80,15 @@ public class LocationSearchClient {
         }
 
         public boolean hasCoordinates() {
-            return latitude != null && longitude != null;
+            return latitude != null && longitude != null && Double.isFinite(latitude)
+                    && Double.isFinite(longitude) && Math.abs(latitude) <= 90
+                    && Math.abs(longitude) <= 180;
         }
+
+        public boolean hasNavigableCoordinates() { return hasCoordinates() && "WGS84".equals(coordinateType); }
+        public String getCoordinateType() { return coordinateType; }
+        public String getAttribution() { return attribution; }
+        public List<LocationResult> getCandidates() { return new ArrayList<>(candidates); }
     }
 
     /**
@@ -87,16 +99,16 @@ public class LocationSearchClient {
     }
 
     public LocationSearchClient(@NonNull Context context) {
-        this(new SitesApiSupport(context));
+        this(new SitesApiSupport(context), SitesHttpClientFactory.create(context, false));
     }
 
     LocationSearchClient(@Nullable SitesApiSupport sitesApiSupport) {
+        this(sitesApiSupport, SitesHttpClientFactory.create(null, false));
+    }
+
+    private LocationSearchClient(@Nullable SitesApiSupport sitesApiSupport, @NonNull OkHttpClient client) {
         this.sitesApiSupport = sitesApiSupport;
-        okHttpClient = new OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
-                .build();
+        okHttpClient = client;
     }
 
     @Nullable
@@ -131,6 +143,7 @@ public class LocationSearchClient {
                     )
                     .addQueryParameter("keyword", keyword.trim())
                     .addQueryParameter("isDomestic", String.valueOf(isDomestic))
+                    .addQueryParameter("locationVersion", "2")
                     .build();
         } catch (Exception exception) {
             callback.onFailure(exception);
@@ -186,6 +199,23 @@ public class LocationSearchClient {
                 getDouble(object, "longitude"),
                 getDouble(object, "latitude")
         );
+        locationResult.coordinateType = getString(object, "coordinate_type");
+        locationResult.attribution = getString(object, "attribution");
+        if (object.has("candidates") && object.get("candidates").isJsonArray()) {
+            for (JsonElement item : object.getAsJsonArray("candidates")) {
+                if (!item.isJsonObject()) continue;
+                JsonObject candidate = item.getAsJsonObject();
+                LocationResult option = new LocationResult(getString(candidate, "name"),
+                        getString(candidate, "address"), getDouble(candidate, "longitude"),
+                        getDouble(candidate, "latitude"));
+                option.coordinateType = getString(candidate, "coordinate_type");
+                option.attribution = getString(candidate, "attribution");
+                if (option.hasNavigableCoordinates() && !isBlank(option.name)) {
+                    locationResult.candidates.add(option);
+                }
+                if (locationResult.candidates.size() >= 5) break;
+            }
+        }
         if (isBlank(locationResult.getName()) && !locationResult.hasCoordinates()) {
             throw new IOException("定位网关未返回有效地点");
         }

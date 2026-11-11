@@ -38,6 +38,7 @@ public class TourInfoApiClient {
     private final OkHttpClient httpClient;
     private final Gson gson;
     private final String baseUrl;
+    @Nullable private final SitesApiSupport anonymousSupport;
 
     public TourInfoApiClient() {
         this(DEFAULT_BASE_URL);
@@ -51,6 +52,7 @@ public class TourInfoApiClient {
         this.baseUrl = normalizeBaseUrl(baseUrl);
         this.gson = new Gson();
         this.httpClient = newHttpClient(context);
+        this.anonymousSupport = context == null ? null : new SitesApiSupport(context);
     }
 
     @NonNull
@@ -517,6 +519,7 @@ public class TourInfoApiClient {
     }
 
     private Request addCommonHeaders(@NonNull Request.Builder builder) {
+        if (anonymousSupport != null) anonymousSupport.addAnonymousSession(builder);
         return builder
                 .header("Accept", "application/json")
                 .header("User-Agent", APP_USER_AGENT)
@@ -566,6 +569,7 @@ public class TourInfoApiClient {
                         notifyFailure(callback, new IOException(message));
                         return;
                     }
+                    if (anonymousSupport != null) anonymousSupport.captureAnonymousSession(closeable);
                     String body = closeable.body() != null ? closeable.body().string() : "";
                     notifySuccess(callback, parseData(body, dataType));
                 } catch (Exception e) {

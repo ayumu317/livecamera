@@ -44,7 +44,7 @@ public class DoubaoVisionClientTest {
         String body = "{\"success\":true,\"data\":{"
                 + "\"cleaned_json\":\"{\\\"anime_names\\\":[\\\"作品A\\\"],"
                 + "\\\"location_name\\\":\\\"东京\\\",\\\"is_domestic\\\":false}\","
-                + "\"usage_event_id\":\"usage_123\","
+                + "\"usage_event_id\":\"usage_123\",\"model\":\"doubao-seed-evolving-latest-version\","
                 + "\"usage\":{\"input_tokens\":100,\"output_tokens\":20,"
                 + "\"total_tokens\":120,\"cached_input_tokens\":10}}}";
 
@@ -52,6 +52,7 @@ public class DoubaoVisionClientTest {
                 DoubaoVisionClient.parseGatewayResponse(body);
 
         assertEquals("usage_123", response.usageEventId);
+        assertEquals("doubao-seed-evolving-latest-version", response.modelName);
         assertNotNull(response.usageStats);
         assertEquals(100, response.usageStats.inputTokens);
         assertEquals(20, response.usageStats.outputTokens);
