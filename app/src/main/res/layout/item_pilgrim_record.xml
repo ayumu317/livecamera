@@ -4,10 +4,10 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="14dp"
+    android:layout_marginBottom="16dp"
     app:cardBackgroundColor="@color/surface_primary"
-    app:cardCornerRadius="24dp"
-    app:cardElevation="1dp"
+    app:cardCornerRadius="26dp"
+    app:cardElevation="2dp"
     app:strokeColor="@color/card_stroke"
     app:strokeWidth="1dp">
 
@@ -15,90 +15,171 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:padding="14dp">
 
-        <com.google.android.material.imageview.ShapeableImageView
-            android:id="@+id/ivRecordPhoto"
+        <!-- Polaroid Photo Frame with Floating Anime Stamp -->
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="220dp"
-            android:background="@color/image_placeholder"
-            android:contentDescription="@string/diary_record_image"
-            android:scaleType="centerCrop"
-            app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.MediumComponent"
-            tools:src="@android:drawable/screen_background_light_transparent" />
+            android:layout_height="wrap_content">
 
-        <TextView
-            android:id="@+id/tvRecordAnimeTitle"
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/ivRecordPhoto"
+                android:layout_width="match_parent"
+                android:layout_height="210dp"
+                android:background="@color/image_placeholder"
+                android:contentDescription="@string/diary_record_image"
+                android:scaleType="centerCrop"
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.LargeComponent"
+                tools:src="@android:drawable/screen_background_light_transparent" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="10dp"
+                android:background="@drawable/bg_overseas_badge"
+                android:includeFontPadding="false"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
+                android:tag="keep_style"
+                android:text="✦ 巡礼票根"
+                android:textColor="@android:color/white"
+                android:textSize="10.5sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+        </FrameLayout>
+
+        <!-- Ticket Stub Perforation Divider -->
+        <View
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="2dp"
             android:layout_marginTop="14dp"
-            android:includeFontPadding="false"
-            android:textColor="@color/text_primary"
-            android:textSize="19sp"
-            android:textStyle="bold"
-            tools:text="《作品标题占位》" />
+            android:background="@drawable/bg_ticket_divider"
+            android:layerType="software" />
 
-        <TextView
-            android:id="@+id/tvRecordLocation"
+        <!-- Ticket Metadata & Description -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:includeFontPadding="false"
-            android:textColor="@color/text_secondary"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            tools:text="现实地点名称占位" />
+            android:orientation="vertical"
+            android:paddingStart="4dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="4dp">
 
-        <TextView
-            android:id="@+id/tvRecordTime"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textColor="@color/brand_primary"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            tools:text="记录时间：2026-03-20 21:30" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tvRecordDescription"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:lineSpacingExtra="5dp"
-            android:maxLines="2"
-            android:ellipsize="end"
-            android:textColor="@color/text_body"
-            android:textSize="14sp"
-            tools:text="这里显示本次巡礼结果的摘要说明，包括剧情场景、取景点信息与补充备注。" />
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnRecordDetail" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="12dp"
-            android:text="查看详情" android:textColor="@color/brand_primary"
-            app:backgroundTint="@color/chip_brand_background" app:cornerRadius="16dp"
-            tools:ignore="HardcodedText" />
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnDeleteRecord"
-            android:visibility="gone"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_gravity="end"
-            android:layout_marginTop="12dp"
-            android:minHeight="42dp"
-            android:text="删除"
-            android:textAllCaps="false"
-            android:textColor="#B42318"
-            android:textSize="13sp"
-            android:textStyle="bold"
-            app:backgroundTint="#FFF4F2"
-            app:cornerRadius="16dp"
-            app:icon="@drawable/ic_trash_delete"
-            app:iconPadding="6dp"
-            app:iconSize="16dp"
-            app:iconTint="#B42318"
-            app:rippleColor="#22B42318"
-            app:strokeColor="#FFDAD5"
-            app:strokeWidth="1dp"
-            tools:ignore="HardcodedText" />
+                <TextView
+                    android:id="@+id/tvRecordAnimeTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
+                    android:textColor="@color/text_primary"
+                    android:textSize="18sp"
+                    android:textStyle="bold"
+                    tools:text="《作品标题占位》" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvRecordLocation"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:drawableStart="@drawable/ic_map_pin"
+                    android:drawablePadding="5dp"
+                    android:drawableTint="@color/brand_primary"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:singleLine="true"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold"
+                    tools:text="海边车站 · 镰仓高校前" />
+
+                <TextView
+                    android:id="@+id/tvRecordTime"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:includeFontPadding="false"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:text="2026-11-25 11:15" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvRecordDescription"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:ellipsize="end"
+                android:lineSpacingExtra="5dp"
+                android:maxLines="2"
+                android:textColor="@color/text_body"
+                android:textSize="13.5sp"
+                tools:text="这里显示本次巡礼结果的摘要说明，包括剧情场景、取景点信息与补充备注。" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnRecordDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="46dp"
+                android:text="查看巡礼详情"
+                android:textAllCaps="false"
+                android:textColor="@color/brand_primary"
+                android:textSize="13.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/chip_brand_background"
+                app:cornerRadius="16dp"
+                app:icon="@drawable/ic_diary_book"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="16dp"
+                app:iconTint="@color/brand_primary"
+                tools:ignore="HardcodedText" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDeleteRecord"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:layout_gravity="end"
+                android:layout_marginTop="10dp"
+                android:minHeight="42dp"
+                android:text="删除"
+                android:textAllCaps="false"
+                android:textColor="#B42318"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:backgroundTint="#FFF4F2"
+                app:cornerRadius="16dp"
+                app:icon="@drawable/ic_trash_delete"
+                app:iconPadding="6dp"
+                app:iconSize="16dp"
+                app:iconTint="#B42318"
+                app:rippleColor="#22B42318"
+                app:strokeColor="#FFDAD5"
+                app:strokeWidth="1dp"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
     </LinearLayout>
 
 </com.google.android.material.card.MaterialCardView>

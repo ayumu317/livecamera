@@ -6234,10 +6234,6 @@ public class MainActivity extends AppCompatActivity {
             lp.setMarginStart(bothVisible ? dp(6) : 0);
             btnNavigateSpot.setLayoutParams(lp);
         }
-        View row = findOptionalViewByName("layoutResultSecondaryActions");
-        if (row != null) {
-            row.setVisibility((nextVisible || navVisible) ? View.VISIBLE : View.GONE);
-        }
     }
 
     private void updateNextStepHint() {

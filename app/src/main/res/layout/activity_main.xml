@@ -632,7 +632,6 @@
                                 android:id="@+id/layoutResultSecondaryActions"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="8dp"
                                 android:baselineAligned="false"
                                 android:orientation="horizontal">
 
@@ -640,6 +639,7 @@
                                     android:id="@+id/btnNextOption"
                                     android:layout_width="0dp"
                                     android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
                                     android:layout_weight="1"
                                     android:insetTop="0dp"
                                     android:insetBottom="0dp"
@@ -670,6 +670,7 @@
                                     android:id="@+id/btnNavigateSpot"
                                     android:layout_width="0dp"
                                     android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
                                     android:layout_weight="1"
                                     android:background="@drawable/bg_domestic_nav_button"
                                     android:insetTop="0dp"

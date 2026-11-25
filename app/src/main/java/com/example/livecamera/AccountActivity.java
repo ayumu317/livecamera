@@ -300,6 +300,10 @@ public class AccountActivity extends AppCompatActivity {
                 ? authSession.getDisplayName() + " · " + ("admin".equals(authSession.getRole()) ? "管理员" : "用户")
                 : "未登录");
         tvAccountUser.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+        View cardAccountAuth = findViewById(R.id.cardAccountAuth);
+        if (cardAccountAuth != null) {
+            cardAccountAuth.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
+        }
         findViewById(R.id.layoutAccountCredential).setVisibility(loggedIn ? View.GONE : View.VISIBLE);
         etAccountUsername.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
         etAccountCredential.setVisibility(loggedIn ? View.GONE : View.VISIBLE);

@@ -1,66 +1,176 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/layoutDetailSheetRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:clipToPadding="false"
-    android:padding="20dp">
+    android:background="@drawable/bg_bottom_sheet_surface"
+    android:orientation="vertical"
+    android:paddingStart="20dp"
+    android:paddingTop="12dp"
+    android:paddingEnd="20dp"
+    android:paddingBottom="24dp">
+
+    <!-- Bottom Sheet Drag Handle -->
+    <View
+        android:layout_width="42dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:background="@drawable/bg_sheet_handle"
+        android:tag="keep_style" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <com.google.android.material.imageview.ShapeableImageView
-            android:id="@+id/ivDetailPhoto"
-            android:layout_width="match_parent"
-            android:layout_height="220dp"
-            android:background="@color/image_placeholder"
-            android:contentDescription="@string/diary_record_image"
-            android:scaleType="fitCenter"
-            app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.MediumComponent"
-            tools:src="@android:drawable/screen_background_light_transparent" />
+        android:layout_marginTop="14dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
         <TextView
-            android:id="@+id/tvDetailAnimeTitle"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_overseas_badge"
             android:includeFontPadding="false"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="20sp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="5dp"
+            android:tag="keep_style"
+            android:text="✦ 巡礼打卡档案"
+            android:textColor="@android:color/white"
+            android:textSize="11.5sp"
             android:textStyle="bold"
-            tools:text="LoveLive! 虹咲学园校园偶像同好会" />
+            tools:ignore="HardcodedText" />
 
-        <TextView
-            android:id="@+id/tvDetailLocation"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:includeFontPadding="false"
-            android:textColor="?attr/colorPrimary"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            tools:text="东京台场 彩虹大桥" />
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/tvDetailTime"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textColor="?attr/colorOnSurfaceVariant"
-            android:textSize="13sp"
-            tools:text="保存时间：2026-05-10 18:30" />
-
-        <TextView
-            android:id="@+id/tvDetailDescription"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:lineSpacingExtra="5dp"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="16sp"
-            tools:text="AI 巡礼解说内容会显示在这里。" />
+            android:includeFontPadding="false"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            tools:text="记录时间：2026-11-25 11:15" />
     </LinearLayout>
-</ScrollView>
+
+    <androidx.core.widget.NestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="14dp"
+        android:layout_weight="1"
+        android:fillViewport="false">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/ivDetailPhoto"
+                android:layout_width="match_parent"
+                android:layout_height="236dp"
+                android:background="@color/image_placeholder"
+                android:contentDescription="@string/diary_record_image"
+                android:scaleType="fitCenter"
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.LargeComponent"
+                tools:src="@android:drawable/screen_background_light_transparent" />
+
+            <TextView
+                android:id="@+id/tvDetailAnimeTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:includeFontPadding="false"
+                android:textColor="@color/text_primary"
+                android:textSize="21sp"
+                android:textStyle="bold"
+                tools:text="LoveLive! 虹咲学园学园偶像同好会" />
+
+            <TextView
+                android:id="@+id/tvDetailLocation"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:drawableStart="@drawable/ic_map_pin"
+                android:drawablePadding="6dp"
+                android:drawableTint="@color/brand_primary"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:textColor="@color/brand_primary"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                tools:text="东京台场 彩虹大桥" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="2dp"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_ticket_divider"
+                android:layerType="software" />
+
+            <TextView
+                android:id="@+id/tvDetailDescription"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:lineSpacingExtra="6dp"
+                android:textColor="@color/text_body"
+                android:textSize="15sp"
+                tools:text="AI 巡礼解说内容会显示在这里。" />
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <!-- Bottom Sheet Footer Actions -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDetailDelete"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginEnd="10dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="48dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="18dp"
+            android:text="删除"
+            android:textAllCaps="false"
+            android:textColor="@color/danger_text"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/danger_background"
+            app:cornerRadius="16dp"
+            app:icon="@drawable/ic_trash_delete"
+            app:iconGravity="textStart"
+            app:iconPadding="6dp"
+            app:iconSize="17dp"
+            app:iconTint="@color/danger_text"
+            app:strokeColor="@color/danger_stroke"
+            app:strokeWidth="1dp"
+            tools:ignore="HardcodedText" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDetailClose"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="48dp"
+            android:text="关闭"
+            android:textAllCaps="false"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            app:backgroundTint="@color/brand_primary"
+            app:cornerRadius="16dp"
+            tools:ignore="HardcodedText" />
+    </LinearLayout>
+</LinearLayout>

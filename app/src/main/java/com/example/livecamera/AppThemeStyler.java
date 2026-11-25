@@ -193,7 +193,22 @@ public final class AppThemeStyler {
         tintViewHierarchy(rootView, palette, dp(activity, 16));
     }
 
+    public static void applyToBottomSheet(@NonNull Context context, @NonNull View sheetRoot) {
+        Palette palette = resolvePalette(context);
+        int radius = dp(context, 28);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadii(new float[] {radius, radius, radius, radius, 0, 0, 0, 0});
+        bg.setColor(palette.surface);
+        sheetRoot.setBackground(bg);
+        tintViewHierarchy(sheetRoot, palette, dp(context, 16));
+    }
+
     private static void tintViewHierarchy(@NonNull View view, @NonNull Palette palette, int fieldRadiusPx) {
+        Object tag = view.getTag();
+        if ("keep_style".equals(tag)) {
+            return;
+        }
         if (view instanceof MaterialCardView) {
             MaterialCardView card = (MaterialCardView) view;
             card.setCardBackgroundColor(palette.surface);
@@ -221,7 +236,7 @@ public final class AppThemeStyler {
         } else if (view instanceof TextView) {
             TextView tv = (TextView) view;
             int id = tv.getId();
-            if (id == R.id.tvSettingValue || id == R.id.tvRecordTime) {
+            if (id == R.id.tvSettingValue || id == R.id.tvRecordTime || id == R.id.tvDetailLocation) {
                 tv.setTextColor(palette.primary);
             } else if ("›".equals(tv.getText().toString())) {
                 tv.setTextColor(palette.primary);
@@ -263,13 +278,14 @@ public final class AppThemeStyler {
 
     private static void styleSecondaryButton(@NonNull MaterialButton button, @NonNull Palette palette) {
         int id = button.getId();
-        if (id == R.id.btnDeleteRecord) {
+        if (id == R.id.btnDeleteRecord || id == R.id.btnDetailDelete) {
             return;
         }
         boolean isPrimaryFilled = id == R.id.btnAccountLogin
                 || id == R.id.btnProfileSave
                 || id == R.id.btnDiaryEmptyAction
-                || id == R.id.btnTravelPlanAddPlace;
+                || id == R.id.btnTravelPlanAddPlace
+                || id == R.id.btnDetailClose;
         if (isPrimaryFilled) {
             int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
             button.setBackgroundTintList(new ColorStateList(

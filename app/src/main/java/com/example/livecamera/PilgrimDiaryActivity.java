@@ -20,6 +20,8 @@ import androidx.core.view.WindowInsetsCompat;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -240,12 +242,15 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void showRecordDetail(PilgrimRecord record) {
+        BottomSheetDialog sheetDialog = new BottomSheetDialog(this);
         View detailView = LayoutInflater.from(this).inflate(R.layout.dialog_pilgrim_record_detail, null, false);
         ShapeableImageView ivDetailPhoto = detailView.findViewById(R.id.ivDetailPhoto);
         TextView tvDetailAnimeTitle = detailView.findViewById(R.id.tvDetailAnimeTitle);
         TextView tvDetailLocation = detailView.findViewById(R.id.tvDetailLocation);
         TextView tvDetailTime = detailView.findViewById(R.id.tvDetailTime);
         TextView tvDetailDescription = detailView.findViewById(R.id.tvDetailDescription);
+        MaterialButton btnDetailClose = detailView.findViewById(R.id.btnDetailClose);
+        MaterialButton btnDetailDelete = detailView.findViewById(R.id.btnDetailDelete);
 
         tvDetailAnimeTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvDetailLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
@@ -255,13 +260,25 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 getString(R.string.diary_record_description_placeholder)
         ));
         bindRecordImage(ivDetailPhoto, record);
+        AppThemeStyler.applyToBottomSheet(this, detailView);
 
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("巡礼详情")
-                .setView(detailView)
-                .setPositiveButton("关闭", null)
-                .setNegativeButton("删除", (dialog, which) -> confirmDeleteRecord(record))
-                .show();
+        btnDetailClose.setOnClickListener(view -> sheetDialog.dismiss());
+        btnDetailDelete.setOnClickListener(view -> {
+            sheetDialog.dismiss();
+            confirmDeleteRecord(record);
+        });
+
+        sheetDialog.setContentView(detailView);
+        sheetDialog.setOnShowListener(dialogInterface -> {
+            View bottomSheet = sheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (bottomSheet != null) {
+                bottomSheet.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(bottomSheet);
+                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                behavior.setSkipCollapsed(true);
+            }
+        });
+        sheetDialog.show();
     }
 
     private void confirmDeleteRecord(PilgrimRecord record) {

@@ -52,6 +52,21 @@
   - **星夜幻彩胶片分镜台 +「原片 vs 实拍」同框比对**：升级 `bg_overseas_film.xml` 与 `bg_overseas_badge.xml`；在 `cardReferenceFrame` 内保留 `iv_result_reference`（动画原片），并新增 `layoutUserShotCompare` + `ivUserShotCompare`——当存在原片参考图且用户已选择本地实拍图（`selectedImageUri != null`）时，自动同框展示「ANIME SCENE · 原片」与「REAL SHOT · 我的实拍对照」；
   - **番剧档案卡与手动纠错面板卡片化**：`layoutWorkInfo` 增加柔和底框 `bg_work_info_card.xml`；`layoutAnimeRematch` 增加胶囊面板 `bg_rematch_panel.xml`，输入框统一使用圆角描边 `bg_account_field.xml`。
 
+### 3. 第二轮升级：巡礼日记拍立得/票根化与四大二级页面卡片精修（已完成构建与真机实测）
+- **巡礼日记（`PilgrimDiaryActivity.java`、`activity_pilgrim_diary.xml`、`item_pilgrim_record.xml`、`dialog_pilgrim_record_detail.xml`）**：
+  - 列表项重构为**拍立得相框 + 票根虚线（`bg_ticket_divider.xml`）**卡片，新增左上角 `✦ 巡礼票根` 徽章与定位图标；
+  - 搜索栏内嵌 `ic_search_lens.xml` 放大镜图标，空状态升级为 `✦ PILGRIMAGE ALBUM` 卡片；
+  - 详情页从 `MaterialAlertDialogBuilder` 升级为沉浸式 `BottomSheetDialog`（顶部拖拽手柄 `bg_sheet_handle.xml` + `28dp` 圆角底板 `bg_bottom_sheet_surface.xml` + `AppThemeStyler.applyToBottomSheet` 全主题与深色模式适配），保留 `"删除"`（`btnDetailDelete`）与 `"关闭"`（`btnDetailClose`）按钮文案以 100% 兼容 `DiaryPresentationTest`。
+- **账号中心（`activity_account.xml`、`AccountActivity.java`）**：
+  - 拆分为身份通行证卡（`✦ PILGRIM PASS`）、登录注册卡（`cardAccountAuth`，登录后自动隐藏）、个人资料卡（`layoutProfileEditor` 内嵌卡片）、账号安全卡（`layoutCredentialEditor` 内嵌卡片）。
+- **设置页（`item_settings_row.xml`、`SettingsActivity.java`）**：
+  - 每项增加独立 24dp 矢量图标徽章（`ivSettingIcon`），颜色主题项额外展示当前主题色圆点预览（`vSettingSwatch`）。
+- **待出行计划（`activity_travel_plan.xml`、`TravelPlanActivity.java`）**：
+  - 新增 `✦ ROUTE SYNC` 状态横幅卡、选中态主色高亮路线按钮（`updatePlanSelectionHighlight()`）与票根虚线详情卡。
+- **功能介绍 / 巡礼指南（`activity_feature_guide.xml`、`FeatureGuideActivity.java`）**：
+  - 由整页纯文本升级为 4 张图文卡片（头图欢迎卡 + 四步巡礼流 + 三模式图标说明 + 识别小贴士与定位声明），保留 `tvFeatureGuideBody`。
+- **新增第二轮资源文件**：`ic_search_lens.xml`、`bg_ticket_divider.xml`、`bg_sheet_handle.xml`、`bg_bottom_sheet_surface.xml`；`AppThemeStyler.java` 新增 `applyToBottomSheet()` 与 `tag="keep_style"` 保护。
+
 ---
 
 ## 三、文件变更清单
@@ -137,7 +152,7 @@
 
 ## 五、已执行的验证结果
 
-在 `D:\codex\livecamera-lbs` 下已完成以下检查：
+在 `D:\codex\livecamera-lbs` 下已完成以下两轮完整检查：
 
 1. **密钥扫描**：
    ```powershell
@@ -147,4 +162,7 @@
    结果：`[secret-scan] OK: no obvious secrets found in WorkingTree.`（注：仓库内含中文名历史文档，Windows 下建议附带 `core.quotepath=false` 以避免 `git ls-files` 八进制转义引号触发 PowerShell `Test-Path` 路径字符报错）。
 2. **Debug APK 构建**：`.\gradlew.bat :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`
 3. **单元测试**：`.\gradlew.bat :app:testDebugUnitTest --console=plain` -> `BUILD SUCCESSFUL`（0 失败）
-4. **仪器化 UI 测试编译**：`.\gradlew.bat :app:assembleDebugAndroidTest --console=plain` -> `BUILD SUCCESSFUL`
+4. **真机仪器化 UI 表现层全量回归（物理真机 `PJZ110` / `3B158T00KSY00000`）**：
+   - `adb install -r -t` 保留本地数据安装 `app-debug.apk` 与 `app-debug-androidTest.apk` 成功；
+   - 运行 5 组 7 项离线表现层测试（`PreviewPresentationTest`、`ResultPresentationTest`、`AnimeCandidatePresentationTest`、`AccountSettingsPresentationTest`、`DiaryPresentationTest`）-> **`OK (7 tests)` 全部通过（0 失败）**；
+   - **真机发现并修复的问题**：首轮在真机执行 `ResultPresentationTest` 时发现 `syncSecondaryActionSpacing()` 将 `layoutResultSecondaryActions` 设为 `GONE` 会导致外部直接设置 `btnNavigateSpot.setVisibility(View.VISIBLE)` 时按钮无法完成布局；已移除容器隐藏逻辑并将 `layout_marginTop="8dp"` 下沉至按钮自身，复测 7/7 全绿并通过真机截图确认排版无裁切、无遮挡。

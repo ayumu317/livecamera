@@ -13,7 +13,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="20dp"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="14dp"
         android:layout_marginEnd="20dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -45,7 +45,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="14dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -64,12 +64,12 @@
                 android:id="@+id/tvAccountSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="3dp"
                 android:includeFontPadding="false"
-                android:text="登录后后台增强会绑定你的用户数据"
+                android:text="绑定巡礼身份、同步计划与个人资料"
                 android:textColor="@color/text_secondary"
-                android:textSize="13sp"
-                tools:ignore="HardcodedText" android:visibility="gone" />
+                android:textSize="12sp"
+                tools:ignore="HardcodedText" />
         </LinearLayout>
     </LinearLayout>
 
@@ -80,7 +80,7 @@
         android:paddingStart="20dp"
         android:paddingTop="16dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="28dp"
+        android:paddingBottom="32dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -91,11 +91,126 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <!-- Identity Passport Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="18dp"
+                app:cardCornerRadius="24dp"
+                app:cardElevation="2dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_overseas_badge"
+                            android:includeFontPadding="false"
+                            android:paddingHorizontal="12dp"
+                            android:paddingVertical="4dp"
+                            android:tag="keep_style"
+                            android:text="✦ PILGRIM PASS"
+                            android:textColor="@android:color/white"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <ImageView
+                            android:layout_width="96dp"
+                            android:layout_height="56dp"
+                            android:importantForAccessibility="no"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/illustration_journey_auto" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvAccountStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:includeFontPadding="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="20sp"
+                        android:textStyle="bold"
+                        tools:text="登录巡礼账号" />
+
+                    <TextView
+                        android:id="@+id/tvAccountUser"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:lineSpacingExtra="4dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="14sp"
+                        tools:text="未登录时后台增强会使用 android-local" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <LinearLayout
+                android:id="@+id/layoutAccountLoading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_next_step_neutral"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="16dp"
+                android:visibility="gone">
+
+                <ProgressBar
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:indeterminateTint="@color/brand_primary" />
+
+                <TextView
+                    android:id="@+id/tvAccountLoading"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:accessibilityLiveRegion="polite"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    tools:text="正在登录…" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvAccountFeedback"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:accessibilityLiveRegion="polite"
+                android:background="@drawable/bg_next_step_neutral"
+                android:padding="16dp"
+                android:textColor="@color/text_primary"
+                android:textSize="14.5sp"
+                android:visibility="gone" />
+
+            <!-- Auth Form Card (Visible when logged out) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAccountAuth"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                app:cardBackgroundColor="@color/surface_primary"
+                app:cardCornerRadius="24dp"
                 app:cardElevation="1dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
@@ -104,325 +219,369 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="18dp">
+                    android:padding="20dp">
 
-                    <ImageView android:layout_width="match_parent" android:layout_height="88dp"
-                        android:layout_marginBottom="12dp" android:src="@drawable/illustration_journey_auto"
-                        android:scaleType="fitCenter" android:importantForAccessibility="no" />
                     <TextView
-                        android:id="@+id/tvAccountStatus"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:includeFontPadding="false"
+                        android:text="账号登录 / 注册"
                         android:textColor="@color/text_primary"
-                        android:textSize="18sp"
+                        android:textSize="16sp"
                         android:textStyle="bold"
-                        tools:text="未登录" />
+                        tools:ignore="HardcodedText" />
 
-                    <TextView
-                        android:id="@+id/tvAccountUser"
+                    <EditText
+                        android:id="@+id/etAccountUsername"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:autofillHints="username"
+                        android:background="@drawable/bg_account_field"
+                        android:hint="用户名"
+                        android:inputType="text"
+                        android:minHeight="52dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="16dp"
+                        android:singleLine="true"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_secondary"
+                        tools:ignore="HardcodedText" />
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/layoutAccountCredential"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        app:boxBackgroundMode="none"
+                        app:endIconMode="password_toggle"
+                        app:endIconTint="@color/brand_primary"
+                        app:hintEnabled="false">
+
+                        <EditText
+                            android:id="@+id/etAccountCredential"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:autofillHints="password"
+                            android:background="@drawable/bg_account_field"
+                            android:hint="密码"
+                            android:imeOptions="actionDone"
+                            android:inputType="textPassword"
+                            android:minHeight="52dp"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            tools:ignore="HardcodedText" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAccountLogin"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minHeight="52dp"
+                        android:text="登录"
+                        android:textAllCaps="false"
+                        android:textColor="@android:color/white"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/brand_primary"
+                        app:cornerRadius="18dp"
+                        app:icon="@drawable/ic_account_user"
+                        app:iconGravity="textStart"
+                        app:iconPadding="6dp"
+                        app:iconSize="18dp"
+                        app:iconTint="@android:color/white"
+                        tools:ignore="HardcodedText" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAccountRegister"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:lineSpacingExtra="4dp"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="14sp"
-                        tools:text="未登录时后台增强会使用 android-local" />
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minHeight="50dp"
+                        android:text="注册并登录"
+                        android:textAllCaps="false"
+                        android:textColor="@color/brand_primary"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/chip_brand_background"
+                        app:cornerRadius="18dp"
+                        tools:ignore="HardcodedText" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <LinearLayout android:id="@+id/layoutAccountLoading" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginTop="16dp"
-                android:padding="16dp" android:background="@drawable/bg_next_step_neutral"
-                android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
-                <ProgressBar android:layout_width="24dp" android:layout_height="24dp"
-                    android:indeterminateTint="@color/brand_primary" />
-                <TextView android:id="@+id/tvAccountLoading" android:layout_width="0dp"
-                    android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp"
-                    android:textSize="16sp" android:textColor="@color/text_primary"
-                    android:accessibilityLiveRegion="polite" tools:text="正在登录…" />
-            </LinearLayout>
-            <TextView
-                android:id="@+id/tvAccountFeedback"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:padding="16dp"
-                android:background="@drawable/bg_next_step_neutral"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:accessibilityLiveRegion="polite"
-                android:visibility="gone" />
-
-            <EditText
-                android:id="@+id/etAccountUsername"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                android:layout_marginTop="18dp"
-                android:autofillHints="username"
-                android:background="@drawable/bg_account_field"
-                android:hint="用户名"
-                android:inputType="text"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:singleLine="true"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_secondary"
-                tools:ignore="HardcodedText" />
-
-            <com.google.android.material.textfield.TextInputLayout android:id="@+id/layoutAccountCredential"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                app:hintEnabled="false" app:boxBackgroundMode="none" app:endIconMode="password_toggle"
-                app:endIconTint="@color/brand_primary">
-                <EditText
-                android:id="@+id/etAccountCredential"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                android:autofillHints="password"
-                android:background="@drawable/bg_account_field"
-                android:hint="密码"
-                android:inputType="textPassword"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:singleLine="true"
-                    android:imeOptions="actionDone"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_secondary"
-                tools:ignore="HardcodedText" />
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAccountLogin"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="54dp"
-                android:layout_marginTop="18dp"
-                android:text="登录"
-                android:textAllCaps="false"
-                android:textColor="@android:color/white"
-                android:textStyle="bold"
-                app:backgroundTint="@color/brand_primary"
-                app:cornerRadius="27dp"
-                tools:ignore="HardcodedText" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAccountRegister"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="54dp"
-                android:layout_marginTop="10dp"
-                android:text="注册并登录"
-                android:textAllCaps="false"
-                android:textColor="@color/brand_primary"
-                android:textStyle="bold"
-                app:backgroundTint="@color/chip_brand_background"
-                app:cornerRadius="27dp"
-                tools:ignore="HardcodedText" />
-
+            <!-- Profile Editor Card (Visible when logged in) -->
             <LinearLayout
                 android:id="@+id/layoutProfileEditor"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="16dp"
                 android:orientation="vertical"
                 android:visibility="gone">
-                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="个人资料" android:textSize="19sp" android:textStyle="bold"
-                    android:textColor="@color/text_primary" android:layout_marginBottom="12dp"
-                    tools:ignore="HardcodedText" />
 
-
-                <EditText
-                    android:id="@+id/etProfileNickname"
+                <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                    android:background="@drawable/bg_account_field"
-                    android:hint="昵称"
-                    android:inputType="textPersonName"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    tools:ignore="HardcodedText" />
+                    app:cardBackgroundColor="@color/surface_primary"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="1dp"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp">
 
-                <EditText
-                    android:id="@+id/etProfilePhone"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                    android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_account_field"
-                    android:hint="手机号"
-                    android:inputType="phone"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    tools:ignore="HardcodedText" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="20dp">
 
-                <EditText
-                    android:id="@+id/etProfileEmail"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                    android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_account_field"
-                    android:hint="邮箱"
-                    android:inputType="textEmailAddress"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    tools:ignore="HardcodedText" />
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="12dp"
+                            android:text="个人资料"
+                            android:textColor="@color/text_primary"
+                            android:textSize="17sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
 
-                <EditText
-                    android:id="@+id/etProfileAvatarUrl"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                    android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_account_field"
-                    android:hint="头像 URL"
-                    android:inputType="textUri"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    tools:ignore="HardcodedText" />
+                        <EditText
+                            android:id="@+id/etProfileNickname"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_account_field"
+                            android:hint="昵称"
+                            android:inputType="textPersonName"
+                            android:minHeight="50dp"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            tools:ignore="HardcodedText" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnProfileSave"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                android:minHeight="54dp"
-                    android:layout_marginTop="12dp"
-                    android:text="保存资料"
-                    android:textAllCaps="false"
-                    android:textColor="@android:color/white"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/brand_primary"
-                    app:cornerRadius="27dp"
-                    tools:ignore="HardcodedText" />
+                        <EditText
+                            android:id="@+id/etProfilePhone"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_account_field"
+                            android:hint="手机号"
+                            android:inputType="phone"
+                            android:minHeight="50dp"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            tools:ignore="HardcodedText" />
+
+                        <EditText
+                            android:id="@+id/etProfileEmail"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_account_field"
+                            android:hint="邮箱"
+                            android:inputType="textEmailAddress"
+                            android:minHeight="50dp"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            tools:ignore="HardcodedText" />
+
+                        <EditText
+                            android:id="@+id/etProfileAvatarUrl"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_account_field"
+                            android:hint="头像 URL"
+                            android:inputType="textUri"
+                            android:minHeight="50dp"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            tools:ignore="HardcodedText" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnProfileSave"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="50dp"
+                            android:text="保存资料"
+                            android:textAllCaps="false"
+                            android:textColor="@android:color/white"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/brand_primary"
+                            app:cornerRadius="18dp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
+            <!-- Security Editor Card (Visible when logged in) -->
             <LinearLayout
                 android:id="@+id/layoutCredentialEditor"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="16dp"
                 android:orientation="vertical"
                 android:visibility="gone">
-                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:text="账号安全" android:textSize="19sp" android:textStyle="bold"
-                    android:textColor="@color/text_primary" android:layout_marginBottom="12dp"
-                    tools:ignore="HardcodedText" />
 
-
-                <com.google.android.material.textfield.TextInputLayout android:id="@+id/layoutOldCredential"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="0dp"
-                app:hintEnabled="false" app:boxBackgroundMode="none" app:endIconMode="password_toggle"
-                app:endIconTint="@color/brand_primary">
-                <EditText
-                    android:id="@+id/etOldCredential"
+                <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                    android:autofillHints="password"
-                    android:background="@drawable/bg_account_field"
-                    android:hint="原密码"
-                    android:inputType="textPassword"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:singleLine="true"
-                    android:imeOptions="actionNext"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    tools:ignore="HardcodedText" />
-            </com.google.android.material.textfield.TextInputLayout>
+                    app:cardBackgroundColor="@color/surface_primary"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="1dp"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp">
 
-                <com.google.android.material.textfield.TextInputLayout android:id="@+id/layoutNewCredential"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                app:hintEnabled="false" app:boxBackgroundMode="none" app:endIconMode="password_toggle"
-                app:endIconTint="@color/brand_primary">
-                <EditText
-                    android:id="@+id/etNewCredential"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                    android:autofillHints="newPassword"
-                    android:background="@drawable/bg_account_field"
-                    android:hint="新密码"
-                    android:inputType="textPassword"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:singleLine="true"
-                    android:imeOptions="actionNext"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    tools:ignore="HardcodedText" />
-            </com.google.android.material.textfield.TextInputLayout>
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="20dp">
 
-                <com.google.android.material.textfield.TextInputLayout android:id="@+id/layoutConfirmCredential"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                app:hintEnabled="false" app:boxBackgroundMode="none" app:endIconMode="password_toggle"
-                app:endIconTint="@color/brand_primary">
-                <EditText
-                    android:id="@+id/etConfirmCredential"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                android:minHeight="52dp"
-                    android:autofillHints="newPassword"
-                    android:background="@drawable/bg_account_field"
-                    android:hint="确认新密码"
-                    android:inputType="textPassword"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:singleLine="true"
-                    android:imeOptions="actionDone"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_secondary"
-                    tools:ignore="HardcodedText" />
-            </com.google.android.material.textfield.TextInputLayout>
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="12dp"
+                            android:text="账号安全"
+                            android:textColor="@color/text_primary"
+                            android:textSize="17sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnChangeCredential"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                android:minHeight="54dp"
-                    android:layout_marginTop="12dp"
-                    android:text="修改密码"
-                    android:textAllCaps="false"
-                    android:textColor="@color/brand_primary"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/chip_brand_background"
-                    app:cornerRadius="27dp"
-                    tools:ignore="HardcodedText" />
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/layoutOldCredential"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            app:boxBackgroundMode="none"
+                            app:endIconMode="password_toggle"
+                            app:endIconTint="@color/brand_primary"
+                            app:hintEnabled="false">
+
+                            <EditText
+                                android:id="@+id/etOldCredential"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:autofillHints="password"
+                                android:background="@drawable/bg_account_field"
+                                android:hint="原密码"
+                                android:imeOptions="actionNext"
+                                android:inputType="textPassword"
+                                android:minHeight="50dp"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textColorHint="@color/text_secondary"
+                                tools:ignore="HardcodedText" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/layoutNewCredential"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            app:boxBackgroundMode="none"
+                            app:endIconMode="password_toggle"
+                            app:endIconTint="@color/brand_primary"
+                            app:hintEnabled="false">
+
+                            <EditText
+                                android:id="@+id/etNewCredential"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:autofillHints="newPassword"
+                                android:background="@drawable/bg_account_field"
+                                android:hint="新密码"
+                                android:imeOptions="actionNext"
+                                android:inputType="textPassword"
+                                android:minHeight="50dp"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textColorHint="@color/text_secondary"
+                                tools:ignore="HardcodedText" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/layoutConfirmCredential"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            app:boxBackgroundMode="none"
+                            app:endIconMode="password_toggle"
+                            app:endIconTint="@color/brand_primary"
+                            app:hintEnabled="false">
+
+                            <EditText
+                                android:id="@+id/etConfirmCredential"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:autofillHints="newPassword"
+                                android:background="@drawable/bg_account_field"
+                                android:hint="确认新密码"
+                                android:imeOptions="actionDone"
+                                android:inputType="textPassword"
+                                android:minHeight="50dp"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textColorHint="@color/text_secondary"
+                                tools:ignore="HardcodedText" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnChangeCredential"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="50dp"
+                            android:text="修改密码"
+                            android:textAllCaps="false"
+                            android:textColor="@color/brand_primary"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/chip_brand_background"
+                            app:cornerRadius="18dp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnAccountLogout"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="54dp"
                 android:layout_marginTop="18dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="50dp"
                 android:text="退出登录"
                 android:textAllCaps="false"
                 android:textColor="@color/brand_primary"
                 android:textStyle="bold"
                 android:visibility="gone"
                 app:backgroundTint="@color/chip_brand_background"
-                app:cornerRadius="27dp"
+                app:cornerRadius="18dp"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>

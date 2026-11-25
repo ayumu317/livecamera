@@ -90,54 +90,99 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void refreshSettingRows() {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
         bindSettingRow(
                 rowDefaultMode,
+                R.drawable.ic_sparkles_auto,
                 "默认识别模式",
                 "控制首页启动后优先使用的识别入口",
-                getDefaultModeLabel(getDefaultModeValue())
+                getDefaultModeLabel(getDefaultModeValue()),
+                null
         );
         bindSettingRow(
                 rowPreviewMode,
+                R.drawable.ic_gallery_photo,
                 "图片预览方式",
                 "完整显示适合确认构图，填充裁剪更像封面",
-                getPreviewModeLabel(getPreviewModeValue())
+                getPreviewModeLabel(getPreviewModeValue()),
+                null
         );
         bindSettingRow(
                 rowRecognitionDebug,
+                R.drawable.ic_settings_tune,
                 "识别调试信息",
                 "显示候选排序来源、纠正命中和后台学习推荐依据",
-                getRecognitionDebugLabel()
+                getRecognitionDebugLabel(),
+                null
         );
         bindSettingRow(
                 rowSaveAction,
+                R.drawable.ic_diary_book,
                 "保存后动作",
                 "记录打卡成功后是否自动打开巡礼日记",
-                getSaveActionLabel(getSaveActionValue())
+                getSaveActionLabel(getSaveActionValue()),
+                null
         );
         bindSettingRow(
                 rowColorTheme,
+                R.drawable.ic_anime_aperture,
                 "颜色主题",
                 "全局切换星穹蓝紫、清爽青绿、暖色旅行与夜巡深色模式",
-                getColorThemeLabel(getColorThemeValue())
+                getColorThemeLabel(getColorThemeValue()),
+                palette.primary
         );
         bindSettingRow(
                 rowManagementBackend,
+                R.drawable.ic_route_plan,
                 "后台连接",
                 "用于账号登录、费用统计和系统增强数据同步",
-                getManagementBackendLabel()
+                getManagementBackendLabel(),
+                null
         );
         bindSettingRow(
                 rowFeatureGuide,
+                R.drawable.ic_info_spark,
                 "功能介绍",
                 "查看识别流程、模式说明和日记导出方法",
-                "查看"
+                "查看指南",
+                null
         );
     }
 
-    private void bindSettingRow(MaterialCardView row, String title, String summary, String value) {
+    private void bindSettingRow(
+            MaterialCardView row,
+            int iconResId,
+            String title,
+            String summary,
+            String value,
+            Integer swatchColor
+    ) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        android.widget.ImageView ivIcon = row.findViewById(R.id.ivSettingIcon);
+        View swatch = row.findViewById(R.id.vSettingSwatch);
         TextView tvTitle = row.findViewById(R.id.tvSettingTitle);
         TextView tvSummary = row.findViewById(R.id.tvSettingSummary);
         TextView tvValue = row.findViewById(R.id.tvSettingValue);
+        if (ivIcon != null) {
+            ivIcon.setImageResource(iconResId);
+            ivIcon.setImageTintList(android.content.res.ColorStateList.valueOf(palette.primary));
+            android.graphics.drawable.GradientDrawable iconBg = new android.graphics.drawable.GradientDrawable();
+            iconBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            iconBg.setCornerRadius(Math.round(12 * getResources().getDisplayMetrics().density));
+            iconBg.setColor(palette.softPrimaryBg);
+            ivIcon.setBackground(iconBg);
+        }
+        if (swatch != null) {
+            if (swatchColor != null) {
+                swatch.setVisibility(View.VISIBLE);
+                android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+                dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                dot.setColor(swatchColor);
+                swatch.setBackground(dot);
+            } else {
+                swatch.setVisibility(View.GONE);
+            }
+        }
         tvTitle.setText(title);
         tvSummary.setText(summary);
         tvValue.setText(value);

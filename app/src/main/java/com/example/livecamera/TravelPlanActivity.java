@@ -128,15 +128,22 @@ public class TravelPlanActivity extends AppCompatActivity {
             return;
         }
         tvTravelPlanStatus.setText(String.format(Locale.CHINA, "已同步 %d 个待出行计划", pageResult.getTotal()));
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
         for (TourTravelPlanResult plan : plans) {
             MaterialButton button = new MaterialButton(this);
+            button.setTag(plan.getId());
             button.setText(formatPlanButtonText(plan));
             button.setAllCaps(false);
-            button.setTextColor(ContextCompat.getColor(this, R.color.brand_primary));
-            button.setBackgroundTintList(ContextCompat.getColorStateList(this, R.color.chip_brand_background));
-            button.setStrokeColor(ContextCompat.getColorStateList(this, R.color.card_stroke));
+            button.setTextColor(palette.primary);
+            button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(palette.softPrimaryBg));
+            button.setStrokeColor(android.content.res.ColorStateList.valueOf(palette.stroke));
             button.setStrokeWidth(dp(1));
             button.setCornerRadius(dp(18));
+            button.setIconResource(R.drawable.ic_route_plan);
+            button.setIconTint(android.content.res.ColorStateList.valueOf(palette.primary));
+            button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+            button.setIconPadding(dp(8));
+            button.setMinHeight(dp(50));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -148,8 +155,26 @@ public class TravelPlanActivity extends AppCompatActivity {
         selectPlan(plans.get(0).getId());
     }
 
+    private void updatePlanSelectionHighlight() {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        for (int i = 0; i < layoutTravelPlanList.getChildCount(); i++) {
+            View child = layoutTravelPlanList.getChildAt(i);
+            if (child instanceof MaterialButton) {
+                MaterialButton btn = (MaterialButton) child;
+                boolean selected = btn.getTag() instanceof Integer && ((Integer) btn.getTag()) == selectedPlanId;
+                btn.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                        selected ? palette.primary : palette.softPrimaryBg));
+                btn.setTextColor(selected ? android.graphics.Color.WHITE : palette.primary);
+                btn.setIconTint(android.content.res.ColorStateList.valueOf(
+                        selected ? android.graphics.Color.WHITE : palette.primary));
+                btn.setStrokeWidth(selected ? 0 : dp(1));
+            }
+        }
+    }
+
     private void selectPlan(int planId) {
         selectedPlanId = planId;
+        updatePlanSelectionHighlight();
         updateAddPlaceButton();
         tvTravelPlanDetail.setText("正在加载计划详情...");
         tourInfoApiClient.getTravelPlanOverview(planId, authSession.getToken(), new TourInfoApiClient.ApiCallback<TourTravelPlanOverviewResult>() {
