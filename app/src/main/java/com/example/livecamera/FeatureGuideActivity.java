@@ -20,6 +20,7 @@ public class FeatureGuideActivity extends AppCompatActivity {
         setContentView(R.layout.activity_feature_guide);
         applyWindowInsets();
         bindViews();
+        AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainFeatureGuide));
     }
 
     private void applyWindowInsets() {

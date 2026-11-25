@@ -53,6 +53,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         readCurrentPlaceExtras();
         applyWindowInsets();
         bindViews();
+        AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainTravelPlans));
         loadTravelPlans();
     }
 

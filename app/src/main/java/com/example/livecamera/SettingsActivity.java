@@ -48,15 +48,13 @@ public class SettingsActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
-        // These screens use a light journey background in both system themes.
-        androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-                .setAppearanceLightStatusBars(true);
         setContentView(R.layout.activity_settings);
         settings = getSharedPreferences(TourManagementBackendConfig.PREFS_NAME, MODE_PRIVATE);
         applyWindowInsets();
         bindViews();
         initListeners();
         refreshSettingRows();
+        AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainSettings));
     }
 
     private void applyWindowInsets() {
@@ -119,7 +117,7 @@ public class SettingsActivity extends AppCompatActivity {
         bindSettingRow(
                 rowColorTheme,
                 "颜色主题",
-                "先作用于首页关键按钮和导航入口",
+                "全局切换星穹蓝紫、清爽青绿、暖色旅行与夜巡深色模式",
                 getColorThemeLabel(getColorThemeValue())
         );
         bindSettingRow(
@@ -258,6 +256,7 @@ public class SettingsActivity extends AppCompatActivity {
                     int safeIndex = Math.max(0, Math.min(which, values.length - 1));
                     settings.edit().putString(prefKey, values[safeIndex]).apply();
                     refreshSettingRows();
+                    AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainSettings));
                     Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
                     dialog.dismiss();
                 })

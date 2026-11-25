@@ -62,3 +62,15 @@ Do not commit `local.properties`, API keys, tokens, APK/AAB files, or generated 
 Do not move work back to the old Android Studio path.
 Do not split the legacy single-activity architecture unless explicitly requested.
 Do not change Doubao prompts, backend API contracts, Room schema, or stored API keys/tokens unless explicitly requested.
+
+## Frontend UI Redesign Handoff (2026-11-25)
+
+Active UI redesign branch:
+
+`ui/anime-visual-redesign` (branched from `codex/location-provider-migration`)
+
+Detailed changelog, new/modified file manifest, `AppThemeStyler` multi-theme/dark-mode notes, and `androidTest` view hierarchy invariants are recorded in:
+
+`docs/2026-11-25-ui-anime-visual-redesign.md`
+
+Read that document first before making further frontend layout, drawable, or theme changes so existing `PreviewPresentationTest`, `ResultPresentationTest`, and `AnimeCandidatePresentationTest` contracts remain intact.

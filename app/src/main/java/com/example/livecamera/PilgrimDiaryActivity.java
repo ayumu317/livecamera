@@ -66,13 +66,11 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
-        // These screens use a light journey background in both system themes.
-        androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-                .setAppearanceLightStatusBars(true);
         setContentView(R.layout.activity_pilgrim_diary);
         applyWindowInsets();
         bindViews();
         initListeners();
+        AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainDiary));
         loadRecords();
     }
 
@@ -216,6 +214,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             bindRecordView(itemView, record);
             layoutDiaryRecords.addView(itemView);
         }
+        AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainDiary));
     }
 
     private void bindRecordView(View itemView, PilgrimRecord record) {

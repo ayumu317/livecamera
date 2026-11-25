@@ -13,7 +13,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="20dp"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="14dp"
         android:layout_marginEnd="20dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -24,16 +24,19 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSettingsBack"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minHeight="48dp"
+            android:layout_height="44dp"
+            android:minHeight="44dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="16dp"
             android:text="@string/action_back"
             android:textAllCaps="false"
             android:textColor="@color/brand_primary"
             android:textStyle="bold"
             app:backgroundTint="@color/chip_brand_background"
-            app:cornerRadius="20dp"
-            app:icon="@android:drawable/ic_media_previous"
+            app:cornerRadius="22dp"
+            app:icon="@drawable/ic_arrow_back"
             app:iconPadding="4dp"
+            app:iconSize="18dp"
             app:iconTint="@color/brand_primary"
             app:rippleColor="@color/glass_button_ripple"
             app:strokeColor="@color/card_stroke"
@@ -42,7 +45,7 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="14dp"
             android:layout_weight="1"
             android:orientation="vertical">
 
@@ -51,7 +54,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
-                android:text="设置"
+                android:text="偏好设置"
                 android:textColor="@color/text_primary"
                 android:textSize="22sp"
                 android:textStyle="bold"
@@ -61,12 +64,12 @@
                 android:id="@+id/tvSettingsSubtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="3dp"
                 android:includeFontPadding="false"
-                android:text="管理识别、显示、保存和外观偏好"
+                android:text="识别策略、画面裁切与次元主题"
                 android:textColor="@color/text_secondary"
-                android:textSize="13sp"
-                tools:ignore="HardcodedText" android:visibility="gone" />
+                android:textSize="12sp"
+                tools:ignore="HardcodedText" />
         </LinearLayout>
     </LinearLayout>
 
@@ -97,7 +100,7 @@
                 android:includeFontPadding="false"
                 android:text="识别偏好"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
 
@@ -113,9 +116,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:includeFontPadding="false"
-                android:text="图片与显示"
+                android:text="取景与调试"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
 
@@ -138,9 +141,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:includeFontPadding="false"
-                android:text="保存与日记"
+                android:text="手帐与打卡"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
 
@@ -156,9 +159,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:includeFontPadding="false"
-                android:text="外观主题"
+                android:text="主题色彩（支持夜巡深色）"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
 
@@ -169,14 +172,15 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp" />
 
-            <TextView android:id="@+id/tvBackendSettingsHeading"
+            <TextView
+                android:id="@+id/tvBackendSettingsHeading"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:includeFontPadding="false"
                 android:text="后台连接"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 android:visibility="gone"
                 tools:ignore="HardcodedText" />
@@ -194,9 +198,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:includeFontPadding="false"
-                android:text="帮助与说明"
+                android:text="新手指南"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
 

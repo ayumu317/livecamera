@@ -1,54 +1,57 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <group android:checkableBehavior="single">
+    <group
+        android:id="@+id/group_identify_modes"
+        android:checkableBehavior="single">
+
         <item
             android:id="@+id/nav_mode_auto"
             android:checked="true"
-            android:icon="@android:drawable/ic_menu_search"
-            android:title="@string/home_mode_auto" />
+            android:icon="@drawable/ic_sparkles_auto"
+            android:title="智能识别" />
 
         <item
             android:id="@+id/nav_mode_anime"
-            android:icon="@android:drawable/ic_menu_compass"
+            android:icon="@drawable/ic_anime_aperture"
             android:title="动漫巡礼" />
 
         <item
             android:id="@+id/nav_mode_domestic"
-            android:icon="@android:drawable/ic_dialog_map"
+            android:icon="@drawable/ic_compass_domestic"
             android:title="国内旅行" />
     </group>
 
-    <item android:title="更多">
+    <item android:title="手帐与管理">
         <menu>
             <item
                 android:id="@+id/nav_diary"
-                android:icon="@android:drawable/ic_menu_recent_history"
+                android:icon="@drawable/ic_diary_book"
                 android:title="巡礼日记" />
 
             <item
                 android:id="@+id/nav_pick_image"
-                android:icon="@android:drawable/ic_menu_gallery"
+                android:icon="@drawable/ic_gallery_photo"
                 android:title="重新选择图片" />
 
             <item
-                android:id="@+id/nav_settings"
-                android:icon="@android:drawable/ic_menu_manage"
-                android:title="设置" />
-
-            <item
-                android:id="@+id/nav_account"
-                android:icon="@android:drawable/ic_menu_myplaces"
-                android:title="账号中心" />
-
-            <item
                 android:id="@+id/nav_travel_plans"
-                android:icon="@android:drawable/ic_menu_agenda"
+                android:icon="@drawable/ic_route_plan"
                 android:title="待出行计划" />
 
             <item
+                android:id="@+id/nav_account"
+                android:icon="@drawable/ic_account_user"
+                android:title="账号中心" />
+
+            <item
+                android:id="@+id/nav_settings"
+                android:icon="@drawable/ic_settings_tune"
+                android:title="设置" />
+
+            <item
                 android:id="@+id/nav_about"
-                android:icon="@android:drawable/ic_dialog_info"
+                android:icon="@drawable/ic_info_spark"
                 android:title="关于与说明" />
         </menu>
     </item>

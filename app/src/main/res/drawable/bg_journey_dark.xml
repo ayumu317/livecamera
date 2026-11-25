@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="100dp"
+    android:height="200dp"
+    android:viewportWidth="400"
+    android:viewportHeight="800">
+    <path
+        android:fillColor="#0E1324"
+        android:pathData="M0,0H400V800H0Z" />
+    <path
+        android:fillColor="#265B6CFF"
+        android:pathData="M240,0H400V240C310,205 255,115 240,0Z" />
+    <path
+        android:fillColor="#1FF43F8E"
+        android:pathData="M0,560C90,515 165,610 245,590S350,550 400,605V800H0Z" />
+    <path
+        android:fillColor="#1A38BDF8"
+        android:pathData="M0,665C85,625 160,710 240,675S340,645 400,680V800H0Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M295,0C250,95 380,150 400,225M18,756H382M18,763H382"
+        android:strokeWidth="1.2"
+        android:strokeColor="#336C7EFF" />
+    <!-- Night anime sparkles -->
+    <path
+        android:fillColor="#99A5B4FC"
+        android:pathData="M342,92l3,8 8,3 -8,3 -3,8 -3,-8 -8,-3 8,-3ZM58,148l2.5,6.5 6.5,2.5 -6.5,2.5 -2.5,6.5 -2.5,-6.5 -6.5,-2.5 6.5,-2.5ZM355,442l2.5,6.5 6.5,2.5 -6.5,2.5 -2.5,6.5 -2.5,-6.5 -6.5,-2.5 6.5,-2.5Z" />
+    <path
+        android:fillColor="#99FF80B5"
+        android:pathData="M88,520l2,5 5,2 -5,2 -2,5 -2,-5 -5,-2 5,-2ZM315,280l2,5 5,2 -5,2 -2,5 -2,-5 -5,-2 5,-2Z" />
+</vector>

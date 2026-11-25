@@ -1,28 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/layoutDrawerHeader"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_journey_page"
     android:gravity="bottom"
     android:orientation="vertical"
     android:paddingStart="24dp"
+    android:paddingTop="36dp"
     android:paddingEnd="24dp"
-    android:paddingTop="32dp"
-    android:paddingBottom="24dp">
+    android:paddingBottom="22dp">
 
-    <ImageView android:id="@+id/ivDrawerIllustration"
-        android:layout_width="120dp" android:layout_height="68dp"
-        android:layout_gravity="end" android:src="@drawable/illustration_journey_auto"
-        android:importantForAccessibility="no" />
-
-    <TextView
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvDrawerBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_overseas_badge"
+            android:includeFontPadding="false"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:text="PILGRIM LOG"
+            android:textColor="@android:color/white"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            tools:ignore="HardcodedText,SmallSp" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <ImageView
+            android:id="@+id/ivDrawerIllustration"
+            android:layout_width="108dp"
+            android:layout_height="62dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/illustration_journey_auto" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvDrawerTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
         android:includeFontPadding="false"
         android:text="@string/home_drawer_title"
         android:textColor="@color/text_primary"
         android:textSize="22sp"
         android:textStyle="bold" />
 
+    <TextView
+        android:id="@+id/tvDrawerSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:includeFontPadding="false"
+        android:text="记录每一帧与次元重合的现实坐标"
+        android:textColor="@color/text_secondary"
+        android:textSize="12sp"
+        tools:ignore="HardcodedText" />
 
 </LinearLayout>

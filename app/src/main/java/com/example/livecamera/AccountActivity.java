@@ -47,15 +47,13 @@ public class AccountActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
-        // These screens use a light journey background in both system themes.
-        androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
-                .setAppearanceLightStatusBars(true);
         setContentView(R.layout.activity_account);
         authSession = new TourAuthSession(this);
         tourInfoApiClient = TourManagementBackendConfig.newClient(this);
         applyWindowInsets();
         bindViews();
         initListeners();
+        AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainAccount));
         refreshAccountState();
         verifyExistingSession();
     }

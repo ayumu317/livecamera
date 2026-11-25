@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="240dp"
+    android:viewportWidth="320"
+    android:viewportHeight="240">
+    <!-- Top-Left & Bottom-Right Electric Indigo Viewfinder Brackets -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M18,42V22C18,19.8 19.8,18 22,18H42M302,198V218C302,220.2 300.2,222 298,222H278"
+        android:strokeWidth="2.4"
+        android:strokeColor="#B35B6CFF"
+        android:strokeLineCap="round" />
+    <!-- Top-Right & Bottom-Left Sakura Accent Viewfinder Brackets -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M278,18H298C300.2,18 302,19.8 302,22V42M42,222H22C19.8,222 18,220.2 18,218V198"
+        android:strokeWidth="2.4"
+        android:strokeColor="#B3FF6B9D"
+        android:strokeLineCap="round" />
+    <!-- Subtle Center Reticle Ticks -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M160,111V115M160,125V129M151,120H155M165,120H169"
+        android:strokeWidth="1.4"
+        android:strokeColor="#665B6CFF"
+        android:strokeLineCap="round" />
+</vector>
