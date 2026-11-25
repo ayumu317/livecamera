@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Outer luminous glass refraction border -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:centerColor="#8022D3EE"
+                android:endColor="#80FF6B9D"
+                android:startColor="#CCFFFFFF" />
+            <corners android:radius="22dp" />
+        </shape>
+    </item>
+    <!-- Inner frosted dark-indigo glass body -->
+    <item
+        android:bottom="1.2dp"
+        android:left="1.2dp"
+        android:right="1.2dp"
+        android:top="1.2dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:centerColor="#BF1A2346"
+                android:endColor="#CC241C44"
+                android:startColor="#B3141B38" />
+            <corners android:radius="21dp" />
+        </shape>
+    </item>
+    <!-- Top specular glass rim highlight -->
+    <item
+        android:bottom="28dp"
+        android:left="2dp"
+        android:right="2dp"
+        android:top="1.5dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="90"
+                android:endColor="#38FFFFFF"
+                android:startColor="#00FFFFFF" />
+            <corners
+                android:topLeftRadius="20dp"
+                android:topRightRadius="20dp" />
+        </shape>
+    </item>
+</layer-list>

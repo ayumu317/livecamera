@@ -67,6 +67,22 @@
   - 由整页纯文本升级为 4 张图文卡片（头图欢迎卡 + 四步巡礼流 + 三模式图标说明 + 识别小贴士与定位声明），保留 `tvFeatureGuideBody`。
 - **新增第二轮资源文件**：`ic_search_lens.xml`、`bg_ticket_divider.xml`、`bg_sheet_handle.xml`、`bg_bottom_sheet_surface.xml`；`AppThemeStyler.java` 新增 `applyToBottomSheet()` 与 `tag="keep_style"` 保护。
 
+### 4. 第三轮升级：识别过程液态玻璃流光动效系统（已完成构建与真机 8/8 回归）
+- **自定义硬件加速液态玻璃扫描层（新增 `GlassScanOverlayView.java`）**：
+  - 叠置于 `layoutPreviewContent` 内 `iv_preview` 之上、不拦截点击且空闲时 `GONE`（不影响 `PreviewPresentationTest` 尺寸计算）；
+  - 单 `ValueAnimator` 驱动 5 层同步玻璃光效：半透明磨砂底幕、三色流动折射光晕球（主色 / 樱花粉 / 棱镜青）、`-24°` 倾斜玻璃高光扫光（Specular Sheen Sweep）、余弦平滑往返的棱镜激光扫描带、7 颗随扫描带呼吸增强的二次元四角星芒粒子，以及旋转流光折射玻璃内边框。
+- **Android 12+（API 31+）硬件级真高斯模糊毛玻璃**：
+  - `MainActivity.animatePreviewGlassBlur()` 在识别开始时使用 `RenderEffect.createBlurEffect` 将 `ivScenePreview` 平滑柔焦（`0 -> 12px`），识别结束瞬间平滑回清并置 `null`，低版本自动优雅降级为半透明玻璃覆层。
+- **悬浮毛玻璃阶段状态胶囊（`layoutGlassScanStatus` + `bg_liquid_glass_pill.xml`）**：
+  - 识别期间自取景框底部柔和滑入，左侧星芒图标 `ivGlassScanSparkle` 持续旋转，文案随 `recognitionWaitTick` 秒数在 4 个阶段自动演进（特征提取 → 语义推理 → 圣地分镜比对 → 深度核验），同时 `ivViewfinderHud` 准星框同步呼吸脉冲；
+  - 识别完成时对 `cardResult` 执行上浮 + 透明度 + 微缩放揭幕动画（`animateResultCardReveal()`）。
+- **新增第三轮文件**：
+  - `app/src/main/java/com/example/livecamera/GlassScanOverlayView.java`
+  - `app/src/main/res/drawable/bg_liquid_glass_pill.xml`
+  - `app/src/main/res/drawable/bg_glass_shimmer_card.xml`
+  - `app/src/androidTest/java/com/example/livecamera/GlassScanPresentationTest.java`
+- **新增视图 ID**：`viewGlassScanOverlay`、`layoutGlassScanStatus`、`ivGlassScanSparkle`、`tvGlassScanStage`、`tvGlassScanSub`。
+
 ---
 
 ## 三、文件变更清单
@@ -152,7 +168,7 @@
 
 ## 五、已执行的验证结果
 
-在 `D:\codex\livecamera-lbs` 下已完成以下两轮完整检查：
+在 `D:\codex\livecamera-lbs` 下已完成以下三轮完整检查：
 
 1. **密钥扫描**：
    ```powershell
@@ -164,5 +180,5 @@
 3. **单元测试**：`.\gradlew.bat :app:testDebugUnitTest --console=plain` -> `BUILD SUCCESSFUL`（0 失败）
 4. **真机仪器化 UI 表现层全量回归（物理真机 `PJZ110` / `3B158T00KSY00000`）**：
    - `adb install -r -t` 保留本地数据安装 `app-debug.apk` 与 `app-debug-androidTest.apk` 成功；
-   - 运行 5 组 7 项离线表现层测试（`PreviewPresentationTest`、`ResultPresentationTest`、`AnimeCandidatePresentationTest`、`AccountSettingsPresentationTest`、`DiaryPresentationTest`）-> **`OK (7 tests)` 全部通过（0 失败）**；
-   - **真机发现并修复的问题**：首轮在真机执行 `ResultPresentationTest` 时发现 `syncSecondaryActionSpacing()` 将 `layoutResultSecondaryActions` 设为 `GONE` 会导致外部直接设置 `btnNavigateSpot.setVisibility(View.VISIBLE)` 时按钮无法完成布局；已移除容器隐藏逻辑并将 `layout_marginTop="8dp"` 下沉至按钮自身，复测 7/7 全绿并通过真机截图确认排版无裁切、无遮挡。
+   - 运行 6 组 8 项离线表现层测试（`GlassScanPresentationTest`、`PreviewPresentationTest`、`ResultPresentationTest`、`AnimeCandidatePresentationTest`、`AccountSettingsPresentationTest`、`DiaryPresentationTest`）-> **`OK (8 tests)` 全部通过（0 失败）**；
+   - **真机发现并修复的问题**：首轮在真机执行 `ResultPresentationTest` 时发现 `syncSecondaryActionSpacing()` 将 `layoutResultSecondaryActions` 设为 `GONE` 会导致外部直接设置 `btnNavigateSpot.setVisibility(View.VISIBLE)` 时按钮无法完成布局；已移除容器隐藏逻辑并将 `layout_marginTop="8dp"` 下沉至按钮自身，复测 8/8 全绿并通过真机截图确认排版无裁切、无遮挡。

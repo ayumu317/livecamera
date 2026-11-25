@@ -149,9 +149,19 @@ public class MainActivity extends AppCompatActivity {
             if (!recognitionLoading || isFinishing() || isDestroyed()) return;
             long seconds = Math.max(0, (android.os.SystemClock.elapsedRealtime() - recognitionStartedAt) / 1000);
             btnStartMatch.setText((seconds >= 30 ? "仍在处理中 · " : "识别中 · ") + seconds + " 秒");
+            updateGlassScanStageText(seconds);
             recognitionUiHandler.postDelayed(this, 1000);
         }
     };
+    private GlassScanOverlayView glassScanOverlay;
+    private View layoutGlassScanStatus;
+    private ImageView ivGlassScanSparkle;
+    private TextView tvGlassScanStage;
+    private TextView tvGlassScanSub;
+    private ValueAnimator previewBlurAnimator;
+    private ObjectAnimator sparklePulseAnimator;
+    private ObjectAnimator hudPulseAnimator;
+    private float currentPreviewBlurRadius;
     private MaterialButton btnDrawerMenu;
     private MaterialButton btnDiary;
     private MaterialButton btnModeAnime;
@@ -560,6 +570,11 @@ public class MainActivity extends AppCompatActivity {
         pbLoading = findOptionalViewByName("pb_loading");
         tvDesc = findOptionalViewByName("tv_desc");
         scanlineView = findOptionalViewByName("v_scanline");
+        glassScanOverlay = findOptionalViewByName("viewGlassScanOverlay");
+        layoutGlassScanStatus = findOptionalViewByName("layoutGlassScanStatus");
+        ivGlassScanSparkle = findOptionalViewByName("ivGlassScanSparkle");
+        tvGlassScanStage = findOptionalViewByName("tvGlassScanStage");
+        tvGlassScanSub = findOptionalViewByName("tvGlassScanSub");
         configureHomeModeLayout();
     }
 
@@ -5014,6 +5029,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateLoadingState(boolean loading) {
+        boolean wasLoading = recognitionLoading;
         if (loading && !recognitionLoading) recognitionStartedAt = android.os.SystemClock.elapsedRealtime();
         recognitionLoading = loading;
         recognitionUiHandler.removeCallbacks(recognitionWaitTick);
@@ -5027,11 +5043,148 @@ public class MainActivity extends AppCompatActivity {
             startScanlineIndicator();
         } else {
             stopScanlineIndicator();
+            if (wasLoading) {
+                animateResultCardReveal();
+            }
         }
     }
 
+    private void updateGlassScanStageText(long seconds) {
+        if (tvGlassScanStage == null || tvGlassScanSub == null) {
+            return;
+        }
+        String stage;
+        String detail;
+        if (seconds < 3) {
+            stage = "正在解析画面光影与轮廓";
+            detail = "AI 视觉特征提取中 · " + seconds + "s";
+        } else if (seconds < 6) {
+            stage = currentIdentifyMode == IdentifyMode.DOMESTIC
+                    ? "正在检索国内地标与城市线索"
+                    : "正在匹配动漫作品与取景线索";
+            detail = "多模态语义推理中 · " + seconds + "s";
+        } else if (seconds < 10) {
+            stage = currentIdentifyMode == IdentifyMode.DOMESTIC
+                    ? "正在整理景点导览与坐标信息"
+                    : "正在检索圣地坐标与参考分镜";
+            detail = "数据库联合比对中 · " + seconds + "s";
+        } else {
+            stage = "正在精校候选地点与巡礼解说";
+            detail = "深度核验结果中 · " + seconds + "s";
+        }
+        tvGlassScanStage.setText(stage);
+        tvGlassScanSub.setText(detail);
+    }
+
+    private void animatePreviewGlassBlur(float targetRadius) {
+        if (ivScenePreview == null || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
+            return;
+        }
+        if (previewBlurAnimator != null) {
+            previewBlurAnimator.cancel();
+            previewBlurAnimator = null;
+        }
+        if (isFinishing() || isDestroyed()) {
+            applyPreviewBlurRadius(targetRadius);
+            return;
+        }
+        float startRadius = currentPreviewBlurRadius;
+        if (Math.abs(targetRadius - startRadius) < 0.2f) {
+            applyPreviewBlurRadius(targetRadius);
+            return;
+        }
+        previewBlurAnimator = ValueAnimator.ofFloat(startRadius, targetRadius);
+        previewBlurAnimator.setDuration(targetRadius > startRadius ? 360L : 280L);
+        previewBlurAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        previewBlurAnimator.addUpdateListener(anim -> {
+            float radius = (float) anim.getAnimatedValue();
+            applyPreviewBlurRadius(radius);
+        });
+        previewBlurAnimator.start();
+    }
+
+    private void applyPreviewBlurRadius(float radius) {
+        currentPreviewBlurRadius = Math.max(0f, radius);
+        if (ivScenePreview == null || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
+            return;
+        }
+        if (currentPreviewBlurRadius <= 0.5f) {
+            ivScenePreview.setRenderEffect(null);
+        } else {
+            ivScenePreview.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                    currentPreviewBlurRadius,
+                    currentPreviewBlurRadius,
+                    android.graphics.Shader.TileMode.CLAMP
+            ));
+        }
+    }
+
+    private void animateResultCardReveal() {
+        if (cardResult == null || cardResult.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        cardResult.animate().cancel();
+        cardResult.setAlpha(0.72f);
+        cardResult.setTranslationY(dp(14));
+        cardResult.setScaleX(0.985f);
+        cardResult.setScaleY(0.985f);
+        cardResult.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(300L)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
+    }
+
     private void startScanlineIndicator() {
-        if (scanlineView == null) {
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        if (glassScanOverlay != null) {
+            glassScanOverlay.setAccentColors(palette.primary, palette.secondaryAccent);
+            glassScanOverlay.startGlassAnimation();
+        }
+        animatePreviewGlassBlur(12f);
+
+        if (layoutGlassScanStatus != null) {
+            updateGlassScanStageText(0);
+            layoutGlassScanStatus.setVisibility(View.VISIBLE);
+            layoutGlassScanStatus.animate().cancel();
+            layoutGlassScanStatus.setAlpha(0f);
+            layoutGlassScanStatus.setTranslationY(dp(12));
+            layoutGlassScanStatus.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(280L)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                    .start();
+        }
+
+        if (ivGlassScanSparkle != null) {
+            if (sparklePulseAnimator != null) {
+                sparklePulseAnimator.cancel();
+            }
+            sparklePulseAnimator = ObjectAnimator.ofFloat(ivGlassScanSparkle, "rotation", 0f, 360f);
+            sparklePulseAnimator.setDuration(3200L);
+            sparklePulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            sparklePulseAnimator.setInterpolator(new LinearInterpolator());
+            sparklePulseAnimator.start();
+        }
+
+        View viewfinderHud = findOptionalViewByName("ivViewfinderHud");
+        if (viewfinderHud != null) {
+            if (hudPulseAnimator != null) {
+                hudPulseAnimator.cancel();
+            }
+            hudPulseAnimator = ObjectAnimator.ofFloat(viewfinderHud, "alpha", 1f, 0.45f, 1f);
+            hudPulseAnimator.setDuration(1400L);
+            hudPulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            hudPulseAnimator.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+            hudPulseAnimator.start();
+        }
+
+        // Fallback for any layout without GlassScanOverlayView
+        if (glassScanOverlay != null || scanlineView == null) {
             return;
         }
         scanlineView.setVisibility(View.VISIBLE);
@@ -5056,6 +5209,31 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void stopScanlineIndicator() {
+        if (glassScanOverlay != null) {
+            glassScanOverlay.stopGlassAnimation();
+        }
+        animatePreviewGlassBlur(0f);
+        if (sparklePulseAnimator != null) {
+            sparklePulseAnimator.cancel();
+            sparklePulseAnimator = null;
+        }
+        if (ivGlassScanSparkle != null) {
+            ivGlassScanSparkle.setRotation(0f);
+        }
+        if (hudPulseAnimator != null) {
+            hudPulseAnimator.cancel();
+            hudPulseAnimator = null;
+        }
+        View viewfinderHud = findOptionalViewByName("ivViewfinderHud");
+        if (viewfinderHud != null) {
+            viewfinderHud.setAlpha(1f);
+        }
+        if (layoutGlassScanStatus != null) {
+            layoutGlassScanStatus.animate().cancel();
+            layoutGlassScanStatus.setAlpha(0f);
+            layoutGlassScanStatus.setTranslationY(0f);
+            layoutGlassScanStatus.setVisibility(View.GONE);
+        }
         if (scanlineAnimator != null) {
             scanlineAnimator.cancel();
             scanlineAnimator = null;
