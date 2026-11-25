@@ -650,10 +650,37 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             });
         }
-        btnModeAnime.setOnClickListener(view -> setIdentifyMode(IdentifyMode.ANIME));
-        btnModeDomestic.setOnClickListener(view -> setIdentifyMode(IdentifyMode.DOMESTIC));
-        btnModeAuto.setOnClickListener(view -> setIdentifyMode(IdentifyMode.AUTO));
+        btnModeAnime.setOnClickListener(view -> {
+            UiMotionHelper.tick(view);
+            setIdentifyMode(IdentifyMode.ANIME);
+        });
+        btnModeDomestic.setOnClickListener(view -> {
+            UiMotionHelper.tick(view);
+            setIdentifyMode(IdentifyMode.DOMESTIC);
+        });
+        btnModeAuto.setOnClickListener(view -> {
+            UiMotionHelper.tick(view);
+            setIdentifyMode(IdentifyMode.AUTO);
+        });
         btnSearchManualAnime.setOnClickListener(view -> startManualAnimeRematch());
+        for (View springTarget : new View[] {
+                btnOpenCamera, btnOpenGallery, btnStartMatch, btnDrawerMenu, btnDiary,
+                btnModeAuto, btnModeAnime, btnModeDomestic, btnSaveRecord,
+                btnConfirmAnimeResult, btnNextOption, btnNavigateSpot, btnSearchManualAnime
+        }) {
+            UiMotionHelper.attachSpringPress(springTarget);
+        }
+        View refFrame = findViewById(R.id.cardReferenceFrame);
+        if (refFrame != null) {
+            refFrame.setOnClickListener(view -> openFullscreenSceneCompare());
+        }
+        if (ivResultReference != null) {
+            ivResultReference.setOnClickListener(view -> openFullscreenSceneCompare());
+        }
+        View compareRow = findOptionalViewByName("layoutUserShotCompare");
+        if (compareRow != null) {
+            compareRow.setOnClickListener(view -> openFullscreenSceneCompare());
+        }
         if (btnDiary != null) {
             btnDiary.setOnClickListener(view -> openPilgrimDiary());
         }
@@ -722,12 +749,20 @@ public class MainActivity extends AppCompatActivity {
 
     private void setIdentifyMode(IdentifyMode identifyMode) {
         IdentifyMode nextIdentifyMode = identifyMode != null ? identifyMode : IdentifyMode.AUTO;
-        if (currentIdentifyMode != nextIdentifyMode) {
+        boolean changed = currentIdentifyMode != nextIdentifyMode;
+        if (changed) {
             resetResultsForModeSwitch();
         }
         currentIdentifyMode = nextIdentifyMode;
         updateIdentifyModeButtons();
         switchResultMode(currentResultMode);
+        if (changed) {
+            UiMotionHelper.softFadeSlideIn(findViewById(R.id.tvHomeTitle), dp(6));
+            UiMotionHelper.softFadeSlideIn(findOptionalViewByName("tvHomeSubtitle"), dp(6));
+            if (!hasLoadedPreviewImage) {
+                UiMotionHelper.softFadeSlideIn(ivPreviewIllustration, dp(8));
+            }
+        }
         Log.d(DEBUG_TAG, "currentIdentifyMode=" + currentIdentifyMode);
     }
 
@@ -759,7 +794,7 @@ public class MainActivity extends AppCompatActivity {
 
     // Presentation only: preserve the existing recognition mode and result state.
     private void updateHomePresentation() {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         int title = R.string.home_title_auto;
         int hint = R.string.home_preview_auto;
         int illustration = R.drawable.illustration_journey_auto;
@@ -806,7 +841,7 @@ public class MainActivity extends AppCompatActivity {
         if (button == null) {
             return;
         }
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         int selectedColor = palette.primary;
         int unselectedColor = Color.TRANSPARENT;
         int selectedTextColor = Color.WHITE;
@@ -956,6 +991,7 @@ public class MainActivity extends AppCompatActivity {
         colorTheme = chooseKnownValue(
                 appSettings.getString(PREF_COLOR_THEME, THEME_DEFAULT),
                 THEME_DEFAULT,
+                AppThemeStyler.THEME_SYSTEM,
                 THEME_MINT,
                 THEME_WARM,
                 THEME_DARK
@@ -1064,7 +1100,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyColorTheme() {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         AppThemeStyler.applyStatusBarMode(this, palette);
         int primaryColor = palette.primary;
         ColorStateList primaryTint = ColorStateList.valueOf(primaryColor);
@@ -1196,6 +1232,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String getColorThemeLabel(String value) {
+        if (AppThemeStyler.THEME_SYSTEM.equals(value)) {
+            return "跟随系统";
+        }
         if (THEME_MINT.equals(value)) {
             return "清爽青绿";
         }
@@ -1203,13 +1242,13 @@ public class MainActivity extends AppCompatActivity {
             return "暖色旅行";
         }
         if (THEME_DARK.equals(value)) {
-            return "深色预览";
+            return "夜巡星空深色";
         }
-        return "默认蓝紫";
+        return "星穹蓝紫";
     }
 
     private int getThemePrimaryColor() {
-        return AppThemeStyler.paletteForKey(colorTheme).primary;
+        return AppThemeStyler.paletteForKey(this, colorTheme).primary;
     }
 
     private void startManualAnimeRematch() {
@@ -4733,7 +4772,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private MaterialCardView createCandidateCard() {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         MaterialCardView cardView = new MaterialCardView(this);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4768,7 +4807,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private TextView createCandidateText(String text, int textSizeSp, boolean bold) {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         TextView textView = new TextView(this);
         textView.setText(text);
         textView.setTextColor(bold ? palette.textPrimary : palette.textSecondary);
@@ -5136,10 +5175,137 @@ public class MainActivity extends AppCompatActivity {
                 .setDuration(300L)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator())
                 .start();
+        if (scrollContent != null) {
+            cardResult.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && cardResult.getVisibility() == View.VISIBLE) {
+                    scrollContent.smoothScrollTo(0, Math.max(0, cardResult.getTop() - dp(12)));
+                }
+            }, 140L);
+        }
+    }
+
+    private void openFullscreenSceneCompare() {
+        Bitmap animeBmp = extractBitmapFromImageView(ivResultReference);
+        Bitmap realBmp = extractBitmapFromImageView(ivScenePreview);
+        if (animeBmp == null && realBmp == null) {
+            showToast("暂无可对照的原片或实拍图片");
+            return;
+        }
+        UiMotionHelper.tick(ivResultReference);
+        android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        View content = getLayoutInflater().inflate(R.layout.dialog_scene_compare, null, false);
+        dialog.setContentView(content);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        }
+
+        SceneCompareView compareView = content.findViewById(R.id.viewSceneCompare);
+        TextView tvTitle = content.findViewById(R.id.tvCompareTitle);
+        TextView tvSub = content.findViewById(R.id.tvCompareSubtitle);
+        MaterialButton btnClose = content.findViewById(R.id.btnCompareClose);
+        MaterialButton btnCurtain = content.findViewById(R.id.btnCompareCurtain);
+        MaterialButton btnOverlay = content.findViewById(R.id.btnCompareOverlay);
+        TextView tvSliderLabel = content.findViewById(R.id.tvCompareSliderLabel);
+        TextView tvPercent = content.findViewById(R.id.tvComparePercent);
+        android.widget.SeekBar seekBar = content.findViewById(R.id.seekCompareControl);
+
+        String titleText = chooseFirstNonBlank(
+                confirmedAnimeName,
+                currentAnimeName,
+                tvAnimeTitle != null ? tvAnimeTitle.getText().toString() : null,
+                "圣地同框对照台"
+        );
+        String locText = chooseFirstNonBlank(
+                confirmedLocationName,
+                currentLocation,
+                "左右拖动分割线，或切换透明叠图核对机位"
+        );
+        tvTitle.setText("✦ " + titleText);
+        tvSub.setText(locText);
+        compareView.setBitmaps(animeBmp, realBmp);
+
+        int primary = getThemePrimaryColor();
+        Runnable syncModeButtons = () -> {
+            boolean isCurtain = compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN;
+            btnCurtain.setBackgroundTintList(ColorStateList.valueOf(isCurtain ? primary : Color.parseColor("#26FFFFFF")));
+            btnCurtain.setTextColor(isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
+            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? primary : Color.parseColor("#26FFFFFF")));
+            btnOverlay.setTextColor(!isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
+            tvSliderLabel.setText(isCurtain ? "拉帘位置" : "原片透明");
+            int pct = Math.round(compareView.getActiveProgress() * 100f);
+            seekBar.setProgress(pct);
+            tvPercent.setText(pct + "%");
+        };
+        syncModeButtons.run();
+
+        btnCurtain.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            compareView.setCompareMode(SceneCompareView.MODE_CURTAIN);
+            syncModeButtons.run();
+        });
+        btnOverlay.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            compareView.setCompareMode(SceneCompareView.MODE_OVERLAY);
+            syncModeButtons.run();
+        });
+        compareView.setOnProgressChangeListener(fraction -> {
+            int pct = Math.round(fraction * 100f);
+            seekBar.setProgress(pct);
+            tvPercent.setText(pct + "%");
+        });
+        seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                float fraction = progress / 100f;
+                if (compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN) {
+                    compareView.setSplitFraction(fraction);
+                } else {
+                    compareView.setOverlayAlpha(fraction);
+                }
+                tvPercent.setText(progress + "%");
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar bar) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) { }
+        });
+
+        btnClose.setOnClickListener(v -> dialog.dismiss());
+        UiMotionHelper.attachSpringPress(btnClose);
+        UiMotionHelper.attachSpringPress(btnCurtain);
+        UiMotionHelper.attachSpringPress(btnOverlay);
+        dialog.show();
+    }
+
+    @Nullable
+    private Bitmap extractBitmapFromImageView(@Nullable ImageView imageView) {
+        if (imageView == null) {
+            return null;
+        }
+        Drawable drawable = imageView.getDrawable();
+        if (drawable == null) {
+            return null;
+        }
+        if (drawable instanceof android.graphics.drawable.BitmapDrawable) {
+            Bitmap bmp = ((android.graphics.drawable.BitmapDrawable) drawable).getBitmap();
+            if (bmp != null && !bmp.isRecycled()) {
+                return bmp;
+            }
+        }
+        int w = drawable.getIntrinsicWidth() > 0 ? drawable.getIntrinsicWidth() : imageView.getWidth();
+        int h = drawable.getIntrinsicHeight() > 0 ? drawable.getIntrinsicHeight() : imageView.getHeight();
+        if (w <= 0 || h <= 0) {
+            return null;
+        }
+        Bitmap bitmap = Bitmap.createBitmap(Math.min(w, 1280), Math.min(h, 1280), Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
+        drawable.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+        drawable.draw(canvas);
+        return bitmap;
     }
 
     private void startScanlineIndicator() {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         if (glassScanOverlay != null) {
             glassScanOverlay.setAccentColors(palette.primary, palette.secondaryAccent);
             glassScanOverlay.startGlassAnimation();
@@ -5716,7 +5882,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyAnimeResultVisualStyle() {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         int primary = palette.primary;
         int title = palette.textPrimary;
         if (cardResult != null) {
@@ -5759,7 +5925,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyDomesticResultVisualStyle() {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         int domesticPrimary = palette.isDark ? Color.parseColor("#4ADE80") : Color.parseColor("#4F8A66");
         int domesticButton = Color.parseColor("#4F8A66");
         int domesticTitle = palette.isDark ? palette.textPrimary : Color.parseColor("#254B35");
@@ -5804,7 +5970,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void applyNeutralResultVisualStyle() {
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(colorTheme);
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         int primary = palette.primary;
         if (cardResult != null) {
             cardResult.setCardBackgroundColor(palette.surface);
@@ -6547,6 +6713,7 @@ public class MainActivity extends AppCompatActivity {
                 runSafelyOnUiThread(() -> {
                     hasSavedCurrentRecord = true;
                     updateSaveRecordButtonState();
+                    UiMotionHelper.playStampCelebration(findOptionalViewByName("tvStampCelebration"));
                     showToast(openDiaryAfterSave
                             ? "打卡成功！正在同步后台计费"
                             : "打卡成功！已收录至巡礼日记");

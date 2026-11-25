@@ -83,6 +83,29 @@
   - `app/src/androidTest/java/com/example/livecamera/GlassScanPresentationTest.java`
 - **新增视图 ID**：`viewGlassScanOverlay`、`layoutGlassScanStatus`、`ivGlassScanSparkle`、`tvGlassScanStage`、`tvGlassScanSub`。
 
+### 5. 第四轮升级：全屏拉帘/叠图对照台、120Hz 微交互、日记纪念卡海报与可视化主题抽屉
+- **全屏「原片 vs 实拍」交互对照台（新增 `SceneCompareView.java` + `dialog_scene_compare.xml`）**：
+  - 点击结果卡片中的 `cardReferenceFrame` / `iv_result_reference` / `layoutUserShotCompare` 即可打开全屏沉浸对照台（分镜右下角新增 `✦ 点击全屏拉帘对照` 提示胶囊 `tvReferenceCompareHint`）；
+  - 支持 **拉帘对比（Curtain Split，50% 中线带触觉吸附）** 与 **透明叠图（Onion-Skin Overlay，0–100% 滑块实时调节原片透明度）** 两种模式，像素级核对建筑透视与取景机位。
+- **120Hz 微交互与打卡盖章动效（新增 `UiMotionHelper.java`）**：
+  - 为首页及日记/设置核心按钮接入按压微缩放弹性回弹（`0.965 -> 1.0 Overshoot`）与轻触觉震动（`HapticFeedbackConstants`）；
+  - 切换识别模式时标题、副标题与空状态插画柔和淡入上浮；
+  - 识别完成时 `cardResult` 揭幕后自动平滑滚动定位；打卡写入 Room 成功时在屏幕中央弹出 `✦ STAMPED · 巡礼打卡成功` 印章动效（`tvStampCelebration`）。
+- **巡礼日记增强（新增 `PilgrimPostcardGenerator.java` + `item_pilgrim_grid.xml`）**：
+  - 顶部保留 `tvDiaryCount` 原测试契约文案，新增独立统计标签 `tvDiaryWorkStats`（`✦ 已点亮 N 部作品 / 地点`）与 `btnDiaryLayoutToggle`（默认票根单列列表以兼容 `DiaryPresentationTest`，点击一键切换双列相册网格）；
+  - 详情 BottomSheet 新增 `btnDetailShareCard`（生成并分享巡礼纪念卡），由 `PilgrimPostcardGenerator` 离屏绘制 `1080×1440` 高清拍立得纪念海报 PNG 并通过 `FileProvider` 拉起系统分享；
+  - 导出格式弹窗升级为现代 BottomSheet 选择抽屉。
+- **弹窗视觉统一与「跟随系统」主题（升级 `AppThemeStyler.java`、`SettingsActivity.java`、`MainActivity.java`）**：
+  - 新增 `AppThemeStyler.THEME_SYSTEM = "system"`（自动响应系统昼夜模式：白天星穹蓝紫 / 夜间自动切夜巡星空深色）；
+  - 设置页颜色主题弹窗升级为带 5 组双色可视化预览卡的 BottomSheet（`showColorThemeBottomSheet`），其余识别模式/预览方式/保存后动作选择器统一升级为 `showChoiceBottomSheet`。
+- **新增第四轮文件**：
+  - `app/src/main/java/com/example/livecamera/SceneCompareView.java`
+  - `app/src/main/java/com/example/livecamera/UiMotionHelper.java`
+  - `app/src/main/java/com/example/livecamera/PilgrimPostcardGenerator.java`
+  - `app/src/main/res/layout/dialog_scene_compare.xml`
+  - `app/src/main/res/layout/item_pilgrim_grid.xml`
+- **新增视图 ID**：`tvReferenceCompareHint`、`tvStampCelebration`、`tvDiaryWorkStats`、`btnDiaryLayoutToggle`、`btnDetailShareCard`。
+
 ---
 
 ## 三、文件变更清单

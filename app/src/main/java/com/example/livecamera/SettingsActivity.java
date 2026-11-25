@@ -190,27 +190,63 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void chooseDefaultMode() {
-        String[] labels = new String[] {"自动判断", "动漫巡礼", "国内旅行"};
-        String[] values = new String[] {"AUTO", "ANIME", "DOMESTIC"};
-        showChoiceDialog("默认识别模式", labels, values, getDefaultModeValue(), PREF_DEFAULT_MODE);
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "默认识别模式",
+                "选择打开首页时默认激活的识别入口",
+                new String[] {"自动判断", "动漫巡礼", "国内旅行"},
+                new String[] {"AI 根据图片内容自动分流最合适的链路", "优先保留番剧圣地巡礼与原片分镜比对", "专注中国景点与城市地标明信片导览"},
+                new String[] {"AUTO", "ANIME", "DOMESTIC"},
+                getDefaultModeValue(),
+                selected -> {
+                    settings.edit().putString(PREF_DEFAULT_MODE, selected).apply();
+                    refreshSettingRows();
+                    Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
+                }
+        );
     }
 
     private void choosePreviewMode() {
-        String[] labels = new String[] {"完整显示", "填充裁剪"};
-        String[] values = new String[] {PREVIEW_FIT, PREVIEW_FILL};
-        showChoiceDialog("图片预览方式", labels, values, getPreviewModeValue(), PREF_PREVIEW_MODE);
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "图片预览方式",
+                "调整首页取景框展示上传照片的裁切比例",
+                new String[] {"完整显示", "填充裁剪"},
+                new String[] {"完整保留原始画面边缘，方便确认构图细节", "沉浸式铺满取景框，封面视觉更统一"},
+                new String[] {PREVIEW_FIT, PREVIEW_FILL},
+                getPreviewModeValue(),
+                selected -> {
+                    settings.edit().putString(PREF_PREVIEW_MODE, selected).apply();
+                    refreshSettingRows();
+                    Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
+                }
+        );
     }
 
     private void chooseSaveAction() {
-        String[] labels = new String[] {"停留当前页", "保存后打开巡礼日记"};
-        String[] values = new String[] {SAVE_ACTION_STAY, SAVE_ACTION_OPEN_DIARY};
-        showChoiceDialog("保存后动作", labels, values, getSaveActionValue(), PREF_SAVE_ACTION);
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "保存后动作",
+                "记录打卡成功后希望 APP 执行的下一步",
+                new String[] {"停留当前页", "保存后打开巡礼日记"},
+                new String[] {"继续查看当前结果、对照原片或地图导航", "打卡后自动跳转巡礼手帐查看新生成的票根"},
+                new String[] {SAVE_ACTION_STAY, SAVE_ACTION_OPEN_DIARY},
+                getSaveActionValue(),
+                selected -> {
+                    settings.edit().putString(PREF_SAVE_ACTION, selected).apply();
+                    refreshSettingRows();
+                    Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
+                }
+        );
     }
 
     private void chooseColorTheme() {
-        String[] labels = new String[] {"默认蓝紫", "清爽青绿", "暖色旅行", "深色预览"};
-        String[] values = new String[] {THEME_DEFAULT, THEME_MINT, THEME_WARM, THEME_DARK};
-        showChoiceDialog("颜色主题", labels, values, getColorThemeValue(), PREF_COLOR_THEME);
+        AppThemeStyler.showColorThemeBottomSheet(this, getColorThemeValue(), selected -> {
+            settings.edit().putString(PREF_COLOR_THEME, selected).apply();
+            refreshSettingRows();
+            AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainSettings));
+            Toast.makeText(this, "主题已切换：" + getColorThemeLabel(selected), Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void toggleRecognitionDebugInfo() {
@@ -357,6 +393,9 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private String getColorThemeLabel(String value) {
+        if (AppThemeStyler.THEME_SYSTEM.equals(value)) {
+            return "跟随系统";
+        }
         if (THEME_MINT.equals(value)) {
             return "清爽青绿";
         }
@@ -364,9 +403,9 @@ public class SettingsActivity extends AppCompatActivity {
             return "暖色旅行";
         }
         if (THEME_DARK.equals(value)) {
-            return "深色预览";
+            return "夜巡星空深色";
         }
-        return "默认蓝紫";
+        return "星穹蓝紫";
     }
 
     private String valueOrDefault(String value, String fallback) {

@@ -123,11 +123,34 @@
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 
+    <!-- Share Commemorative Polaroid Card CTA -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnDetailShareCard"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_marginTop="16dp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:minHeight="46dp"
+        android:text="生成并分享巡礼纪念卡"
+        android:textAllCaps="false"
+        android:textColor="@color/brand_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold"
+        app:backgroundTint="@color/chip_brand_background"
+        app:cornerRadius="16dp"
+        app:icon="@drawable/ic_share_export"
+        app:iconGravity="textStart"
+        app:iconPadding="6dp"
+        app:iconSize="17dp"
+        app:iconTint="@color/brand_primary"
+        tools:ignore="HardcodedText" />
+
     <!-- Bottom Sheet Footer Actions -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="10dp"
         android:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton

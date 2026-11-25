@@ -3,11 +3,14 @@ package com.example.livecamera;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -16,6 +19,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.textfield.TextInputLayout;
@@ -26,10 +31,15 @@ import com.google.android.material.textfield.TextInputLayout;
 public final class AppThemeStyler {
 
     public static final String PREF_COLOR_THEME = "color_theme";
+    public static final String THEME_SYSTEM = "system";
     public static final String THEME_DEFAULT = "default";
     public static final String THEME_MINT = "mint";
     public static final String THEME_WARM = "warm";
     public static final String THEME_DARK = "dark";
+
+    public interface OnOptionSelectedListener {
+        void onSelected(@NonNull String value);
+    }
 
     public static final class Palette {
         public final String key;
@@ -90,15 +100,31 @@ public final class AppThemeStyler {
                 Context.MODE_PRIVATE
         );
         String value = prefs.getString(PREF_COLOR_THEME, THEME_DEFAULT);
-        if (THEME_MINT.equals(value) || THEME_WARM.equals(value) || THEME_DARK.equals(value)) {
+        if (THEME_SYSTEM.equals(value)
+                || THEME_MINT.equals(value)
+                || THEME_WARM.equals(value)
+                || THEME_DARK.equals(value)) {
             return value;
         }
         return THEME_DEFAULT;
     }
 
+    public static boolean isSystemNightMode(@NonNull Context context) {
+        int mode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     @NonNull
     public static Palette resolvePalette(@NonNull Context context) {
-        return paletteForKey(getSavedThemeKey(context));
+        return paletteForKey(context, getSavedThemeKey(context));
+    }
+
+    @NonNull
+    public static Palette paletteForKey(@NonNull Context context, String themeKey) {
+        if (THEME_SYSTEM.equals(themeKey)) {
+            return paletteForKey(isSystemNightMode(context) ? THEME_DARK : THEME_DEFAULT);
+        }
+        return paletteForKey(themeKey);
     }
 
     @NonNull
@@ -306,6 +332,256 @@ public final class AppThemeStyler {
                 button.setStrokeColor(ColorStateList.valueOf(palette.stroke));
             }
         }
+    }
+
+    public static void showChoiceBottomSheet(
+            @NonNull AppCompatActivity activity,
+            @NonNull String title,
+            @NonNull String subtitle,
+            @NonNull String[] labels,
+            @NonNull String[] descriptions,
+            @NonNull String[] values,
+            @NonNull String currentValue,
+            @NonNull OnOptionSelectedListener listener
+    ) {
+        Palette palette = resolvePalette(activity);
+        BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        LinearLayout root = createSheetRoot(activity, palette, title, subtitle);
+
+        for (int i = 0; i < labels.length && i < values.length; i++) {
+            final String value = values[i];
+            boolean selected = value.equals(currentValue);
+            MaterialCardView optionCard = createOptionCard(activity, palette, selected);
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(activity, 16), dp(activity, 14), dp(activity, 16), dp(activity, 14));
+
+            LinearLayout texts = new LinearLayout(activity);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView tvLabel = new TextView(activity);
+            tvLabel.setText(labels[i]);
+            tvLabel.setTextColor(selected ? palette.primary : palette.textPrimary);
+            tvLabel.setTextSize(15.5f);
+            tvLabel.setTypeface(tvLabel.getTypeface(), android.graphics.Typeface.BOLD);
+            texts.addView(tvLabel);
+
+            if (i < descriptions.length && descriptions[i] != null && !descriptions[i].isEmpty()) {
+                TextView tvDesc = new TextView(activity);
+                tvDesc.setText(descriptions[i]);
+                tvDesc.setTextColor(palette.textSecondary);
+                tvDesc.setTextSize(12.5f);
+                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dLp.topMargin = dp(activity, 3);
+                texts.addView(tvDesc, dLp);
+            }
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView badge = new TextView(activity);
+            badge.setText(selected ? "✦ 当前" : "选择");
+            badge.setTextColor(selected ? Color.WHITE : palette.primary);
+            badge.setTextSize(12f);
+            badge.setTypeface(badge.getTypeface(), android.graphics.Typeface.BOLD);
+            badge.setPadding(dp(activity, 10), dp(activity, 5), dp(activity, 10), dp(activity, 5));
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setCornerRadius(dp(activity, 99));
+            badgeBg.setColor(selected ? palette.primary : palette.softPrimaryBg);
+            badge.setBackground(badgeBg);
+            row.addView(badge);
+
+            optionCard.addView(row);
+            UiMotionHelper.attachSpringPress(optionCard);
+            optionCard.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                dialog.dismiss();
+                listener.onSelected(value);
+            });
+            root.addView(optionCard);
+        }
+
+        presentBottomSheet(dialog, root);
+    }
+
+    public static void showColorThemeBottomSheet(
+            @NonNull AppCompatActivity activity,
+            @NonNull String currentValue,
+            @NonNull OnOptionSelectedListener listener
+    ) {
+        Palette active = resolvePalette(activity);
+        BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        LinearLayout root = createSheetRoot(
+                activity,
+                active,
+                "选择次元主题配色",
+                "全局实时切换首页、手帐与全部二级页面风格"
+        );
+
+        String[][] themes = new String[][] {
+                {THEME_SYSTEM, "跟随系统（昼夜自适应）", "白天星穹蓝紫，夜间自动切夜巡星空", "#5B6CFF", "#171E35"},
+                {THEME_DEFAULT, "星穹蓝紫", "经典二次元电光蓝紫 × 樱花粉高光", "#5B6CFF", "#FF6B9D"},
+                {THEME_MINT, "清爽青绿", "夏日晴空与海边车站的清透青绿", "#0FA39B", "#38BDF8"},
+                {THEME_WARM, "暖色旅行", "日落琥珀与纸质明信片的温润暖调", "#E86A33", "#F59E0B"},
+                {THEME_DARK, "夜巡星空深色", "深邃夜空蓝紫底板，夜间巡礼护眼模式", "#7C8CFF", "#0E1324"}
+        };
+
+        for (String[] item : themes) {
+            final String key = item[0];
+            boolean selected = key.equals(currentValue);
+            MaterialCardView card = createOptionCard(activity, active, selected);
+
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(activity, 14), dp(activity, 13), dp(activity, 14), dp(activity, 13));
+
+            // Dual-color visual palette swatch pill
+            LinearLayout swatchBox = new LinearLayout(activity);
+            swatchBox.setOrientation(LinearLayout.HORIZONTAL);
+            swatchBox.setGravity(Gravity.CENTER);
+            swatchBox.setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6));
+            GradientDrawable swatchContainer = new GradientDrawable();
+            swatchContainer.setCornerRadius(dp(activity, 14));
+            swatchContainer.setColor(THEME_DARK.equals(key) ? Color.parseColor("#171E35") : active.softPrimaryBg);
+            swatchBox.setBackground(swatchContainer);
+
+            View dot1 = new View(activity);
+            GradientDrawable d1 = new GradientDrawable();
+            d1.setShape(GradientDrawable.OVAL);
+            d1.setColor(Color.parseColor(item[3]));
+            dot1.setBackground(d1);
+            LinearLayout.LayoutParams d1Lp = new LinearLayout.LayoutParams(dp(activity, 18), dp(activity, 18));
+            swatchBox.addView(dot1, d1Lp);
+
+            View dot2 = new View(activity);
+            GradientDrawable d2 = new GradientDrawable();
+            d2.setShape(GradientDrawable.OVAL);
+            d2.setColor(Color.parseColor(item[4]));
+            dot2.setBackground(d2);
+            LinearLayout.LayoutParams d2Lp = new LinearLayout.LayoutParams(dp(activity, 18), dp(activity, 18));
+            d2Lp.setMarginStart(dp(activity, 5));
+            swatchBox.addView(dot2, d2Lp);
+
+            LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sbLp.setMarginEnd(dp(activity, 12));
+            row.addView(swatchBox, sbLp);
+
+            LinearLayout texts = new LinearLayout(activity);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            TextView tvTitle = new TextView(activity);
+            tvTitle.setText(item[1]);
+            tvTitle.setTextColor(selected ? active.primary : active.textPrimary);
+            tvTitle.setTextSize(15f);
+            tvTitle.setTypeface(tvTitle.getTypeface(), android.graphics.Typeface.BOLD);
+            texts.addView(tvTitle);
+
+            TextView tvSub = new TextView(activity);
+            tvSub.setText(item[2]);
+            tvSub.setTextColor(active.textSecondary);
+            tvSub.setTextSize(12f);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(activity, 2);
+            texts.addView(tvSub, subLp);
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (selected) {
+                TextView activeMark = new TextView(activity);
+                activeMark.setText("✦");
+                activeMark.setTextColor(active.primary);
+                activeMark.setTextSize(18f);
+                row.addView(activeMark);
+            }
+
+            card.addView(row);
+            UiMotionHelper.attachSpringPress(card);
+            card.setOnClickListener(v -> {
+                UiMotionHelper.confirm(v);
+                dialog.dismiss();
+                listener.onSelected(key);
+            });
+            root.addView(card);
+        }
+
+        presentBottomSheet(dialog, root);
+    }
+
+    private static LinearLayout createSheetRoot(
+            @NonNull Context context,
+            @NonNull Palette palette,
+            @NonNull String title,
+            @NonNull String subtitle
+    ) {
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 28));
+        int radius = dp(context, 28);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadii(new float[] {radius, radius, radius, radius, 0, 0, 0, 0});
+        bg.setColor(palette.surface);
+        root.setBackground(bg);
+
+        View handle = new View(context);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setCornerRadius(dp(context, 99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(context, 42), dp(context, 4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(context, 16);
+        root.addView(handle, hLp);
+
+        TextView tvTitle = new TextView(context);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(19f);
+        tvTitle.setTypeface(tvTitle.getTypeface(), android.graphics.Typeface.BOLD);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(context);
+        tvSub.setText(subtitle);
+        tvSub.setTextColor(palette.textSecondary);
+        tvSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(context, 4);
+        subLp.bottomMargin = dp(context, 14);
+        root.addView(tvSub, subLp);
+
+        return root;
+    }
+
+    private static MaterialCardView createOptionCard(
+            @NonNull Context context,
+            @NonNull Palette palette,
+            boolean selected
+    ) {
+        MaterialCardView card = new MaterialCardView(context);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(context, 10);
+        card.setLayoutParams(lp);
+        card.setRadius(dp(context, 18));
+        card.setCardElevation(0f);
+        card.setCardBackgroundColor(selected ? palette.softPrimaryBg : palette.surfaceElevated);
+        card.setStrokeColor(selected ? palette.primary : palette.stroke);
+        card.setStrokeWidth(dp(context, selected ? 2 : 1));
+        return card;
+    }
+
+    private static void presentBottomSheet(@NonNull BottomSheetDialog dialog, @NonNull View content) {
+        dialog.setContentView(content);
+        dialog.setOnShowListener(d -> {
+            View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (sheet != null) {
+                sheet.setBackgroundColor(Color.TRANSPARENT);
+                BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
+                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                behavior.setSkipCollapsed(true);
+            }
+        });
+        dialog.show();
     }
 
     private static int dp(@NonNull Context context, int value) {

@@ -937,6 +937,22 @@
                                                 android:textSize="10sp"
                                                 android:textStyle="bold"
                                                 tools:ignore="HardcodedText,SmallSp" />
+
+                                            <TextView
+                                                android:id="@+id/tvReferenceCompareHint"
+                                                android:layout_width="wrap_content"
+                                                android:layout_height="wrap_content"
+                                                android:layout_gravity="bottom|end"
+                                                android:layout_margin="8dp"
+                                                android:background="@drawable/bg_hud_pill"
+                                                android:includeFontPadding="false"
+                                                android:paddingHorizontal="9dp"
+                                                android:paddingVertical="4dp"
+                                                android:text="✦ 点击全屏拉帘对照"
+                                                android:textColor="#E0F2FE"
+                                                android:textSize="10sp"
+                                                android:textStyle="bold"
+                                                tools:ignore="HardcodedText,SmallSp" />
                                         </FrameLayout>
 
                                         <LinearLayout
@@ -1363,6 +1379,27 @@
 
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
+
+        <TextView
+            android:id="@+id/tvStampCelebration"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_overseas_badge"
+            android:clickable="false"
+            android:elevation="16dp"
+            android:focusable="false"
+            android:paddingHorizontal="22dp"
+            android:paddingVertical="12dp"
+            android:text="✦ STAMPED · 巡礼打卡成功"
+            android:textColor="@android:color/white"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            tools:ignore="HardcodedText" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 

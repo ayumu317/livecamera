@@ -52,9 +52,12 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private android.widget.EditText etDiarySearch;
     private MaterialButton btnDiaryBack;
     private MaterialButton btnExportDiary;
+    private MaterialButton btnDiaryLayoutToggle;
     private MaterialButton btnDiaryClearSearch;
     private MaterialButton btnDiaryEmptyAction;
     private TextView tvDiaryCount;
+    private TextView tvDiaryWorkStats;
+    private boolean isGridMode;
     private boolean diaryLoadFailed;
     private ProgressBar pbDiaryLoading;
     private TextView tvDiaryLoading;
@@ -96,9 +99,11 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         etDiarySearch = findViewById(R.id.etDiarySearch);
         btnDiaryBack = findViewById(R.id.btnDiaryBack);
         btnExportDiary = findViewById(R.id.btnExportDiary);
+        btnDiaryLayoutToggle = findViewById(R.id.btnDiaryLayoutToggle);
         btnDiaryClearSearch = findViewById(R.id.btnDiaryClearSearch);
         btnDiaryEmptyAction = findViewById(R.id.btnDiaryEmptyAction);
         tvDiaryCount = findViewById(R.id.tvDiaryCount);
+        tvDiaryWorkStats = findViewById(R.id.tvDiaryWorkStats);
         pbDiaryLoading = findViewById(R.id.pbDiaryLoading);
         tvDiaryLoading = findViewById(R.id.tvDiaryLoading);
         cardDiaryEmpty = findViewById(R.id.cardDiaryEmpty);
@@ -117,6 +122,17 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             public void afterTextChanged(android.text.Editable s) { }
         });
         btnDiaryClearSearch.setOnClickListener(view -> clearDiarySearch());
+        if (btnDiaryLayoutToggle != null) {
+            UiMotionHelper.attachSpringPress(btnDiaryLayoutToggle);
+            btnDiaryLayoutToggle.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                isGridMode = !isGridMode;
+                btnDiaryLayoutToggle.setText(isGridMode ? "票根" : "相册");
+                renderFilteredRecords();
+            });
+        }
+        UiMotionHelper.attachSpringPress(btnExportDiary);
+        UiMotionHelper.attachSpringPress(btnDiaryBack);
         btnDiaryEmptyAction.setOnClickListener(view -> {
             if (diaryLoadFailed) {
                 loadRecords();
@@ -196,6 +212,19 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         tvDiaryCount.setText(query.isEmpty()
                 ? "共 " + currentRecords.size() + " 篇日记"
                 : "找到 " + records.size() + " / " + currentRecords.size() + " 篇");
+        if (tvDiaryWorkStats != null) {
+            java.util.Set<String> works = new java.util.HashSet<>();
+            for (PilgrimRecord r : currentRecords) {
+                String w = chooseFirstNonBlank(r.animeName, r.locationName, "");
+                if (!w.isEmpty()) works.add(w);
+            }
+            if (!works.isEmpty()) {
+                tvDiaryWorkStats.setText("✦ 已点亮 " + works.size() + " 部作品 / 地点");
+                tvDiaryWorkStats.setVisibility(View.VISIBLE);
+            } else {
+                tvDiaryWorkStats.setVisibility(View.GONE);
+            }
+        }
         if (!currentRecords.isEmpty() && records.isEmpty()) {
             renderEmptyState("没有匹配的日记", "");
             return;
@@ -211,12 +240,62 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         cardDiaryEmpty.setVisibility(View.GONE);
         scrollDiaryContent.setVisibility(View.VISIBLE);
         LayoutInflater inflater = LayoutInflater.from(this);
-        for (PilgrimRecord record : records) {
-            View itemView = inflater.inflate(R.layout.item_pilgrim_record, layoutDiaryRecords, false);
-            bindRecordView(itemView, record);
-            layoutDiaryRecords.addView(itemView);
+        if (isGridMode) {
+            int gap = Math.round(10 * getResources().getDisplayMetrics().density);
+            for (int i = 0; i < records.size(); i += 2) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                );
+                rowLp.bottomMargin = gap;
+                row.setLayoutParams(rowLp);
+
+                View leftCard = createGridRecordCard(inflater, row, records.get(i));
+                LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                leftLp.setMarginEnd(gap / 2);
+                row.addView(leftCard, leftLp);
+
+                if (i + 1 < records.size()) {
+                    View rightCard = createGridRecordCard(inflater, row, records.get(i + 1));
+                    LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    rightLp.setMarginStart(gap / 2);
+                    row.addView(rightCard, rightLp);
+                } else {
+                    View spacer = new View(this);
+                    LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(0, 1, 1f);
+                    spLp.setMarginStart(gap / 2);
+                    row.addView(spacer, spLp);
+                }
+                layoutDiaryRecords.addView(row);
+            }
+        } else {
+            for (PilgrimRecord record : records) {
+                View itemView = inflater.inflate(R.layout.item_pilgrim_record, layoutDiaryRecords, false);
+                bindRecordView(itemView, record);
+                layoutDiaryRecords.addView(itemView);
+            }
         }
         AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainDiary));
+    }
+
+    private View createGridRecordCard(LayoutInflater inflater, LinearLayout parent, PilgrimRecord record) {
+        View card = inflater.inflate(R.layout.item_pilgrim_grid, parent, false);
+        ShapeableImageView ivPhoto = card.findViewById(R.id.ivGridPhoto);
+        TextView tvTitle = card.findViewById(R.id.tvGridTitle);
+        TextView tvLocation = card.findViewById(R.id.tvGridLocation);
+        tvTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
+        tvLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
+        bindRecordImage(ivPhoto, record);
+        if (ivPhoto.getVisibility() != View.VISIBLE) {
+            ivPhoto.setVisibility(View.VISIBLE);
+            ivPhoto.setImageResource(R.drawable.illustration_journey_anime);
+            ivPhoto.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        }
+        UiMotionHelper.attachSpringPress(card);
+        card.setOnClickListener(v -> showRecordDetail(record));
+        return card;
     }
 
     private void bindRecordView(View itemView, PilgrimRecord record) {
@@ -251,6 +330,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         TextView tvDetailDescription = detailView.findViewById(R.id.tvDetailDescription);
         MaterialButton btnDetailClose = detailView.findViewById(R.id.btnDetailClose);
         MaterialButton btnDetailDelete = detailView.findViewById(R.id.btnDetailDelete);
+        MaterialButton btnDetailShareCard = detailView.findViewById(R.id.btnDetailShareCard);
 
         tvDetailAnimeTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvDetailLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
@@ -262,6 +342,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         bindRecordImage(ivDetailPhoto, record);
         AppThemeStyler.applyToBottomSheet(this, detailView);
 
+        if (btnDetailShareCard != null) {
+            UiMotionHelper.attachSpringPress(btnDetailShareCard);
+            btnDetailShareCard.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                shareCommemorativePostcard(record);
+            });
+        }
         btnDetailClose.setOnClickListener(view -> sheetDialog.dismiss());
         btnDetailDelete.setOnClickListener(view -> {
             sheetDialog.dismiss();
@@ -335,22 +422,47 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         }
     }
 
+    private void shareCommemorativePostcard(PilgrimRecord record) {
+        Toast.makeText(this, "正在绘制拍立得纪念卡…", Toast.LENGTH_SHORT).show();
+        backgroundExecutor.execute(() -> {
+            try {
+                File cardFile = PilgrimPostcardGenerator.generatePostcardPng(PilgrimDiaryActivity.this, record);
+                Uri fileUri = FileProvider.getUriForFile(
+                        PilgrimDiaryActivity.this,
+                        getPackageName() + ".fileprovider",
+                        cardFile
+                );
+                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                shareIntent.setType("image/png");
+                shareIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
+                shareIntent.putExtra(Intent.EXTRA_SUBJECT, "LiveCamera 圣地巡礼纪念卡");
+                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runSafelyOnUiThread(() -> startActivity(Intent.createChooser(shareIntent, "保存或分享巡礼纪念卡")));
+            } catch (Exception e) {
+                runSafelyOnUiThread(() -> Toast.makeText(
+                        PilgrimDiaryActivity.this,
+                        "纪念卡生成失败，请稍后重试",
+                        Toast.LENGTH_SHORT
+                ).show());
+            }
+        });
+    }
+
     private void showExportFormatDialog() {
         if (currentRecords.isEmpty()) {
             Toast.makeText(this, "暂无可导出的日记", Toast.LENGTH_SHORT).show();
             return;
         }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("导出巡礼日记")
-                .setItems(new String[] {"JSON 数据文件", "TXT 摘要文件"}, (dialog, which) -> {
-                    if (which == 0) {
-                        exportRecords(true);
-                    } else {
-                        exportRecords(false);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "导出巡礼日记",
+                "选择适合备份或分享的导出格式",
+                new String[] {"JSON 结构化备份", "TXT 文本摘要"},
+                new String[] {"保留完整作品、地点、时间戳与解说字段，适合迁移备份", "易读纯文本格式，方便整理游记或分享给同好"},
+                new String[] {"json", "txt"},
+                "",
+                selected -> exportRecords("json".equals(selected))
+        );
     }
 
     private void exportRecords(boolean asJson) {
