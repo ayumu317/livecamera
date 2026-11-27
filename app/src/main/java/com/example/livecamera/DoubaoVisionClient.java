@@ -30,6 +30,7 @@ public class DoubaoVisionClient {
     private final OkHttpClient httpClient;
     @Nullable
     private final SitesApiSupport sitesApiSupport;
+    @Nullable private final VisionSettings visionSettings;
 
     /**
      * Kept for local unit-test/source compatibility. Network calls require the Context constructor.
@@ -39,15 +40,22 @@ public class DoubaoVisionClient {
     }
 
     public DoubaoVisionClient(@NonNull Context context) {
-        this(new SitesApiSupport(context), SitesHttpClientFactory.create(context, true));
+        this(new SitesApiSupport(context), SitesHttpClientFactory.create(context, true),
+                new VisionSettings(context));
     }
 
     DoubaoVisionClient(
             @Nullable SitesApiSupport sitesApiSupport,
             @NonNull OkHttpClient httpClient
     ) {
+        this(sitesApiSupport, httpClient, null);
+    }
+
+    private DoubaoVisionClient(@Nullable SitesApiSupport sitesApiSupport, @NonNull OkHttpClient httpClient,
+            @Nullable VisionSettings visionSettings) {
         this.sitesApiSupport = sitesApiSupport;
         this.httpClient = httpClient;
+        this.visionSettings = visionSettings;
     }
 
     private static OkHttpClient newHttpClient() {
@@ -75,6 +83,7 @@ public class DoubaoVisionClient {
         @Nullable
         public final String usageEventId;
         @Nullable public final String modelName;
+        @Nullable public final String imageFingerprint;
 
         RecognitionResponse(String businessJson, @Nullable UsageStats usageStats) {
             this(businessJson, usageStats, null);
@@ -90,10 +99,16 @@ public class DoubaoVisionClient {
 
         RecognitionResponse(String businessJson, @Nullable UsageStats usageStats,
                 @Nullable String usageEventId, @Nullable String modelName) {
+            this(businessJson, usageStats, usageEventId, modelName, null);
+        }
+
+        RecognitionResponse(String businessJson, @Nullable UsageStats usageStats,
+                @Nullable String usageEventId, @Nullable String modelName, @Nullable String imageFingerprint) {
             this.businessJson = businessJson;
             this.usageStats = usageStats;
             this.usageEventId = usageEventId;
             this.modelName = modelName;
+            this.imageFingerprint = imageFingerprint;
         }
     }
 
@@ -268,6 +283,7 @@ public class DoubaoVisionClient {
         try {
             requestJson.put("base64_image", base64Image.trim());
             requestJson.put("mode", mode);
+            if (visionSettings != null) visionSettings.applyTo(requestJson);
             if (gpsLatLng != null
                     && gpsLatLng.length >= 2
                     && Double.isFinite(gpsLatLng[0])
@@ -356,7 +372,8 @@ public class DoubaoVisionClient {
                 businessJson,
                 extractUsageStats(data),
                 isBlank(usageEventId) ? null : usageEventId,
-                data.optString("model", null)
+                data.optString("model", null),
+                data.optString("image_fingerprint", null)
         );
     }
 

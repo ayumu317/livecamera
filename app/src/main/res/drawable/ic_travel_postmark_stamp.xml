@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="92dp"
+    android:height="92dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Outer postmark ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M56,12 A34,34 0 1,1 55.99,12 Z"
+        android:strokeColor="#4F8A66"
+        android:strokeWidth="2.2" />
+    <!-- Inner dotted/solid ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M56,19 A27,27 0 1,1 55.99,19 Z"
+        android:strokeColor="#4F8A66"
+        android:strokeWidth="1.2" />
+    <!-- Horizontal stamp band lines -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M31,41 L81,41 M31,51 L81,51"
+        android:strokeColor="#4F8A66"
+        android:strokeWidth="1.1" />
+    <!-- Mountain & sun silhouette in upper stamp half -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M42,38 L50,27 L56,35 L62,29 L70,38"
+        android:strokeColor="#4F8A66"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <!-- Small 4-point compass star in lower stamp half -->
+    <path
+        android:fillColor="#4F8A66"
+        android:pathData="M56,56 L57.5,60.5 L62,62 L57.5,63.5 L56,68 L54.5,63.5 L50,62 L54.5,60.5 Z" />
+    <!-- Wavy cancellation lines extending to the left -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4,34 Q10,30 16,34 T28,34"
+        android:strokeColor="#8C7355"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4,46 Q10,42 16,46 T28,46"
+        android:strokeColor="#8C7355"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4,58 Q10,54 16,58 T28,58"
+        android:strokeColor="#8C7355"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.4" />
+</vector>

@@ -78,6 +78,12 @@
 - Bangumi API
 - SerpApi fallback
 
+## Bangumi 作品库自动同步
+
+支持同步的 App 首次启动后会后台检查作品库，之后约每 30 天检查一次。有新版时下载精简索引，校验通过才替换本地副本。实时作品查询仍优先，接口暂时不可用时可使用已下载的索引。支持同步的版本只需安装一次，后续作品库更新独立于 APK。 [作品索引下载](https://github.com/ayumu317/livecamera/releases/tag/bangumi-catalog)
+
+维护端每月 1 日检查一次官方归档。可在 Android 主工程运行 `py -3 scripts/sync_bangumi_archive.py --publish` 同步并发布验证后的索引。数据来自 Bangumi Wiki 参与者，依 Bangumi 声明采用 CC BY-SA。 [Bangumi Archive](https://github.com/bangumi/Archive) · [Bangumi 版权声明](https://bgm.tv/about/copyright)
+
 <p align="center">
   <a href="README.md">English</a> · <b>中文文档</b>
 </p>

@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Midnight aurora passport canvas -->
+    <path
+        android:fillColor="#111830"
+        android:pathData="M0,0H320V180H0Z" />
+    <path
+        android:fillColor="#335B6CFF"
+        android:pathData="M0,0H215C155,62 94,108 0,136Z" />
+    <path
+        android:fillColor="#2EFF6B9D"
+        android:pathData="M180,0H320V132C250,118 202,72 180,0Z" />
+    <path
+        android:fillColor="#2238BDF8"
+        android:pathData="M0,128C96,92 212,146 320,96V180H0Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M214,22H302V86H214ZM222,30H294V78H222ZM214,34H220M214,48H220M214,62H220M214,76H220M296,34H302M296,48H302M296,62H302M296,76H302"
+        android:strokeWidth="1.2"
+        android:strokeColor="#408FA4FF" />
+    <path
+        android:fillColor="#AA93C5FD"
+        android:pathData="M174,34l2.2,5.8 5.8,2.2 -5.8,2.2 -2.2,5.8 -2.2,-5.8 -5.8,-2.2 5.8,-2.2Z" />
+    <path
+        android:fillColor="#AAFF80B5"
+        android:pathData="M286,118l2,5 5,2 -5,2 -2,5 -2,-5 -5,-2 5,-2Z" />
+</vector>

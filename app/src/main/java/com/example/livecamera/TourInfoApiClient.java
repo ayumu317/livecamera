@@ -253,6 +253,11 @@ public class TourInfoApiClient {
         getRecognitionAssist(keyword, appUserId, null, callback);
     }
 
+    void getVisionOptions(ApiCallback<VisionSettings.Catalog> callback) {
+        HttpUrl url = requireBaseUrl().addPathSegments("api/app/vision/options").build();
+        executeGet(url, VisionSettings.Catalog.class, null, callback);
+    }
+
     public void getRecognitionAssist(
             @Nullable String keyword,
             @Nullable String appUserId,

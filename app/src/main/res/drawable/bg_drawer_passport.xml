@@ -1,0 +1,42 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Base frosted lavender-sky canvas -->
+    <path
+        android:fillColor="#F2F5FF"
+        android:pathData="M0,0H320V180H0Z" />
+    <!-- Diagonal aurora ribbons -->
+    <path
+        android:fillColor="#245B6CFF"
+        android:pathData="M0,0H210C155,58 92,102 0,132Z" />
+    <path
+        android:fillColor="#22FF6B9D"
+        android:pathData="M185,0H320V128C252,118 205,72 185,0Z" />
+    <path
+        android:fillColor="#1A38BDF8"
+        android:pathData="M0,130C95,94 210,148 320,98V180H0Z" />
+    <!-- Subtle passport grid & film-frame watermark -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M214,22H302V86H214ZM222,30H294V78H222ZM214,34H220M214,48H220M214,62H220M214,76H220M296,34H302M296,48H302M296,62H302M296,76H302"
+        android:strokeWidth="1.2"
+        android:strokeColor="#285B6CFF" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M18,166H302"
+        android:strokeWidth="1"
+        android:strokeColor="#245B6CFF" />
+    <!-- Anime sparkles -->
+    <path
+        android:fillColor="#735B6CFF"
+        android:pathData="M174,34l2.2,5.8 5.8,2.2 -5.8,2.2 -2.2,5.8 -2.2,-5.8 -5.8,-2.2 5.8,-2.2Z" />
+    <path
+        android:fillColor="#88FF6B9D"
+        android:pathData="M286,118l2,5 5,2 -5,2 -2,5 -2,-5 -5,-2 5,-2Z" />
+    <!-- Passport dot matrix accent -->
+    <path
+        android:fillColor="#335B6CFF"
+        android:pathData="M24,24a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0M36,24a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0M48,24a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0M24,36a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0M36,36a1.5,1.5 0,1 0,3 0a1.5,1.5 0,1 0,-3 0" />
+</vector>

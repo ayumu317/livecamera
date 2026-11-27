@@ -1,6 +1,9 @@
 package com.example.livecamera;
 
 import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.Intent;
@@ -17,12 +20,18 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.transition.ChangeBounds;
+import android.transition.Fade;
+import android.transition.TransitionManager;
+import android.transition.TransitionSet;
 import android.util.Base64;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.LinearInterpolator;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -49,8 +58,11 @@ import androidx.exifinterface.media.ExifInterface;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
 import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.request.target.Target;
+import com.bumptech.glide.request.transition.Transition;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -61,6 +73,7 @@ import com.google.android.material.chip.Chip;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.imageview.ShapeableImageView;
 import com.google.android.material.navigation.NavigationView;
+import com.google.android.material.textfield.TextInputLayout;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -154,6 +167,10 @@ public class MainActivity extends AppCompatActivity {
         }
     };
     private GlassScanOverlayView glassScanOverlay;
+    private ViewfinderHudView viewfinderHudView;
+    private View layoutIdentifyModeShell;
+    private View viewModeSlider;
+    private boolean modeButtonsStacked;
     private View layoutGlassScanStatus;
     private ImageView ivGlassScanSparkle;
     private TextView tvGlassScanStage;
@@ -161,6 +178,8 @@ public class MainActivity extends AppCompatActivity {
     private ValueAnimator previewBlurAnimator;
     private ObjectAnimator sparklePulseAnimator;
     private ObjectAnimator hudPulseAnimator;
+    private ObjectAnimator illustrationFloatAnimator;
+    private ObjectAnimator badgeBreathAnimator;
     private float currentPreviewBlurRadius;
     private MaterialButton btnDrawerMenu;
     private MaterialButton btnDiary;
@@ -176,22 +195,36 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton btnNavigateSpot;
     private MaterialCardView cardResult;
     private NestedScrollView scrollContent;
+    private View layoutResultMeta;
     private LinearLayout layoutOverseasContent;
-    private LinearLayout layoutDomesticContent;
+    private ViewGroup layoutDomesticContent;
     private LinearLayout layoutNextStepHint;
     private LinearLayout layoutWorkInfo;
     private LinearLayout layoutBackendCost;
     private LinearLayout layoutAnimeRematch;
+    private View rowAnimeRematchToggle;
+    private ImageView ivAnimeRematchChevron;
+    private View layoutAnimeRematchBody;
+    private Chip chipQuickFillDetectedWork;
+    private TextInputLayout tilManualAnimeName;
+    private TextInputLayout tilManualLocationName;
+    private boolean animeRematchExpanded;
     private LinearLayout layoutAnimeCandidateList;
     private LinearLayout layoutSpotCandidateList;
     private TextView tvResultSummary;
     private TextView tvAnimeTitle;
     private TextView tvLocationName;
     private TextView tvReferenceLabel;
+    private View layoutCommentaryHeader;
     private TextView tvCommentaryLabel;
+    private ImageView ivCommentaryChevron;
+    private View viewCommentaryFadeMask;
     private boolean commentaryExpanded;
     private TextView tvDomesticAddress;
+    private MaterialButton btnCopyDomesticAddress;
     private TextView tvDomesticIntro;
+    private ObjectAnimator referenceCompareHintAnimator;
+    private boolean pendingResultStaggerReveal;
     private TextView tvOverseasBadge;
     private TextView tvDomesticBadge;
     private TextView tvNextStepHint;
@@ -237,6 +270,9 @@ public class MainActivity extends AppCompatActivity {
     private String currentDesc;
     private String currentLocalUri;
     private String currentReferenceUrl;
+    @Nullable private SceneReference currentSceneReference;
+    private int lastAnitabiReferenceGeneration = -1;
+    private int lastAnitabiReferenceSubjectId = -1;
     private String confirmedAnimeName;
     private String confirmedSpotName;
     private String confirmedLocationName;
@@ -267,6 +303,7 @@ public class MainActivity extends AppCompatActivity {
     private String lastManualCorrectedAnimeName;
     private String lastManualCorrectedLocationName;
     private String lastCorrectionSyncStatus;
+    @Nullable private String currentImageFingerprint;
     private boolean trialAccessCheckInProgress;
     private boolean bypassTrialGateOnce;
     private List<TourRecognitionAssistCandidate> currentManagementAssistCandidates;
@@ -304,6 +341,7 @@ public class MainActivity extends AppCompatActivity {
         final List<String> spotSearchKeywords;
         final double confidence;
         final String reason;
+        final String personalCorrectionWork;
 
         ParsedResult(
                 List<String> animeNames,
@@ -345,6 +383,14 @@ public class MainActivity extends AppCompatActivity {
         ParsedResult(List<String> animeNames, String animeTitle, String locationName, String summary,
                      boolean isDomestic, List<String> visualKeywords, List<String> spotSearchKeywords,
                      double confidence, String reason, List<AnimeCandidateGroups.Work> animeCandidates) {
+            this(animeNames, animeTitle, locationName, summary, isDomestic, visualKeywords,
+                    spotSearchKeywords, confidence, reason, animeCandidates, "");
+        }
+
+        ParsedResult(List<String> animeNames, String animeTitle, String locationName, String summary,
+                     boolean isDomestic, List<String> visualKeywords, List<String> spotSearchKeywords,
+                     double confidence, String reason, List<AnimeCandidateGroups.Work> animeCandidates,
+                     String personalCorrectionWork) {
             this.animeNames = animeNames != null ? new ArrayList<>(animeNames) : new ArrayList<>();
             this.animeCandidates = AnimeCandidateGroups.withLegacyNames(animeCandidates, this.animeNames);
             this.animeTitle = animeTitle;
@@ -355,6 +401,7 @@ public class MainActivity extends AppCompatActivity {
             this.spotSearchKeywords = spotSearchKeywords != null ? new ArrayList<>(spotSearchKeywords) : new ArrayList<>();
             this.confidence = confidence;
             this.reason = reason;
+            this.personalCorrectionWork = personalCorrectionWork;
         }
     }
 
@@ -434,6 +481,7 @@ public class MainActivity extends AppCompatActivity {
         initActivityResultLaunchers();
         doubaoVisionClient = new DoubaoVisionClient(this);
         anitabiApiClient = new AnitabiApiClient(this);
+        BangumiCatalogWorker.schedule(this);
         serpApiClient = new SerpApiClient(this);
         deviceLocationProvider = new NativeLocationHelper(this);
         locationSearchClient = new LocationSearchClient(this);
@@ -487,6 +535,8 @@ public class MainActivity extends AppCompatActivity {
         recognitionLoading = false;
         recognitionUiHandler.removeCallbacks(recognitionWaitTick);
         stopScanlineIndicator();
+        stopIdleViewfinderAnimations();
+        stopReferenceCompareHintPulse();
         backgroundExecutor.shutdownNow();
         if (doubaoVisionClient != null) {
             doubaoVisionClient.cancelAll();
@@ -539,26 +589,43 @@ public class MainActivity extends AppCompatActivity {
         btnNextOption = findOptionalViewByName("btnNextOption");
         btnNavigateSpot = findOptionalViewByName("btnNavigateSpot");
         cardResult = findViewById(R.id.cardResult);
+        layoutResultMeta = findOptionalViewByName("layoutResultMeta");
         layoutOverseasContent = findOptionalViewByName("layoutOverseasContent");
         layoutDomesticContent = findOptionalViewByName("layoutDomesticContent");
         layoutNextStepHint = findOptionalViewByName("layoutNextStepHint");
         layoutWorkInfo = findOptionalViewByName("layoutWorkInfo");
         layoutBackendCost = findOptionalViewByName("layoutBackendCost");
         layoutAnimeRematch = findViewById(R.id.layoutAnimeRematch);
+        rowAnimeRematchToggle = findOptionalViewByName("rowAnimeRematchToggle");
+        ivAnimeRematchChevron = findOptionalViewByName("ivAnimeRematchChevron");
+        layoutAnimeRematchBody = findOptionalViewByName("layoutAnimeRematchBody");
+        chipQuickFillDetectedWork = findOptionalViewByName("chipQuickFillDetectedWork");
+        tilManualAnimeName = findOptionalViewByName("tilManualAnimeName");
+        tilManualLocationName = findOptionalViewByName("tilManualLocationName");
         layoutAnimeCandidateList = findViewById(R.id.layoutAnimeCandidateList);
         layoutSpotCandidateList = findViewById(R.id.layoutSpotCandidateList);
         tvResultSummary = findViewById(R.id.tv_result);
         tvAnimeTitle = findViewById(R.id.tvAnimeTitle);
         tvLocationName = findViewById(R.id.tvLocationName);
         tvReferenceLabel = findViewById(R.id.tvReferenceLabel);
+        layoutCommentaryHeader = findOptionalViewByName("layoutCommentaryHeader");
         tvCommentaryLabel = findOptionalViewByName("tvCommentaryLabel");
+        ivCommentaryChevron = findOptionalViewByName("ivCommentaryChevron");
+        viewCommentaryFadeMask = findOptionalViewByName("viewCommentaryFadeMask");
         if (tvCommentaryLabel != null) {
-            tvCommentaryLabel.setOnClickListener(view -> {
-                commentaryExpanded = !commentaryExpanded;
-                updateCommentaryDisclosure();
+            tvCommentaryLabel.setOnClickListener(view -> toggleCommentaryExpanded());
+        }
+        if (ivCommentaryChevron != null) {
+            ivCommentaryChevron.setOnClickListener(view -> {
+                if (tvCommentaryLabel != null) {
+                    tvCommentaryLabel.performClick();
+                } else {
+                    toggleCommentaryExpanded();
+                }
             });
         }
         tvDomesticAddress = findOptionalViewByName("tvDomesticAddress");
+        btnCopyDomesticAddress = findOptionalViewByName("btnCopyDomesticAddress");
         tvDomesticIntro = findOptionalViewByName("tvDomesticIntro");
         tvOverseasBadge = findOptionalViewByName("tvOverseasBadge");
         tvDomesticBadge = findOptionalViewByName("tvDomesticBadge");
@@ -571,6 +638,10 @@ public class MainActivity extends AppCompatActivity {
         tvDesc = findOptionalViewByName("tv_desc");
         scanlineView = findOptionalViewByName("v_scanline");
         glassScanOverlay = findOptionalViewByName("viewGlassScanOverlay");
+        View hudView = findOptionalViewByName("ivViewfinderHud");
+        viewfinderHudView = hudView instanceof ViewfinderHudView ? (ViewfinderHudView) hudView : null;
+        layoutIdentifyModeShell = findOptionalViewByName("layoutIdentifyModeShell");
+        viewModeSlider = findOptionalViewByName("viewModeSlider");
         layoutGlassScanStatus = findOptionalViewByName("layoutGlassScanStatus");
         ivGlassScanSparkle = findOptionalViewByName("ivGlassScanSparkle");
         tvGlassScanStage = findOptionalViewByName("tvGlassScanStage");
@@ -663,10 +734,32 @@ public class MainActivity extends AppCompatActivity {
             setIdentifyMode(IdentifyMode.AUTO);
         });
         btnSearchManualAnime.setOnClickListener(view -> startManualAnimeRematch());
+        if (rowAnimeRematchToggle != null) {
+            rowAnimeRematchToggle.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                setAnimeRematchExpanded(!animeRematchExpanded, true);
+            });
+        }
+        if (chipQuickFillDetectedWork != null) {
+            chipQuickFillDetectedWork.setOnClickListener(view -> {
+                String detectedWorkName = resolveQuickFillDetectedWorkName();
+                if (isBlank(detectedWorkName) || etManualAnimeName == null) {
+                    showToast("当前暂无可填入的初判作品名");
+                    return;
+                }
+                UiMotionHelper.tick(view);
+                etManualAnimeName.setText(detectedWorkName);
+                etManualAnimeName.setSelection(detectedWorkName.length());
+            });
+        }
+        if (btnCopyDomesticAddress != null) {
+            btnCopyDomesticAddress.setOnClickListener(this::copyDomesticAddressToClipboard);
+        }
         for (View springTarget : new View[] {
                 btnOpenCamera, btnOpenGallery, btnStartMatch, btnDrawerMenu, btnDiary,
                 btnModeAuto, btnModeAnime, btnModeDomestic, btnSaveRecord,
-                btnConfirmAnimeResult, btnNextOption, btnNavigateSpot, btnSearchManualAnime
+                btnConfirmAnimeResult, btnNextOption, btnNavigateSpot, btnSearchManualAnime,
+                btnCopyDomesticAddress, chipQuickFillDetectedWork
         }) {
             UiMotionHelper.attachSpringPress(springTarget);
         }
@@ -754,7 +847,7 @@ public class MainActivity extends AppCompatActivity {
             resetResultsForModeSwitch();
         }
         currentIdentifyMode = nextIdentifyMode;
-        updateIdentifyModeButtons();
+        updateIdentifyModeButtons(changed);
         switchResultMode(currentResultMode);
         if (changed) {
             UiMotionHelper.softFadeSlideIn(findViewById(R.id.tvHomeTitle), dp(6));
@@ -767,9 +860,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateIdentifyModeButtons() {
+        updateIdentifyModeButtons(false);
+    }
+
+    private void updateIdentifyModeButtons(boolean animateSlider) {
         applyIdentifyModeButtonState(btnModeAnime, currentIdentifyMode == IdentifyMode.ANIME);
         applyIdentifyModeButtonState(btnModeDomestic, currentIdentifyMode == IdentifyMode.DOMESTIC);
         applyIdentifyModeButtonState(btnModeAuto, currentIdentifyMode == IdentifyMode.AUTO);
+        updateModeSlider(animateSlider);
         updateNavigationModeState();
         updateHomePresentation();
     }
@@ -780,6 +878,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout modes = findViewById(R.id.layoutIdentifyMode);
         boolean stacked = getResources().getConfiguration().fontScale >= 1.3f
                 || getResources().getConfiguration().screenWidthDp < 360;
+        modeButtonsStacked = stacked;
         modes.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         MaterialButton[] buttons = {btnModeAuto, btnModeAnime, btnModeDomestic};
         for (int i = 0; i < buttons.length; i++) {
@@ -790,6 +889,14 @@ public class MainActivity extends AppCompatActivity {
                     !stacked && i < buttons.length - 1 ? dp(4) : 0, 0);
             buttons[i].setLayoutParams(params);
         }
+        if (viewModeSlider != null) {
+            viewModeSlider.setVisibility(stacked ? View.GONE : View.VISIBLE);
+            modes.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (!modeButtonsStacked && (r - l != or - ol || b - t != ob - ot)) {
+                    updateModeSlider(false);
+                }
+            });
+        }
     }
 
     // Presentation only: preserve the existing recognition mode and result state.
@@ -799,19 +906,19 @@ public class MainActivity extends AppCompatActivity {
         int hint = R.string.home_preview_auto;
         int illustration = R.drawable.illustration_journey_auto;
         int background = palette.isDark ? R.drawable.bg_journey_dark : R.drawable.bg_journey_page;
-        String subtitle = "拍下现实街景与地标，AI 自动锁定次元作品与取景坐标";
+        String subtitle = "拍下眼前街景与地标，自动识别作品与现实取景地";
         if (currentIdentifyMode == IdentifyMode.ANIME) {
             title = R.string.home_title_anime;
             hint = R.string.home_preview_anime;
             illustration = R.drawable.illustration_journey_anime;
             background = palette.isDark ? R.drawable.bg_journey_dark : R.drawable.bg_journey_anime;
-            subtitle = "锁定番剧取景地 · 结合 Bangumi 与 Anitabi 原片同框比对";
+            subtitle = "锁定番剧取景地 · 匹配作品线索与原片同框比对";
         } else if (currentIdentifyMode == IdentifyMode.DOMESTIC) {
             title = R.string.home_title_domestic;
             hint = R.string.home_preview_domestic;
             illustration = R.drawable.illustration_journey_domestic;
             background = palette.isDark ? R.drawable.bg_journey_dark : R.drawable.bg_journey_domestic;
-            subtitle = "国内地标与人文建筑导览 · 一键衔接地图寻路";
+            subtitle = "发现城市地标与人文风景 · 一键开启科普导览与寻路";
         }
         ((TextView) findViewById(R.id.tvHomeTitle)).setText(title);
         View subView = findOptionalViewByName("tvHomeSubtitle");
@@ -821,11 +928,16 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.main).setBackgroundResource(background);
         tvPreviewPlaceholderHint.setText(hint);
         ivPreviewIllustration.setImageResource(illustration);
+        applyModeMoodVisuals(palette);
         if (navigationView != null && navigationView.getHeaderCount() > 0) {
             View header = navigationView.getHeaderView(0);
+            header.setBackgroundResource(palette.isDark
+                    ? R.drawable.bg_drawer_passport_dark
+                    : R.drawable.bg_drawer_passport);
             ImageView decoration = header.findViewById(R.id.ivDrawerIllustration);
-            decoration.setImageResource(illustration);
-            header.setBackgroundResource(background);
+            if (decoration != null) {
+                decoration.setImageResource(R.drawable.ic_drawer_passport_emblem);
+            }
             TextView drawerTitle = header.findViewById(R.id.tvDrawerTitle);
             if (drawerTitle != null) {
                 drawerTitle.setTextColor(palette.textPrimary);
@@ -833,6 +945,10 @@ public class MainActivity extends AppCompatActivity {
             TextView drawerSub = header.findViewById(R.id.tvDrawerSubtitle);
             if (drawerSub != null) {
                 drawerSub.setTextColor(palette.textSecondary);
+            }
+            View drawerDivider = header.findViewById(R.id.dividerDrawerHeader);
+            if (drawerDivider != null) {
+                drawerDivider.setBackgroundColor(withAlpha(palette.primary, palette.isDark ? 72 : 46));
             }
         }
     }
@@ -842,15 +958,344 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
-        int selectedColor = palette.primary;
-        int unselectedColor = Color.TRANSPARENT;
-        int selectedTextColor = Color.WHITE;
-        int unselectedTextColor = palette.textSecondary;
+        int modeStart = resolveModeAccentStart(palette);
+        int unselectedTextColor = withAlpha(palette.textSecondary, 195);
+        int unselectedIconColor = withAlpha(palette.textSecondary, 175);
         button.setSelected(selected);
-        button.setTextColor(selected ? selectedTextColor : unselectedTextColor);
-        button.setIconTint(ColorStateList.valueOf(selected ? selectedTextColor : palette.primary));
-        button.setBackgroundTintList(ColorStateList.valueOf(selected ? selectedColor : unselectedColor));
+        button.setTextColor(selected ? Color.WHITE : unselectedTextColor);
+        button.setIconTint(ColorStateList.valueOf(selected ? Color.WHITE : unselectedIconColor));
+        if (modeButtonsStacked) {
+            button.setBackgroundTintList(ColorStateList.valueOf(selected ? modeStart : Color.TRANSPARENT));
+        } else {
+            button.setBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
+        }
         button.setStrokeWidth(0);
+    }
+
+    private void updateModeSlider(boolean animate) {
+        if (viewModeSlider == null || modeButtonsStacked) {
+            return;
+        }
+        MaterialButton target = currentIdentifyMode == IdentifyMode.ANIME
+                ? btnModeAnime
+                : currentIdentifyMode == IdentifyMode.DOMESTIC
+                        ? btnModeDomestic
+                        : btnModeAuto;
+        if (target == null) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        viewModeSlider.setBackground(createModeSliderDrawable(palette));
+        Runnable applyPosition = () -> {
+            if (viewModeSlider == null || modeButtonsStacked) {
+                return;
+            }
+            int targetW = target.getWidth();
+            int targetH = target.getHeight();
+            if (targetW <= 0 || targetH <= 0) {
+                return;
+            }
+            ViewGroup.LayoutParams lp = viewModeSlider.getLayoutParams();
+            if (lp.width != targetW || lp.height != targetH) {
+                lp.width = targetW;
+                lp.height = targetH;
+                viewModeSlider.setLayoutParams(lp);
+            }
+            float targetX = target.getLeft();
+            if (animate) {
+                viewModeSlider.animate().cancel();
+                viewModeSlider.animate()
+                        .translationX(targetX)
+                        .setDuration(220L)
+                        .setInterpolator(new androidx.interpolator.view.animation.FastOutSlowInInterpolator())
+                        .start();
+                target.animate().cancel();
+                target.setScaleX(0.95f);
+                target.setScaleY(0.95f);
+                target.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(200L)
+                        .setInterpolator(new android.view.animation.OvershootInterpolator(1.8f))
+                        .start();
+            } else {
+                viewModeSlider.animate().cancel();
+                viewModeSlider.setTranslationX(targetX);
+            }
+        };
+        if (target.getWidth() > 0 && target.getHeight() > 0) {
+            applyPosition.run();
+        } else {
+            target.post(applyPosition);
+        }
+    }
+
+    private int resolveModeAccentStart(@NonNull AppThemeStyler.Palette palette) {
+        if (currentIdentifyMode == IdentifyMode.ANIME) {
+            return palette.isDark ? Color.parseColor("#F472B6") : Color.parseColor("#EC4899");
+        }
+        if (currentIdentifyMode == IdentifyMode.DOMESTIC) {
+            return palette.isDark ? Color.parseColor("#2DD4BF") : Color.parseColor("#0EA5A4");
+        }
+        return palette.primary;
+    }
+
+    private int resolveModeAccentEnd(@NonNull AppThemeStyler.Palette palette) {
+        if (currentIdentifyMode == IdentifyMode.ANIME) {
+            return Color.parseColor("#8B5CF6");
+        }
+        if (currentIdentifyMode == IdentifyMode.DOMESTIC) {
+            return Color.parseColor("#18B797");
+        }
+        if (AppThemeStyler.THEME_MINT.equals(palette.key)) {
+            return Color.parseColor("#38BDF8");
+        }
+        if (AppThemeStyler.THEME_WARM.equals(palette.key)) {
+            return Color.parseColor("#F59E0B");
+        }
+        return Color.parseColor("#8B5CF6");
+    }
+
+    private int resolveModeAccentSecondary(@NonNull AppThemeStyler.Palette palette) {
+        if (currentIdentifyMode == IdentifyMode.ANIME) {
+            return Color.parseColor("#FF6B9D");
+        }
+        if (currentIdentifyMode == IdentifyMode.DOMESTIC) {
+            return Color.parseColor("#18B797");
+        }
+        return palette.secondaryAccent;
+    }
+
+    private void applyModeMoodVisuals(@NonNull AppThemeStyler.Palette palette) {
+        int modeStart = resolveModeAccentStart(palette);
+        int modeSecondary = resolveModeAccentSecondary(palette);
+        if (viewfinderHudView != null) {
+            viewfinderHudView.setHudStyle(modeStart, modeSecondary, palette.isDark, hasLoadedPreviewImage);
+        }
+        updateViewfinderBadgeStyle(palette);
+        if (btnStartMatch != null) {
+            applyAuroraCtaStyle(palette);
+        }
+        TextView brandTagline = findOptionalViewByName("tvBrandTagline");
+        if (brandTagline != null) {
+            brandTagline.setTextColor(withAlpha(modeStart, palette.isDark ? 215 : 195));
+        }
+    }
+
+    private void updateViewfinderBadgeStyle(@NonNull AppThemeStyler.Palette palette) {
+        View hudBadge = findOptionalViewByName("tvViewfinderBadge");
+        if (!(hudBadge instanceof TextView)) {
+            return;
+        }
+        TextView badge = (TextView) hudBadge;
+        if (hasLoadedPreviewImage) {
+            badge.setText("✦ 实景已载入 · 轻触画面重选");
+            badge.setBackgroundResource(R.drawable.bg_hud_pill);
+            badge.setTextColor(Color.parseColor("#F8FAFF"));
+            badge.setAlpha(1f);
+            return;
+        }
+        badge.setText(currentIdentifyMode == IdentifyMode.ANIME
+                ? "✦ 圣地取景框 · 待载入"
+                : currentIdentifyMode == IdentifyMode.DOMESTIC
+                        ? "✦ 风景取景框 · 待载入"
+                        : "✦ 智能取景框 · 待载入");
+        int modeStart = resolveModeAccentStart(palette);
+        int modeSecondary = resolveModeAccentSecondary(palette);
+        badge.setBackground(createLightGlassPillDrawable(palette, modeStart, modeSecondary));
+        badge.setTextColor(palette.isDark ? Color.parseColor("#F2F5FF") : palette.textPrimary);
+    }
+
+    private Drawable createModeSliderDrawable(@NonNull AppThemeStyler.Palette palette) {
+        int start = resolveModeAccentStart(palette);
+        int end = resolveModeAccentEnd(palette);
+        android.graphics.drawable.GradientDrawable base = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[] {start, end}
+        );
+        base.setCornerRadius(dp(16));
+        base.setStroke(dp(1), withAlpha(Color.WHITE, palette.isDark ? 72 : 120));
+
+        android.graphics.drawable.GradientDrawable sheen = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {Color.argb(palette.isDark ? 52 : 76, 255, 255, 255), Color.TRANSPARENT}
+        );
+        sheen.setCornerRadii(new float[] {dp(15), dp(15), dp(15), dp(15), 0f, 0f, 0f, 0f});
+
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new Drawable[] {base, sheen}
+        );
+        layers.setLayerInset(1, dp(1), dp(1), dp(1), dp(18));
+        return layers;
+    }
+
+    private Drawable createLightGlassPillDrawable(
+            @NonNull AppThemeStyler.Palette palette,
+            int accentStart,
+            int accentEnd
+    ) {
+        android.graphics.drawable.GradientDrawable border = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[] {withAlpha(accentStart, palette.isDark ? 128 : 115),
+                        withAlpha(accentEnd, palette.isDark ? 112 : 95)}
+        );
+        border.setCornerRadius(dp(99));
+
+        android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
+        fill.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        fill.setCornerRadius(dp(99));
+        fill.setColor(palette.isDark ? Color.parseColor("#CC1B2444") : Color.parseColor("#DDF9FBFF"));
+
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new Drawable[] {border, fill}
+        );
+        layers.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
+        return layers;
+    }
+
+    private Drawable createLiquidGlassSurfaceDrawable(
+            @NonNull AppThemeStyler.Palette palette,
+            int cornerDp,
+            int fillColor,
+            int strokeStart,
+            int strokeEnd
+    ) {
+        android.graphics.drawable.GradientDrawable border = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[] {strokeStart, strokeEnd}
+        );
+        border.setCornerRadius(dp(cornerDp));
+
+        android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
+        fill.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        fill.setCornerRadius(dp(Math.max(1, cornerDp - 1)));
+        fill.setColor(fillColor);
+
+        android.graphics.drawable.GradientDrawable topSheen = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {Color.argb(palette.isDark ? 48 : 135, 255, 255, 255), Color.TRANSPARENT}
+        );
+        float r = dp(Math.max(1, cornerDp - 1));
+        topSheen.setCornerRadii(new float[] {r, r, r, r, 0f, 0f, 0f, 0f});
+
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new Drawable[] {border, fill, topSheen}
+        );
+        layers.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
+        layers.setLayerInset(2, dp(1), dp(1), dp(1), dp(Math.max(12, cornerDp)));
+
+        android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
+        mask.setCornerRadius(dp(cornerDp));
+        mask.setColor(Color.WHITE);
+        return new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(withAlpha(palette.primary, 42)),
+                layers,
+                mask
+        );
+    }
+
+    private void applyAuroraCtaStyle(@NonNull AppThemeStyler.Palette palette) {
+        if (btnStartMatch == null) {
+            return;
+        }
+        int start = resolveModeAccentStart(palette);
+        int mid = resolveModeAccentEnd(palette);
+        int end = currentIdentifyMode == IdentifyMode.DOMESTIC
+                ? Color.parseColor("#38BDF8")
+                : Color.parseColor("#EC4899");
+
+        android.graphics.drawable.GradientDrawable enabledGradient = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                new int[] {start, mid, end}
+        );
+        enabledGradient.setCornerRadius(dp(20));
+        enabledGradient.setStroke(dp(1), Color.argb(92, 255, 255, 255));
+
+        android.graphics.drawable.GradientDrawable topHighlight = new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {Color.argb(82, 255, 255, 255), Color.TRANSPARENT}
+        );
+        float r = dp(19);
+        topHighlight.setCornerRadii(new float[] {r, r, r, r, 0f, 0f, 0f, 0f});
+
+        android.graphics.drawable.LayerDrawable enabledLayer = new android.graphics.drawable.LayerDrawable(
+                new Drawable[] {enabledGradient, topHighlight}
+        );
+        enabledLayer.setLayerInset(1, dp(1), dp(1), dp(1), dp(26));
+
+        android.graphics.drawable.GradientDrawable disabledBg = new android.graphics.drawable.GradientDrawable();
+        disabledBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        disabledBg.setCornerRadius(dp(20));
+        disabledBg.setColor(palette.disabledBg);
+        disabledBg.setStroke(dp(1), withAlpha(palette.stroke, 180));
+
+        android.graphics.drawable.StateListDrawable stateBg = new android.graphics.drawable.StateListDrawable();
+        stateBg.addState(new int[] {-android.R.attr.state_enabled}, disabledBg);
+        stateBg.addState(new int[] {}, enabledLayer);
+
+        android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
+        mask.setCornerRadius(dp(20));
+        mask.setColor(Color.WHITE);
+
+        android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(Color.argb(66, 255, 255, 255)),
+                stateBg,
+                mask
+        );
+        btnStartMatch.setBackgroundTintList(null);
+        btnStartMatch.setBackground(ripple);
+        btnStartMatch.setElevation(btnStartMatch.isEnabled() ? dp(6) : 0f);
+        int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
+        ColorStateList foreground = new ColorStateList(states,
+                new int[] {palette.disabledText, Color.WHITE});
+        btnStartMatch.setTextColor(foreground);
+        btnStartMatch.setIconTint(foreground);
+    }
+
+    private void startIdleViewfinderAnimations() {
+        if (ivPreviewIllustration != null && !hasLoadedPreviewImage) {
+            if (illustrationFloatAnimator == null || !illustrationFloatAnimator.isRunning()) {
+                illustrationFloatAnimator = ObjectAnimator.ofFloat(
+                        ivPreviewIllustration, "translationY", 0f, -dp(4), 0f);
+                illustrationFloatAnimator.setDuration(2800L);
+                illustrationFloatAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                illustrationFloatAnimator.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+                illustrationFloatAnimator.start();
+            }
+        }
+        View hudBadge = findOptionalViewByName("tvViewfinderBadge");
+        if (hudBadge != null && !hasLoadedPreviewImage) {
+            if (badgeBreathAnimator == null || !badgeBreathAnimator.isRunning()) {
+                badgeBreathAnimator = ObjectAnimator.ofFloat(hudBadge, "alpha", 1f, 0.78f, 1f);
+                badgeBreathAnimator.setDuration(2400L);
+                badgeBreathAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                badgeBreathAnimator.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+                badgeBreathAnimator.start();
+            }
+        }
+    }
+
+    private void stopIdleViewfinderAnimations() {
+        if (illustrationFloatAnimator != null) {
+            illustrationFloatAnimator.cancel();
+            illustrationFloatAnimator = null;
+        }
+        if (ivPreviewIllustration != null) {
+            ivPreviewIllustration.setTranslationY(0f);
+        }
+        if (badgeBreathAnimator != null) {
+            badgeBreathAnimator.cancel();
+            badgeBreathAnimator = null;
+        }
+        View hudBadge = findOptionalViewByName("tvViewfinderBadge");
+        if (hudBadge != null) {
+            hudBadge.setAlpha(1f);
+        }
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        return Color.argb(Math.max(0, Math.min(255, alpha)),
+                Color.red(color), Color.green(color), Color.blue(color));
     }
 
     private void openDrawerMenu() {
@@ -1104,15 +1549,7 @@ public class MainActivity extends AppCompatActivity {
         AppThemeStyler.applyStatusBarMode(this, palette);
         int primaryColor = palette.primary;
         ColorStateList primaryTint = ColorStateList.valueOf(primaryColor);
-        if (btnStartMatch != null) {
-            int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
-            btnStartMatch.setBackgroundTintList(new ColorStateList(states,
-                    new int[] {palette.disabledBg, primaryColor}));
-            ColorStateList foreground = new ColorStateList(states,
-                    new int[] {palette.disabledText, Color.WHITE});
-            btnStartMatch.setTextColor(foreground);
-            btnStartMatch.setIconTint(foreground);
-        }
+        applyAuroraCtaStyle(palette);
         if (btnSaveRecord != null) {
             btnSaveRecord.setBackgroundTintList(primaryTint);
         }
@@ -1120,14 +1557,26 @@ public class MainActivity extends AppCompatActivity {
             btnSearchManualAnime.setBackgroundTintList(primaryTint);
         }
         if (btnDrawerMenu != null) {
-            btnDrawerMenu.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
-            btnDrawerMenu.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btnDrawerMenu.setBackgroundTintList(null);
+            btnDrawerMenu.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    15,
+                    palette.isDark ? Color.parseColor("#BD1C2545") : Color.parseColor("#CCFFFFFF"),
+                    withAlpha(Color.WHITE, palette.isDark ? 68 : 220),
+                    withAlpha(primaryColor, palette.isDark ? 95 : 72)
+            ));
             btnDrawerMenu.setTextColor(primaryColor);
             btnDrawerMenu.setIconTint(primaryTint);
         }
         if (btnDiary != null) {
-            btnDiary.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
-            btnDiary.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btnDiary.setBackgroundTintList(null);
+            btnDiary.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    20,
+                    palette.isDark ? Color.parseColor("#C2232D52") : Color.parseColor("#C9F3F6FF"),
+                    withAlpha(primaryColor, palette.isDark ? 110 : 88),
+                    withAlpha(palette.secondaryAccent, palette.isDark ? 100 : 82)
+            ));
             btnDiary.setTextColor(primaryColor);
             btnDiary.setIconTint(primaryTint);
         }
@@ -1146,10 +1595,6 @@ public class MainActivity extends AppCompatActivity {
         if (pageIntro != null) {
             pageIntro.setTextColor(palette.textPrimary);
         }
-        TextView brandTagline = findOptionalViewByName("tvBrandTagline");
-        if (brandTagline != null) {
-            brandTagline.setTextColor(palette.textSecondary);
-        }
         TextView homeTitle = findViewById(R.id.tvHomeTitle);
         if (homeTitle != null) {
             homeTitle.setTextColor(palette.textPrimary);
@@ -1158,21 +1603,45 @@ public class MainActivity extends AppCompatActivity {
         if (homeSubtitle != null) {
             homeSubtitle.setTextColor(palette.textSecondary);
         }
-        View modeTrack = findViewById(R.id.layoutIdentifyMode);
-        if (modeTrack != null) {
-            android.graphics.drawable.GradientDrawable trackBg = new android.graphics.drawable.GradientDrawable();
-            trackBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        View modeTrackShell = layoutIdentifyModeShell != null
+                ? layoutIdentifyModeShell
+                : findViewById(R.id.layoutIdentifyMode);
+        if (modeTrackShell != null) {
+            android.graphics.drawable.GradientDrawable trackBg = new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    palette.isDark
+                            ? new int[] {Color.parseColor("#CC141B34"), Color.parseColor("#CC1C2545")}
+                            : new int[] {withAlpha(palette.softPrimaryBg, 224), Color.parseColor("#D6F4F7FF")}
+            );
             trackBg.setCornerRadius(dp(20));
-            trackBg.setColor(palette.isDark ? Color.parseColor("#CC1B2340") : palette.softPrimaryBg);
-            trackBg.setStroke(dp(1), palette.stroke);
-            modeTrack.setBackground(trackBg);
+            trackBg.setStroke(dp(1), withAlpha(palette.stroke, palette.isDark ? 200 : 220));
+            modeTrackShell.setBackground(trackBg);
         }
-        for (MaterialButton actionBtn : new MaterialButton[] {btnOpenCamera, btnOpenGallery}) {
-            if (actionBtn != null) {
-                actionBtn.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
-                actionBtn.setTextColor(palette.textPrimary);
-                actionBtn.setIconTint(primaryTint);
-            }
+        if (btnOpenCamera != null) {
+            btnOpenCamera.setBackgroundTintList(null);
+            btnOpenCamera.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    16,
+                    palette.isDark ? Color.parseColor("#D9242E52") : Color.parseColor("#F2FFFFFF"),
+                    withAlpha(primaryColor, palette.isDark ? 120 : 105),
+                    withAlpha(palette.secondaryAccent, palette.isDark ? 88 : 68)
+            ));
+            btnOpenCamera.setTextColor(palette.textPrimary);
+            btnOpenCamera.setIconTint(primaryTint);
+            btnOpenCamera.setElevation(dp(2));
+        }
+        if (btnOpenGallery != null) {
+            btnOpenGallery.setBackgroundTintList(null);
+            btnOpenGallery.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    16,
+                    palette.isDark ? Color.parseColor("#A81A2240") : withAlpha(palette.softPrimaryBg, 210),
+                    withAlpha(palette.stroke, 210),
+                    withAlpha(Color.WHITE, palette.isDark ? 40 : 180)
+            ));
+            btnOpenGallery.setTextColor(palette.textBody);
+            btnOpenGallery.setIconTint(ColorStateList.valueOf(withAlpha(primaryColor, 205)));
+            btnOpenGallery.setElevation(0f);
         }
         if (navigationView != null) {
             navigationView.setBackgroundColor(palette.surface);
@@ -1185,6 +1654,7 @@ public class MainActivity extends AppCompatActivity {
         applyIdentifyModeButtonState(btnModeAnime, currentIdentifyMode == IdentifyMode.ANIME);
         applyIdentifyModeButtonState(btnModeDomestic, currentIdentifyMode == IdentifyMode.DOMESTIC);
         applyIdentifyModeButtonState(btnModeAuto, currentIdentifyMode == IdentifyMode.AUTO);
+        updateModeSlider(false);
         applyResultModeVisualStyle(currentResultMode);
     }
 
@@ -1741,12 +2211,13 @@ public class MainActivity extends AppCompatActivity {
                 @Override
                 public void onSuccess(DoubaoVisionClient.RecognitionResponse response) {
                     cacheDoubaoUsage(response);
-                    handleDoubaoSuccess(response == null ? "" : response.businessJson, searchGeneration, identifyModeForRequest);
+                    handleDoubaoSuccess(response == null ? "" : response.businessJson, searchGeneration,
+                            identifyModeForRequest, response == null ? null : response.imageFingerprint);
                 }
 
                 @Override
                 public void onSuccess(String responseBody) {
-                    handleDoubaoSuccess(responseBody, searchGeneration, identifyModeForRequest);
+                    handleDoubaoSuccess(responseBody, searchGeneration, identifyModeForRequest, null);
                 }
 
                 @Override
@@ -1769,7 +2240,8 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void handleDoubaoSuccess(String responseBody, int searchGeneration, IdentifyMode identifyModeForRequest) {
+    private void handleDoubaoSuccess(String responseBody, int searchGeneration, IdentifyMode identifyModeForRequest,
+                                     @Nullable String imageFingerprint) {
         final ParsedResult parsedResult;
         try {
             parsedResult = parseAssistantReply(responseBody);
@@ -1787,6 +2259,7 @@ public class MainActivity extends AppCompatActivity {
             if (isStaleSearch(searchGeneration)) {
                 return;
             }
+            currentImageFingerprint = imageFingerprint;
             requestManagementThemeMatch(parsedResult, searchGeneration);
             requestManagementRecognitionAssist(parsedResult, searchGeneration);
             if (effectiveMode == IdentifyMode.DOMESTIC) {
@@ -1802,7 +2275,7 @@ public class MainActivity extends AppCompatActivity {
                 prepareAnimeRoute(animeResult, "ANIME");
                 Log.d(DEBUG_TAG, "anime initial candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
-                    renderAnimeModeNoCandidate(animeResult, parsedResult.isDomestic);
+                    renderAnimeModeNoCandidate(animeResult, parsedResult.isDomestic, false);
                     return;
                 }
                 renderInitialAnimeCandidates(animeResult);
@@ -1822,10 +2295,10 @@ public class MainActivity extends AppCompatActivity {
                 Log.d(DEBUG_TAG, "auto mode started, route=ANIME");
                 Log.d(DEBUG_TAG, "auto anime candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
-                    renderAnimeModeNoCandidate(animeResult, false);
+                    renderAnimeModeNoCandidate(animeResult, false, true);
                     return;
                 }
-                renderInitialAnimeCandidates(animeResult);
+                renderInitialAnimeCandidates(animeResult, true);
                 return;
             }
         });
@@ -1861,7 +2334,8 @@ public class MainActivity extends AppCompatActivity {
                 parsedResult != null ? parsedResult.spotSearchKeywords : null,
                 parsedResult != null ? parsedResult.confidence : -1,
                 parsedResult != null ? parsedResult.reason : "",
-                parsedResult != null ? parsedResult.animeCandidates : null
+                parsedResult != null ? parsedResult.animeCandidates : null,
+                parsedResult != null ? parsedResult.personalCorrectionWork : ""
         );
     }
 
@@ -2067,57 +2541,70 @@ public class MainActivity extends AppCompatActivity {
         trySearchNextCandidate(searchGeneration);
     }
 
-    private void renderAnimeModeNoCandidate(ParsedResult parsedResult, boolean modelSuggestedDomestic) {
+    private void renderAnimeModeNoCandidate(ParsedResult parsedResult, boolean modelSuggestedDomestic,
+            boolean automatic) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             clearAnimeCandidateViews();
             allowManualAnimeRematch = true;
             updateManualAnimeRematchVisibility();
             cardResult.setVisibility(View.VISIBLE);
-            chipResultState.setText("需要补充作品名");
-            chipConfidence.setText(buildResultQualityLabel(parsedResult, "动漫巡礼模式"));
+            chipResultState.setText(automatic ? "作品待确认" : "需要补充作品名");
+            chipConfidence.setText(automatic ? "自动判断 · 动漫巡礼"
+                    : buildResultQualityLabel(parsedResult, "动漫巡礼模式"));
             tvAnimeTitle.setText("未识别到明确作品");
             String locationDisplayName = chooseFirstNonBlank(parsedResult.locationName, "地点待确认");
             tvLocationName.setVisibility(View.VISIBLE);
             tvLocationName.setText(locationDisplayName);
             bindLocationMapEntry(locationDisplayName);
-            tvResultSummary.setText("未识别到明确作品，可输入作品名或切换自动判断");
+            String nextStep = automatic
+                    ? "已进入动漫巡礼。可补充作品名，继续匹配巡礼地点。"
+                    : "未识别到明确作品，可输入作品名或切换自动判断";
+            tvResultSummary.setText(nextStep);
             if (tvDesc != null) {
                 tvDesc.setVisibility(View.VISIBLE);
-                String routeHint = modelSuggestedDomestic
+                String routeHint = !automatic && modelSuggestedDomestic
                         ? "模型倾向国内景点；当前保持动漫巡礼模式，如需景点识别请切换国内旅行模式。"
-                        : "当前保留为动漫巡礼线索，不自动切换到国内旅行。";
+                        : "";
                 tvDesc.setText(joinLines(
-                        isBlank(parsedResult.summary) ? routeHint : parsedResult.summary,
+                        parsedResult.summary,
                         routeHint,
-                        buildResultGuidance(parsedResult, false, false)
+                        buildResultGuidance(parsedResult, false, false, automatic)
                 ));
             }
             tvReferenceLabel.setVisibility(View.GONE);
             if (ivResultReference != null) {
                 setReferenceImageVisibility(View.GONE);
             }
+            lastAnitabiReferenceSubjectId = -1;
             updateCurrentResultSnapshot(
                     "未识别到明确作品",
                     locationDisplayName,
-                    chooseFirstNonBlank(parsedResult.summary, "未识别到明确作品，可输入作品名或切换自动判断"),
+                    chooseFirstNonBlank(parsedResult.summary, nextStep),
                     null
             );
             updateNextOptionButtonState();
             updateNavigateButtonState();
+            updateQuickFillDetectedWorkChip();
+            scheduleResultContentStagger();
         });
     }
 
     private void renderInitialAnimeCandidates(ParsedResult parsedResult) {
+        renderInitialAnimeCandidates(parsedResult, false);
+    }
+
+    private void renderInitialAnimeCandidates(ParsedResult parsedResult, boolean automatic) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
             allowManualAnimeRematch = true;
             updateManualAnimeRematchVisibility();
             chipResultState.setText("作品候选");
-            chipConfidence.setText(buildResultQualityLabel(parsedResult, "等待确认"));
+            chipConfidence.setText(automatic ? "自动判断 · 动漫巡礼"
+                    : buildResultQualityLabel(parsedResult, "等待确认"));
             tvAnimeTitle.setText("请选择作品后重新匹配图片");
             tvLocationName.setVisibility(View.VISIBLE);
             tvLocationName.setText(chooseFirstNonBlank(parsedResult.locationName, "地点线索待确认"));
@@ -2129,13 +2616,14 @@ public class MainActivity extends AppCompatActivity {
                 tvDesc.setVisibility(View.VISIBLE);
                 tvDesc.setText(joinLines(
                         "选择作品后会重新调用 AI，不会只按作品名直接固定地点。",
-                        buildResultGuidance(parsedResult, false, false)
+                        buildResultGuidance(parsedResult, false, false, automatic)
                 ));
             }
             tvReferenceLabel.setVisibility(View.GONE);
             if (ivResultReference != null) {
                 setReferenceImageVisibility(View.GONE);
             }
+            lastAnitabiReferenceSubjectId = -1;
             renderAnimeCandidateList(parsedResult);
             clearSpotCandidateViews();
             updateCurrentResultSnapshot(
@@ -2146,6 +2634,8 @@ public class MainActivity extends AppCompatActivity {
             );
             updateNextOptionButtonState();
             updateNavigateButtonState();
+            updateQuickFillDetectedWorkChip();
+            scheduleResultContentStagger();
         });
     }
 
@@ -2157,17 +2647,21 @@ public class MainActivity extends AppCompatActivity {
         if (parsedResult == null || parsedResult.animeCandidates.isEmpty()) return;
         List<String> visibleNames = removeGenericSeriesCandidatesWhenSpecificExists(
                 AnimeCandidateGroups.preferredNames(parsedResult.animeCandidates));
-        layoutAnimeCandidateList.addView(createCandidateText("AI 作品候选", 15, true));
+        boolean hasPersonalCorrection = !isBlank(parsedResult.personalCorrectionWork);
+        layoutAnimeCandidateList.addView(createCandidateText(hasPersonalCorrection ? "作品候选" : "AI 作品候选", 15, true));
         boolean canConfirmDirectly = canDirectConfirmAnimeResult(parsedResult);
+        int cardIndex = 1;
         for (AnimeCandidateGroups.Work work : parsedResult.animeCandidates) {
-            if (visibleNames.contains(work.preferredName())) {
-                addAnimeCandidateCard(work, parsedResult, canConfirmDirectly, true, true);
+            boolean personal = hasPersonalCorrection && work.preferredName().equals(parsedResult.personalCorrectionWork);
+            if (personal || visibleNames.contains(work.preferredName())) {
+                addAnimeCandidateCard(work, parsedResult, canConfirmDirectly, true, true, cardIndex++);
             }
         }
     }
 
     private void addAnimeCandidateCard(AnimeCandidateGroups.Work work, ParsedResult parsedResult,
-                                       boolean showConfirm, boolean showRematch, boolean expandSeries) {
+                                       boolean showConfirm, boolean showRematch, boolean expandSeries,
+                                       int cardIndex) {
         MaterialCardView cardView = createCandidateCard();
         LinearLayout content = createCandidateCardContent();
         String animeName = work.preferredName();
@@ -2177,6 +2671,10 @@ public class MainActivity extends AppCompatActivity {
         if (displayNames.size() > 1) {
             android.widget.RadioGroup names = new android.widget.RadioGroup(this);
             names.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            groupParams.setMarginEnd(dp(42));
+            names.setLayoutParams(groupParams);
             for (String displayName : displayNames) {
                 android.widget.RadioButton option = new android.widget.RadioButton(this);
                 option.setId(View.generateViewId());
@@ -2197,9 +2695,17 @@ public class MainActivity extends AppCompatActivity {
                 if (selected != null) selectedName[0] = selected.getText().toString();
             });
             content.addView(names);
-        } else content.addView(nameView);
+        } else {
+            if (nameView.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                ((LinearLayout.LayoutParams) nameView.getLayoutParams()).setMarginEnd(dp(42));
+            }
+            content.addView(nameView);
+        }
+        if (animeName.equals(parsedResult.personalCorrectionWork)) {
+            content.addView(createCandidateText("来自你对这张照片的纠正", 13, false));
+        }
         if (showConfirm) {
-            MaterialButton button = createCandidateActionButton("选定此作品");
+            MaterialButton button = createCandidateActionButton("选定此作品", true);
             button.setOnClickListener(view -> {
                 String selected = AnimeCandidateGroups.selectionName(work, selectedName[0], parsedResult.animeCandidates);
                 if (expandSeries) handleAnimeCandidateDirectConfirm(selected, parsedResult);
@@ -2208,7 +2714,7 @@ public class MainActivity extends AppCompatActivity {
             content.addView(button);
         }
         if (showRematch) {
-            MaterialButton button = createCandidateActionButton("使用此作品匹配");
+            MaterialButton button = createCandidateActionButton("使用此作品匹配", !showConfirm);
             button.setOnClickListener(view -> {
                 String selected = AnimeCandidateGroups.selectionName(work, selectedName[0], parsedResult.animeCandidates);
                 if (expandSeries) handleAnimeCandidateRematchRequest(selected, parsedResult);
@@ -2217,6 +2723,7 @@ public class MainActivity extends AppCompatActivity {
             content.addView(button);
         }
         cardView.addView(content);
+        attachCandidateIndexBadge(cardView, cardIndex);
         layoutAnimeCandidateList.addView(cardView);
     }
 
@@ -2275,9 +2782,10 @@ public class MainActivity extends AppCompatActivity {
         layoutAnimeCandidateList.removeAllViews();
         layoutAnimeCandidateList.addView(createCandidateText("请选择具体作品", 15, true));
         layoutAnimeCandidateList.addView(createCandidateText("该候选包含多部同系列作品，请先选择最准确的一部，再结合当前图片匹配巡礼地点。", 13, false));
+        int cardIndex = 1;
         for (String seriesName : seriesNames) {
             addAnimeCandidateCard(AnimeCandidateGroups.find(parsedResult.animeCandidates, seriesName),
-                    parsedResult, directConfirm, !directConfirm, false);
+                    parsedResult, directConfirm, !directConfirm, false, cardIndex++);
         }
         scrollToView(layoutAnimeCandidateList);
     }
@@ -2556,7 +3064,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
             clearAnimeCandidateViews();
@@ -2586,6 +3094,7 @@ public class MainActivity extends AppCompatActivity {
             if (ivResultReference != null) {
                 setReferenceImageVisibility(View.GONE);
             }
+            lastAnitabiReferenceSubjectId = -1;
             currentCandidateNames = new ArrayList<>();
             currentCandidateNames.add(animeName);
             currentCandidateIndex = 0;
@@ -2597,7 +3106,9 @@ public class MainActivity extends AppCompatActivity {
             markAnimeResultPendingConfirmation();
             updateNextOptionButtonState();
             updateNavigateButtonState();
+            updateQuickFillDetectedWorkChip();
             requestWorkInfoForCurrentResult(animeName, activeSearchGeneration);
+            scheduleResultContentStagger();
             scrollToView(cardResult);
         });
     }
@@ -2965,16 +3476,164 @@ public class MainActivity extends AppCompatActivity {
                     confirmedDescription = enrichedDescription;
                 }
             }
-            boolean showedReferenceImage = showWorkImageIfPresent(workImageUrl);
-            if (showedWorkCover || showedReferenceImage) {
+            if (showedWorkCover && canStoreWorkCover()) {
                 currentReferenceUrl = workImageUrl;
                 if (!isBlank(confirmedAnimeName) && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
                     confirmedReferenceUrl = workImageUrl;
                 }
-            } else {
+            } else if (!showedWorkCover) {
                 requestFallbackWorkCover(animeName, searchName, searchGeneration);
             }
+            if (subjectId > 0 && currentSceneReference == null && currentResultMode == ResultMode.OVERSEAS) {
+                requestAnitabiSceneReferenceForSelectedWork(animeName, subjectId, bangumiLiteResponse, searchGeneration);
+            }
         });
+    }
+
+    private void requestAnitabiSceneReferenceForSelectedWork(
+            String animeName,
+            int subjectId,
+            @Nullable AnitabiApiClient.BangumiLiteResponse workInfo,
+            int searchGeneration
+    ) {
+        if (anitabiApiClient == null || subjectId <= 0 || isStaleSearch(searchGeneration)) {
+            return;
+        }
+        if (lastAnitabiReferenceGeneration == searchGeneration
+                && lastAnitabiReferenceSubjectId == subjectId) {
+            return;
+        }
+        lastAnitabiReferenceGeneration = searchGeneration;
+        lastAnitabiReferenceSubjectId = subjectId;
+        Log.d(DEBUG_TAG, "requesting Anitabi scene reference for selected work: animeName="
+                + animeName + ", subjectId=" + subjectId + ", generation=" + searchGeneration);
+        anitabiApiClient.getPointsDetail(subjectId, true, new AnitabiApiClient.ApiCallback<List<AnitabiApiClient.PointDetail>>() {
+            @Override
+            public void onSuccess(List<AnitabiApiClient.PointDetail> pointDetails) {
+                runSafelyOnUiThread(() -> {
+                    if (isStaleSearch(searchGeneration)
+                            || currentResultMode != ResultMode.OVERSEAS
+                            || pointDetails == null
+                            || pointDetails.isEmpty()
+                            || (!isSameWorkTitleForCurrentResult(currentAnimeName, animeName)
+                            && !isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName))) {
+                        return;
+                    }
+                    AnitabiApiClient.BangumiLiteResponse workForRef = workInfo != null
+                            ? workInfo
+                            : new AnitabiApiClient.BangumiLiteResponse();
+                    if (isBlank(workForRef.getId())) {
+                        workForRef.setId(String.valueOf(subjectId));
+                    }
+                    ParsedResult matchContext = buildCurrentAnitabiMatchContext(animeName);
+                    List<SpotCandidate> sortedCandidates = buildSortedSpotCandidates(matchContext, pointDetails);
+                    SceneReference bestScene = findMatchingSceneReference(
+                            sortedCandidates, workForRef, matchContext.locationName);
+                    if (bestScene != null && currentSceneReference == null) {
+                        Log.d(DEBUG_TAG, "Anitabi scene reference loaded for selected work: subjectId="
+                                + subjectId + ", location=" + bestScene.location + ", image=" + bestScene.imageUrl);
+                        showSceneReference(bestScene);
+                        appendSameLocationClueToCommentary(bestScene, sortedCandidates.size());
+                        currentReferenceUrl = bestScene.imageUrl;
+                        if (!isBlank(confirmedAnimeName) && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
+                            confirmedReferenceUrl = bestScene.imageUrl;
+                        }
+                    }
+                    if (!sortedCandidates.isEmpty()) {
+                        currentSpotCandidateParsedResult = matchContext;
+                        currentSpotCandidateBangumiLiteResponse = workForRef;
+                        currentSpotCandidatePointDetails = new ArrayList<>(pointDetails);
+                        hasSpotCandidateOptions = true;
+                        currentSpotCandidateCount = sortedCandidates.size();
+                        renderSpotCandidateList(matchContext, workForRef, sortedCandidates, pointDetails.size());
+                        setSpotCandidateListExpanded(false);
+                        updateNextOptionButtonState();
+                    }
+                });
+            }
+
+            @Override
+            public void onFailure(Exception e) {
+                String notice = AnitabiApiClient.pointServiceNotice(e);
+                if (notice != null) {
+                    showSelectedWorkPointServiceNotice(animeName, searchGeneration, notice);
+                    return;
+                }
+                Log.d(DEBUG_TAG, "Anitabi points unavailable for selected work, trying lite: subjectId="
+                        + subjectId + ", reason=" + safeMessage(e, "unknown"));
+                if (isStaleSearch(searchGeneration)) {
+                    return;
+                }
+                anitabiApiClient.getBangumiLite(subjectId, new AnitabiApiClient.ApiCallback<AnitabiApiClient.BangumiLiteResponse>() {
+                    @Override
+                    public void onSuccess(AnitabiApiClient.BangumiLiteResponse liteResponse) {
+                        runSafelyOnUiThread(() -> {
+                            if (isStaleSearch(searchGeneration)
+                                    || currentResultMode != ResultMode.OVERSEAS
+                                    || currentSceneReference != null
+                                    || liteResponse == null
+                                    || (!isSameWorkTitleForCurrentResult(currentAnimeName, animeName)
+                                    && !isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName))) {
+                                return;
+                            }
+                            SceneReference liteScene = findLiteSceneReference(
+                                    liteResponse, buildCurrentAnitabiMatchContext(animeName).locationName);
+                            if (liteScene != null) {
+                                showSceneReference(liteScene);
+                                currentReferenceUrl = liteScene.imageUrl;
+                                if (!isBlank(confirmedAnimeName)
+                                        && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
+                                    confirmedReferenceUrl = liteScene.imageUrl;
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(Exception liteError) {
+                        Log.d(DEBUG_TAG, "Anitabi lite fallback unavailable: subjectId="
+                                + subjectId + ", reason=" + safeMessage(liteError, "unknown"));
+                        String liteNotice = AnitabiApiClient.pointServiceNotice(liteError);
+                        if (liteNotice != null) {
+                            showSelectedWorkPointServiceNotice(animeName, searchGeneration, liteNotice);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void showSelectedWorkPointServiceNotice(String animeName, int searchGeneration, String notice) {
+        runSafelyOnUiThread(() -> {
+            if (isStaleSearch(searchGeneration) || currentResultMode != ResultMode.OVERSEAS
+                    || currentSceneReference != null || tvDesc == null
+                    || (!isSameWorkTitleForCurrentResult(currentAnimeName, animeName)
+                    && !isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName))) return;
+            String previous = tvDesc.getText().toString();
+            if (!previous.contains(notice)) {
+                tvDesc.setText(joinLines(previous, notice));
+                tvDesc.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    private ParsedResult buildCurrentAnitabiMatchContext(String animeName) {
+        if (lastParsedResult != null) {
+            return lastParsedResult;
+        }
+        List<String> names = new ArrayList<>();
+        if (!isBlank(animeName)) {
+            names.add(animeName);
+        }
+        return new ParsedResult(
+                names,
+                animeName,
+                chooseFirstNonBlank(currentLocation, currentCandidateLocation, ""),
+                chooseFirstNonBlank(currentDesc, currentCandidateDesc, ""),
+                false,
+                currentVisualKeywords,
+                currentSpotSearchKeywords
+        );
     }
 
     private void requestFallbackWorkCover(String animeName, int searchGeneration) {
@@ -3004,12 +3663,10 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
                 boolean showedWorkCover = showWorkCoverImage(finalCachedCoverUrl);
-                boolean showedReferenceImage = showWorkImageIfPresent(finalCachedCoverUrl);
                 Log.d(DEBUG_TAG, "work cover cache applied: displayAnimeName=" + animeName
                         + ", searchName=" + coverSearchName
-                        + ", showedWorkCover=" + showedWorkCover
-                        + ", showedReferenceImage=" + showedReferenceImage);
-                if (showedWorkCover || showedReferenceImage) {
+                        + ", showedWorkCover=" + showedWorkCover);
+                if (showedWorkCover && canStoreWorkCover()) {
                     currentReferenceUrl = finalCachedCoverUrl;
                     if (!isBlank(confirmedAnimeName) && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
                         confirmedReferenceUrl = finalCachedCoverUrl;
@@ -3042,17 +3699,17 @@ public class MainActivity extends AppCompatActivity {
                     }
                     captureUsageEventId(serpApiClient.getLastUsageEventId());
                     boolean showedWorkCover = showWorkCoverImage(imageUrl);
-                    boolean showedReferenceImage = showWorkImageIfPresent(imageUrl);
                     Log.d(DEBUG_TAG, "work cover fallback result: displayAnimeName=" + animeName
                             + ", searchName=" + coverSearchName
                             + ", hasImageUrl=" + !isBlank(imageUrl)
-                            + ", showedWorkCover=" + showedWorkCover
-                            + ", showedReferenceImage=" + showedReferenceImage);
-                    if (showedWorkCover || showedReferenceImage) {
+                            + ", showedWorkCover=" + showedWorkCover);
+                    if (showedWorkCover) {
                         cacheWorkCoverUrl(animeName, coverSearchName, imageUrl);
-                        currentReferenceUrl = imageUrl;
-                        if (!isBlank(confirmedAnimeName) && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
-                            confirmedReferenceUrl = imageUrl;
+                        if (canStoreWorkCover()) {
+                            currentReferenceUrl = imageUrl;
+                            if (!isBlank(confirmedAnimeName) && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
+                                confirmedReferenceUrl = imageUrl;
+                            }
                         }
                     }
                 });
@@ -3094,13 +3751,12 @@ public class MainActivity extends AppCompatActivity {
         );
         String workImageUrl = getBangumiWorkImageUrl(cachedResponse);
         boolean showedWorkCover = showWorkCoverImage(workImageUrl);
-        boolean showedReferenceImage = showWorkImageIfPresent(workImageUrl);
-        if (showedWorkCover || showedReferenceImage) {
+        if (showedWorkCover && canStoreWorkCover()) {
             currentReferenceUrl = workImageUrl;
             if (!isBlank(confirmedAnimeName) && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
                 confirmedReferenceUrl = workImageUrl;
             }
-        } else if (requestCoverIfMissing) {
+        } else if (!showedWorkCover && requestCoverIfMissing) {
             requestFallbackWorkCover(animeName, searchGeneration);
         }
         return true;
@@ -3378,11 +4034,102 @@ public class MainActivity extends AppCompatActivity {
                 && lastParsedResult != null
                 && !lastParsedResult.isDomestic));
         layoutAnimeRematch.setVisibility(showAnimeRematch ? View.VISIBLE : View.GONE);
+        if (!showAnimeRematch) {
+            setAnimeRematchExpanded(false, false);
+        }
+        updateQuickFillDetectedWorkChip();
+    }
+
+    private void setAnimeRematchExpanded(boolean expanded, boolean animate) {
+        animeRematchExpanded = expanded;
+        if (animate && cardResult != null && ValueAnimator.areAnimatorsEnabled() && cardResult.isAttachedToWindow()) {
+            ChangeBounds transition = new ChangeBounds();
+            transition.setDuration(220L);
+            TransitionManager.beginDelayedTransition(cardResult, transition);
+        }
+        if (layoutAnimeRematchBody != null) {
+            layoutAnimeRematchBody.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        }
+        if (ivAnimeRematchChevron != null) {
+            float targetRotation = expanded ? 180f : 0f;
+            ivAnimeRematchChevron.animate().cancel();
+            if (animate && ValueAnimator.areAnimatorsEnabled() && ivAnimeRematchChevron.isAttachedToWindow()) {
+                ivAnimeRematchChevron.animate()
+                        .rotation(targetRotation)
+                        .setDuration(220L)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .start();
+            } else {
+                ivAnimeRematchChevron.setRotation(targetRotation);
+            }
+        }
+        if (rowAnimeRematchToggle != null) {
+            ViewCompat.setStateDescription(rowAnimeRematchToggle, expanded ? "已展开" : "已收起");
+        }
+        if (expanded) {
+            updateQuickFillDetectedWorkChip();
+        }
+    }
+
+    @Nullable
+    private String resolveQuickFillDetectedWorkName() {
+        String candidate = chooseFirstNonBlank(
+                confirmedAnimeName,
+                currentAnimeName,
+                lastParsedResult != null ? lastParsedResult.animeTitle : null,
+                lastParsedResult != null && !lastParsedResult.animeCandidates.isEmpty()
+                        ? lastParsedResult.animeCandidates.get(0).preferredName()
+                        : null,
+                currentCandidateNames != null && !currentCandidateNames.isEmpty()
+                        ? currentCandidateNames.get(0)
+                        : null
+        );
+        if (isBlank(candidate)) {
+            return null;
+        }
+        String trimmed = candidate.trim();
+        if ("未识别到明确作品".equals(trimmed)
+                || "AI 巡礼匹配结果".equals(trimmed)
+                || "请选择作品后重新匹配图片".equals(trimmed)
+                || "作品待确认".equals(trimmed)
+                || "暂未完成匹配".equals(trimmed)
+                || "正在分析图片".equals(trimmed)) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    private void updateQuickFillDetectedWorkChip() {
+        if (chipQuickFillDetectedWork == null) {
+            return;
+        }
+        String detected = resolveQuickFillDetectedWorkName();
+        if (isBlank(detected)) {
+            chipQuickFillDetectedWork.setVisibility(View.GONE);
+        } else {
+            chipQuickFillDetectedWork.setVisibility(View.VISIBLE);
+            chipQuickFillDetectedWork.setText("填入当前初判名");
+            chipQuickFillDetectedWork.setContentDescription("填入当前初判名：" + detected);
+        }
+    }
+
+    private void copyDomesticAddressToClipboard(@Nullable View anchor) {
+        String address = tvDomesticAddress != null ? tvDomesticAddress.getText().toString().trim() : "";
+        if (isBlank(address) || "地址待确认".equals(address)) {
+            showToast("暂无可复制的地址");
+            return;
+        }
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard != null) {
+            clipboard.setPrimaryClip(ClipData.newPlainText("domestic_address", address));
+            UiMotionHelper.confirm(anchor != null ? anchor : btnCopyDomesticAddress);
+            showToast("已复制地址");
+        }
     }
 
     private void renderDomesticTravelResult(ParsedResult parsedResult, boolean fromGateway) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.DOMESTIC);
             cardResult.setVisibility(View.VISIBLE);
             chipResultState.setText("风景旅行");
@@ -3424,6 +4171,7 @@ public class MainActivity extends AppCompatActivity {
             );
             updateNextOptionButtonState();
             updateNavigateButtonState();
+            scheduleResultContentStagger();
         });
     }
 
@@ -3507,7 +4255,7 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     if (currentIdentifyMode == IdentifyMode.ANIME) {
-                        updateLoadingState(false);
+                        updateLoadingState(false, true);
                         renderNoSpotCandidates(lastParsedResult != null ? lastParsedResult : new ParsedResult(
                                 currentCandidateNames,
                                 currentName,
@@ -3549,13 +4297,18 @@ public class MainActivity extends AppCompatActivity {
                     if (isStaleSearch(searchGeneration)) {
                         return;
                     }
-                    Log.e(TAG, "Failed to get bangumi lite", e);
-                    if (currentIdentifyMode == IdentifyMode.ANIME) {
-                        updateLoadingState(false);
-                        renderNoSpotCandidates(parsedResult);
+                    AnitabiApiClient.BangumiLiteResponse fallbackLite = new AnitabiApiClient.BangumiLiteResponse();
+                    fallbackLite.setId(String.valueOf(subjectId));
+                    fallbackLite.setCn(parsedResult.animeTitle);
+                    String notice = AnitabiApiClient.pointServiceNotice(e);
+                    if (notice != null) {
+                        lastAnitabiReferenceGeneration = searchGeneration;
+                        lastAnitabiReferenceSubjectId = subjectId;
+                        renderNoSpotCandidates(parsedResult, fallbackLite, notice);
                         return;
                     }
-                    renderPartialSuccess(parsedResult.animeTitle, parsedResult.locationName, parsedResult.summary);
+                    Log.w(TAG, "Failed to get bangumi lite, continuing with subject info & points", e);
+                    requestBangumiSubjectInfo(parsedResult, fallbackLite, subjectId, searchGeneration);
                 });
             }
         });
@@ -3606,7 +4359,7 @@ public class MainActivity extends AppCompatActivity {
                     if (isStaleSearch(searchGeneration)) {
                         return;
                     }
-                    updateLoadingState(false);
+                    updateLoadingState(false, true);
                     Log.d(DEBUG_TAG, "anitabi points count = " + pointDetails.size());
                     if (currentIdentifyMode == IdentifyMode.ANIME) {
                         renderSpotCandidates(parsedResult, bangumiLiteResponse, pointDetails);
@@ -3623,8 +4376,15 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     Log.e(TAG, "Failed to get points detail", e);
+                    String notice = AnitabiApiClient.pointServiceNotice(e);
+                    if (notice != null) {
+                        lastAnitabiReferenceGeneration = searchGeneration;
+                        lastAnitabiReferenceSubjectId = subjectId;
+                        renderNoSpotCandidates(parsedResult, bangumiLiteResponse, notice);
+                        return;
+                    }
                     if (currentIdentifyMode == IdentifyMode.ANIME) {
-                        updateLoadingState(false);
+                        updateLoadingState(false, true);
                         renderNoSpotCandidates(parsedResult, bangumiLiteResponse);
                         return;
                     }
@@ -3673,7 +4433,7 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     captureUsageEventId(serpApiClient.getLastUsageEventId());
-                    updateLoadingState(false);
+                    updateLoadingState(false, true);
                     renderWebSearchFallback(animeName, locationName, description, imageUrl);
                 });
             }
@@ -3696,7 +4456,7 @@ public class MainActivity extends AppCompatActivity {
                         );
                         return;
                     }
-                    updateLoadingState(false);
+                    updateLoadingState(false, true);
                     renderPartialSuccess(animeName, locationName, description);
                 });
             }
@@ -3737,7 +4497,7 @@ public class MainActivity extends AppCompatActivity {
             String imageUrl
     ) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
             chipResultState.setText("AI 识别成功");
@@ -3747,7 +4507,7 @@ public class MainActivity extends AppCompatActivity {
             tvLocationName.setVisibility(View.VISIBLE);
             bindLocationMapEntry(locationDisplayName, locationDisplayName + " \uD83D\uDCCD(点击导航)");
             tvResultSummary.setText(description != null ? description : DEFAULT_RESULT_HINT);
-            showResultReferenceImage(imageUrl, getString(R.string.label_reference_frame));
+            showSceneReference(SceneReference.forWebImage(imageUrl, locationDisplayName));
             if (tvDesc != null) {
                 tvDesc.setVisibility(View.VISIBLE);
                 tvDesc.setText(buildNavigationHint("专业巡礼图库暂无截图，当前展示全网智能检索到的参考图"));
@@ -3762,12 +4522,13 @@ public class MainActivity extends AppCompatActivity {
                     description,
                     imageUrl
             );
+            scheduleResultContentStagger();
         });
     }
 
     private void renderPartialSuccess(String animeName, String locationName, String description) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
             chipResultState.setText("AI 识别成功");
@@ -3794,6 +4555,7 @@ public class MainActivity extends AppCompatActivity {
                     description,
                     null
             );
+            scheduleResultContentStagger();
         });
     }
 
@@ -3803,7 +4565,7 @@ public class MainActivity extends AppCompatActivity {
             List<AnitabiApiClient.PointDetail> pointDetails
     ) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
 
@@ -3830,10 +4592,9 @@ public class MainActivity extends AppCompatActivity {
             }
             String descriptionText = buildResultText(parsedResult, bangumiLiteResponse, firstPoint, hasMultiplePoints);
             String locationDisplayText = locationDisplayName + " \uD83D\uDCCD(点击导航)";
-            String pointImageUrl = chooseFirstNonBlank(
-                    AnitabiApiClient.getHighResImageUrl(firstPoint.getImage()),
-                    getBangumiWorkImageUrl(bangumiLiteResponse)
-            );
+            SceneReference scene = SceneReference.forPoint(firstPoint, bangumiLiteResponse, false);
+            String workImageUrl = getBangumiWorkImageUrl(bangumiLiteResponse);
+            String pointImageUrl = scene != null ? scene.imageUrl : workImageUrl;
 
             chipResultState.setText("AI 识别成功");
             chipConfidence.setText("原片精准匹配");
@@ -3842,7 +4603,7 @@ public class MainActivity extends AppCompatActivity {
             bindLocationMapEntry(locationDisplayName, locationDisplayText);
             tvResultSummary.setText(descriptionText);
             showWorkInfoSection(buildWorkInfoSectionText(animeDisplayName, bangumiLiteResponse));
-            showWorkCoverImage(getBangumiWorkImageUrl(bangumiLiteResponse));
+            boolean showedWorkCover = showWorkCoverImage(workImageUrl);
             if (tvDesc != null) {
                 tvDesc.setVisibility(View.VISIBLE);
                 tvDesc.setText(buildNavigationHint(
@@ -3868,11 +4629,11 @@ public class MainActivity extends AppCompatActivity {
             updateNextOptionButtonState();
             updateNavigateButtonState();
 
-            if (!showResultReferenceImage(pointImageUrl,
-                    isBlank(firstPoint.getImage()) ? "作品图片" : getString(R.string.label_reference_frame))) {
-                hideResultReferenceImage();
+            showSceneReference(scene);
+            if (!showedWorkCover && scene == null) {
                 requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
             }
+            scheduleResultContentStagger();
         });
     }
 
@@ -3887,7 +4648,7 @@ public class MainActivity extends AppCompatActivity {
         List<SpotCandidate> sortedCandidates = buildSortedSpotCandidates(parsedResult, pointDetails);
         Log.d(DEBUG_TAG, "sorted spot candidates count = " + sortedCandidates.size());
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
             hasSpotCandidateOptions = sortedCandidates != null && !sortedCandidates.isEmpty();
@@ -3916,7 +4677,7 @@ public class MainActivity extends AppCompatActivity {
             tvLocationName.setText(locationDisplayName);
             tvResultSummary.setText(descriptionText);
             showWorkInfoSection(buildWorkInfoSectionText(animeDisplayName, bangumiLiteResponse));
-            showWorkCoverImage(workImageUrl);
+            boolean showedWorkCover = showWorkCoverImage(workImageUrl);
             if (tvDesc != null) {
                 tvDesc.setVisibility(View.VISIBLE);
                 tvDesc.setText(joinLines(
@@ -3925,12 +4686,11 @@ public class MainActivity extends AppCompatActivity {
                         buildResultGuidance(parsedResult, hasSpotCandidateOptions, false)
                 ));
             }
-            tvReferenceLabel.setVisibility(View.GONE);
-            if (ivResultReference != null) {
-                if (!showWorkImageIfPresent(workImageUrl)) {
-                    hideResultReferenceImage();
-                    requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
-                }
+            SceneReference candidateScene = findMatchingSceneReference(
+                    sortedCandidates, bangumiLiteResponse, parsedResult.locationName);
+            showSceneReference(candidateScene);
+            if (!showedWorkCover) {
+                requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
             }
             updateCurrentResultSnapshot(animeDisplayName, locationDisplayName, descriptionText, workImageUrl);
             setConfirmedPilgrimageSelection(
@@ -3940,6 +4700,7 @@ public class MainActivity extends AppCompatActivity {
                     descriptionText,
                     workImageUrl
             );
+            appendSameLocationClueToCommentary(candidateScene, sortedCandidates.size());
             if (hasSpotCandidateOptions) {
                 renderSpotCandidateList(parsedResult, bangumiLiteResponse, sortedCandidates, pointDetails.size());
                 setSpotCandidateListExpanded(false);
@@ -3949,6 +4710,8 @@ public class MainActivity extends AppCompatActivity {
             updateNextOptionButtonState();
             updateNavigateButtonState();
             updateNextStepHint();
+            updateQuickFillDetectedWorkChip();
+            scheduleResultContentStagger();
         });
     }
 
@@ -3960,8 +4723,16 @@ public class MainActivity extends AppCompatActivity {
             ParsedResult parsedResult,
             @Nullable AnitabiApiClient.BangumiLiteResponse bangumiLiteResponse
     ) {
+        renderNoSpotCandidates(parsedResult, bangumiLiteResponse, null);
+    }
+
+    private void renderNoSpotCandidates(
+            ParsedResult parsedResult,
+            @Nullable AnitabiApiClient.BangumiLiteResponse bangumiLiteResponse,
+            @Nullable String lookupNotice
+    ) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
             allowManualAnimeRematch = true;
@@ -3974,7 +4745,7 @@ public class MainActivity extends AppCompatActivity {
             String locationDisplayName = chooseFirstNonBlank(parsedResult.locationName, "地点待确认");
             String descriptionText = canConfirmAiResult
                     ? chooseFirstNonBlank(parsedResult.summary, "AI 已识别出作品和地点线索，请确认当前结果后保存打卡。")
-                    : "该作品暂未找到巡礼地点，可尝试更换作品名或补充更具体地点。";
+                    : chooseFirstNonBlank(lookupNotice, "该作品暂未找到巡礼地点，可尝试更换作品名或补充更具体地点。");
             descriptionText = appendWorkIntroToDescription(descriptionText, bangumiLiteResponse);
             tvAnimeTitle.setText(animeDisplayName);
             tvLocationName.setVisibility(View.VISIBLE);
@@ -3988,31 +4759,33 @@ public class MainActivity extends AppCompatActivity {
             if (tvDesc != null) {
                 tvDesc.setVisibility(View.VISIBLE);
                 tvDesc.setText(joinLines(
-                        canConfirmAiResult
+                        lookupNotice != null ? lookupNotice : canConfirmAiResult
                                 ? "点位库暂未命中，但 AI 已给出较明确结果；如果页面结果正确，请点击“确定此结果”。"
                                 : "",
                         buildRematchKeywordSummary(parsedResult),
-                        buildResultGuidance(parsedResult, false, !canConfirmAiResult)
+                        buildResultGuidance(parsedResult, false, !canConfirmAiResult && lookupNotice == null)
                 ));
             }
             clearSpotCandidateViews();
             String workImageUrl = getBangumiWorkImageUrl(bangumiLiteResponse);
             showWorkInfoSection(buildWorkInfoSectionText(animeDisplayName, bangumiLiteResponse));
-            showWorkCoverImage(workImageUrl);
+            boolean showedWorkCover = showWorkCoverImage(workImageUrl);
+            showSceneReference(findLiteSceneReference(bangumiLiteResponse, parsedResult.locationName));
             updateCurrentResultSnapshot(animeDisplayName, locationDisplayName, descriptionText, workImageUrl);
             if (canConfirmAiResult) {
                 requestWorkInfoForCurrentResult(animeDisplayName, activeSearchGeneration);
-                if (!showWorkImageIfPresent(workImageUrl)) {
+                if (!showedWorkCover) {
                     requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
                 }
                 markAnimeResultPendingConfirmation();
             } else {
-                hideResultReferenceImage();
                 clearAnimeResultPendingConfirmation();
             }
             updateNextOptionButtonState();
             updateNavigateButtonState();
             updateNextStepHint();
+            updateQuickFillDetectedWorkChip();
+            scheduleResultContentStagger();
         });
     }
 
@@ -4035,7 +4808,8 @@ public class MainActivity extends AppCompatActivity {
             layoutSpotCandidateList.addView(emptyView);
             return;
         }
-        int maxCount = Math.min(5, spotCandidates.size());
+        int maxCount = Math.min(8, spotCandidates.size());
+        int cardIndex = 1;
         for (int i = 0; i < maxCount; i++) {
             SpotCandidate candidate = spotCandidates.get(i);
             AnitabiApiClient.PointDetail point = candidate.pointDetail;
@@ -4044,15 +4818,24 @@ public class MainActivity extends AppCompatActivity {
             }
             MaterialCardView cardView = createCandidateCard();
             LinearLayout content = createCandidateCardContent();
-            content.addView(createCandidateText(buildSpotMatchLabel(candidate.score), 13, true));
+            TextView matchLabelView = createCandidateText(buildSpotMatchLabel(candidate.score), 13, true);
+            if (matchLabelView.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                ((LinearLayout.LayoutParams) matchLabelView.getLayoutParams()).setMarginEnd(dp(42));
+            }
+            content.addView(matchLabelView);
             content.addView(createCandidateText(chooseFirstNonBlank(point.getName(), "地点名称待确认"), 15, true));
 
             List<String> lines = new ArrayList<>();
             int episode = parseIntSafely(point.getEp());
             if (episode > 0) {
                 lines.add("集数/场景：第" + episode + "集");
+            } else if (!isBlank(point.getEp())) {
+                lines.add("集数/场景：" + point.getEp().trim());
             } else {
-                lines.add("集数/场景：待确认");
+                lines.add("集数/场景：同地点待核对");
+            }
+            if (!isBlank(point.getMark())) {
+                lines.add("点位备注：" + point.getMark().trim());
             }
             lines.add("参考图：" + (!isBlank(point.getImage()) ? "有" : "无"));
             lines.add(buildSpotCandidateDisplayReason(parsedResult, point));
@@ -4061,23 +4844,15 @@ public class MainActivity extends AppCompatActivity {
             }
             content.addView(createCandidateText(joinLines(lines), 13, false));
 
-            MaterialButton actionButton = createCandidateActionButton("选择此地点");
+            MaterialButton actionButton = createCandidateActionButton("选择此地点", true);
             actionButton.setOnClickListener(view -> {
                 Log.d(DEBUG_TAG, "selected spot = " + chooseFirstNonBlank(point.getName(), point.getId()));
                 Log.d(DEBUG_TAG, "selected spot reason = " + candidate.reason);
-                String selectedAnimeName = chooseFirstNonBlank(getUserSelectedAnimeName(parsedResult), parsedResult.animeTitle);
-                String selectedSpotName = chooseFirstNonBlank(point.getName(), point.getId());
-                setConfirmedPilgrimageSelection(
-                        selectedAnimeName,
-                        selectedSpotName,
-                        selectedSpotName,
-                        chooseFirstNonBlank(parsedResult.summary, candidate.reason),
-                        AnitabiApiClient.getHighResImageUrl(point.getImage())
-                );
                 renderSelectedSpotResult(parsedResult, bangumiLiteResponse, point, totalPointCount > 1);
             });
             content.addView(actionButton);
             cardView.addView(content);
+            attachCandidateIndexBadge(cardView, cardIndex++);
             layoutSpotCandidateList.addView(cardView);
         }
     }
@@ -4117,22 +4892,120 @@ public class MainActivity extends AppCompatActivity {
         return AnitabiApiClient.getHighResImageUrl(bangumiLiteResponse.getCover());
     }
 
-    private boolean showWorkImageIfPresent(String imageUrl) {
-        return showResultReferenceImage(imageUrl, "作品图片");
+    private boolean canStoreWorkCover() {
+        return currentSceneReference == null || currentSceneReference.candidate;
     }
 
-    private boolean showResultReferenceImage(String imageUrl, String label) {
-        if (isBlank(imageUrl) || ivResultReference == null || tvReferenceLabel == null) {
-            return false;
+    @Nullable
+    private SceneReference findMatchingSceneReference(
+            List<SpotCandidate> candidates, AnitabiApiClient.BangumiLiteResponse work, String location) {
+        for (SpotCandidate candidate : candidates) {
+            AnitabiApiClient.PointDetail point = candidate.pointDetail;
+            if (!SceneReference.matchesPoint(location, point.getName(), point.getCn(), point.getMark())) continue;
+            SceneReference scene = SceneReference.forPoint(point, work, true);
+            if (scene != null) return scene;
         }
-        tvReferenceLabel.setText(chooseFirstNonBlank(label, getString(R.string.label_reference_frame)));
+        return null;
+    }
+
+    @Nullable
+    private SceneReference findLiteSceneReference(@Nullable AnitabiApiClient.BangumiLiteResponse work, String location) {
+        if (work == null || work.getLitePoints() == null) {
+            return null;
+        }
+        for (AnitabiApiClient.LitePoint point : work.getLitePoints()) {
+            if (point != null && SceneReference.matchesPoint(location, point.getName(), point.getCn(), point.getMark())) {
+                SceneReference scene = SceneReference.forLitePoint(point, work, true);
+                if (scene != null) return scene;
+            }
+        }
+        return null;
+    }
+
+    private void showSceneReference(@Nullable SceneReference scene) {
+        if (scene == null) {
+            hideResultReferenceImage();
+            return;
+        }
+        currentSceneReference = scene;
+        tvReferenceLabel.setText(sceneReferenceLabel(scene));
         tvReferenceLabel.setVisibility(View.VISIBLE);
+        TextView frameBadge = findViewById(R.id.tvReferenceFrameBadge);
+        frameBadge.setText(scene.pointFrame ? R.string.scene_point_frame : R.string.scene_web_reference);
+        TextView details = findViewById(R.id.tvReferencePointDetails);
+        String pointDetails = sceneDetails(scene);
+        details.setText(pointDetails);
+        details.setVisibility(scene.pointFrame && !isBlank(pointDetails) ? View.VISIBLE : View.GONE);
+        bindSceneSource(findViewById(R.id.tvReferenceSource), scene);
         setReferenceImageVisibility(View.VISIBLE);
         Glide.with(this)
-                .load(imageUrl)
-                .centerCrop()
+                .load(scene.imageUrl)
+                .fitCenter()
                 .into(ivResultReference);
-        return true;
+    }
+
+    private int sceneReferenceLabel(SceneReference scene) {
+        if (scene.candidate) {
+            return R.string.scene_candidate_frame;
+        }
+        return scene.pointFrame ? R.string.scene_point_frame : R.string.scene_web_reference;
+    }
+
+    private String sceneDetails(SceneReference scene) {
+        List<String> details = new ArrayList<>();
+        if (!isBlank(scene.location)) {
+            details.add(scene.location);
+        }
+        if (parseIntSafely(scene.episode) > 0) {
+            details.add(getString(R.string.scene_frame_episode, scene.episode));
+        } else if (!isBlank(scene.episode)) {
+            details.add(scene.episode.trim());
+        }
+        int seconds = parseIntSafely(scene.seconds);
+        if (seconds > 0) {
+            details.add(String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
+        }
+        if (!isBlank(scene.note)) {
+            details.add(scene.note.trim());
+        }
+        return joinWithSeparator(details, " · ");
+    }
+
+    private void appendSameLocationClueToCommentary(@Nullable SceneReference scene, int totalSpots) {
+        if (scene == null || !scene.pointFrame || tvResultSummary == null) {
+            return;
+        }
+        String detailText = sceneDetails(scene);
+        if (isBlank(detailText)) {
+            return;
+        }
+        String existing = currentDesc != null ? currentDesc : tvResultSummary.getText().toString();
+        if (existing.contains("同地点参考分镜：")) {
+            return;
+        }
+        StringBuilder clue = new StringBuilder();
+        clue.append("同地点参考分镜：").append(detailText);
+        if (totalSpots > 1) {
+            clue.append("（可点“查看其他候选”浏览该作品的其他地点或机位）");
+        }
+        String merged = isBlank(existing) ? clue.toString() : existing + "\n\n" + clue;
+        currentDesc = merged;
+        tvResultSummary.setText(merged);
+        if (!isBlank(confirmedAnimeName)) {
+            confirmedDescription = merged;
+        }
+    }
+
+    private void bindSceneSource(TextView view, SceneReference scene) {
+        view.setVisibility(scene.source != null ? View.VISIBLE : View.GONE);
+        view.setText(scene.source != null ? getString(R.string.scene_frame_source, scene.source) : "");
+        view.setOnClickListener(scene.sourceUrl == null ? null : clicked -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(scene.sourceUrl)));
+            } catch (android.content.ActivityNotFoundException e) {
+                showToast(getString(R.string.scene_frame_source_unavailable));
+            }
+        });
     }
 
     private void hideResultReferenceImage() {
@@ -4222,6 +5095,7 @@ public class MainActivity extends AppCompatActivity {
         Glide.with(this)
                 .load(imageUrl)
                 .centerCrop()
+                .transition(DrawableTransitionOptions.withCrossFade(200))
                 .listener(new RequestListener<Drawable>() {
                     @Override
                     public boolean onLoadFailed(
@@ -4316,7 +5190,7 @@ public class MainActivity extends AppCompatActivity {
             boolean hasMultiplePoints
     ) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             clearAnimeCandidateViews();
             allowManualAnimeRematch = false;
@@ -4339,10 +5213,9 @@ public class MainActivity extends AppCompatActivity {
                     "巡礼地点待进一步确认"
             );
             String descriptionText = buildResultText(parsedResult, bangumiLiteResponse, selectedPoint, hasMultiplePoints);
-            String pointImageUrl = chooseFirstNonBlank(
-                    AnitabiApiClient.getHighResImageUrl(selectedPoint.getImage()),
-                    getBangumiWorkImageUrl(bangumiLiteResponse)
-            );
+            SceneReference scene = SceneReference.forPoint(selectedPoint, bangumiLiteResponse, false);
+            String workImageUrl = getBangumiWorkImageUrl(bangumiLiteResponse);
+            String pointImageUrl = scene != null ? scene.imageUrl : workImageUrl;
 
             chipResultState.setText("圣地巡礼");
             chipConfidence.setText("已选择地点");
@@ -4374,11 +5247,11 @@ public class MainActivity extends AppCompatActivity {
             updateNextStepHint();
             scrollToView(cardResult);
 
-            if (!showResultReferenceImage(pointImageUrl,
-                    isBlank(selectedPoint.getImage()) ? "作品图片" : getString(R.string.label_reference_frame))) {
-                hideResultReferenceImage();
+            showSceneReference(scene);
+            if (scene == null && isBlank(workImageUrl)) {
                 requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
             }
+            scheduleResultContentStagger();
         });
     }
 
@@ -4411,12 +5284,49 @@ public class MainActivity extends AppCompatActivity {
         score += scoreManagementAssistMatch(pointDetail);
         List<String> keywords = collectSpotMatchKeywords(parsedResult);
         for (String keyword : keywords) {
-            score += scoreLocationMatch(keyword, pointDetail.getName(), pointDetail.getOrigin());
+            score += scoreLocationMatch(
+                    keyword,
+                    pointDetail.getName(),
+                    pointDetail.getCn(),
+                    pointDetail.getMark(),
+                    pointDetail.getEp(),
+                    pointDetail.getOrigin()
+            );
         }
+        score += scoreSpotGeoProximity(pointDetail);
         if (!isBlank(pointDetail.getImage())) {
             score += 3;
         }
         return score;
+    }
+
+    private int scoreSpotGeoProximity(@Nullable AnitabiApiClient.PointDetail pointDetail) {
+        if (pointDetail == null || pointDetail.getGeo() == null || pointDetail.getGeo().size() < 2) {
+            return 0;
+        }
+        double[] photoGps = selectedImageUri != null ? getGpsFromUri(selectedImageUri) : null;
+        if (photoGps == null || photoGps.length < 2) {
+            return 0;
+        }
+        try {
+            double lat = Double.parseDouble(pointDetail.getGeo().get(0));
+            double lng = Double.parseDouble(pointDetail.getGeo().get(1));
+            float[] results = new float[1];
+            android.location.Location.distanceBetween(photoGps[0], photoGps[1], lat, lng, results);
+            float meters = results[0];
+            if (meters <= 350f) {
+                return 120;
+            }
+            if (meters <= 1200f) {
+                return 60;
+            }
+            if (meters <= 3000f) {
+                return 25;
+            }
+        } catch (Exception ignored) {
+            return 0;
+        }
+        return 0;
     }
 
     private void addManagementAssistSpotCandidates(
@@ -4796,7 +5706,43 @@ public class MainActivity extends AppCompatActivity {
         cardView.setStrokeWidth(dp(1));
         cardView.setRadius(dp(16));
         cardView.setCardElevation(0f);
+        UiMotionHelper.attachSpringPress(cardView);
         return cardView;
+    }
+
+    private void attachCandidateIndexBadge(MaterialCardView cardView, int index) {
+        if (cardView == null || index <= 0) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        TextView badge = new TextView(this);
+        badge.setText(String.format(Locale.ROOT, "%02d", index));
+        badge.setTextSize(11f);
+        badge.setIncludeFontPadding(false);
+        badge.setTypeface(badge.getTypeface(), android.graphics.Typeface.BOLD);
+        badge.setTextColor(palette.primary);
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        badge.setClickable(false);
+        badge.setFocusable(false);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(99));
+        bg.setColor(palette.isDark
+                ? withAlpha(palette.primary, 46)
+                : palette.softPrimaryBg);
+        bg.setStroke(dp(1), withAlpha(palette.primary, palette.isDark ? 120 : 84));
+        badge.setBackground(bg);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END
+        );
+        params.topMargin = dp(10);
+        params.setMarginEnd(dp(10));
+        cardView.addView(badge, params);
     }
 
     private LinearLayout createCandidateCardContent() {
@@ -4827,6 +5773,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private MaterialButton createCandidateActionButton(String text) {
+        return createCandidateActionButton(text, true);
+    }
+
+    private MaterialButton createCandidateActionButton(String text, boolean primaryStyle) {
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
         MaterialButton button = new MaterialButton(this);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -4837,9 +5788,23 @@ public class MainActivity extends AppCompatActivity {
         button.setText(text);
         button.setTextSize(13);
         button.setAllCaps(false);
-        button.setTextColor(ContextCompat.getColor(this, android.R.color.white));
-        button.setBackgroundTintList(ColorStateList.valueOf(getResultModePrimaryColor()));
+        button.setTypeface(button.getTypeface(), android.graphics.Typeface.BOLD);
+        button.setInsetTop(0);
+        button.setInsetBottom(0);
         button.setCornerRadius(dp(16));
+        int primaryColor = getResultModePrimaryColor();
+        if (primaryStyle) {
+            button.setTextColor(ContextCompat.getColor(this, android.R.color.white));
+            button.setBackgroundTintList(ColorStateList.valueOf(primaryColor));
+            button.setStrokeWidth(0);
+        } else {
+            button.setTextColor(primaryColor);
+            button.setBackgroundTintList(ColorStateList.valueOf(
+                    palette.isDark ? withAlpha(primaryColor, 36) : palette.softPrimaryBg));
+            button.setStrokeWidth(dp(1));
+            button.setStrokeColor(ColorStateList.valueOf(withAlpha(primaryColor, palette.isDark ? 150 : 120)));
+        }
+        UiMotionHelper.attachSpringPress(button);
         return button;
     }
 
@@ -4852,7 +5817,7 @@ public class MainActivity extends AppCompatActivity {
             AnitabiApiClient.BangumiLiteResponse bangumiLiteResponse
     ) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             clearResultDisplay();
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
@@ -4910,14 +5875,9 @@ public class MainActivity extends AppCompatActivity {
                 tvDesc.setText(buildNavigationHint("已匹配到作品，但详细巡礼点尚未返回，当前展示第一条基础地标。"));
             }
 
-            String liteImageUrl = chooseFirstNonBlank(
-                    AnitabiApiClient.getHighResImageUrl(firstLitePoint.getImage()),
-                    getBangumiWorkImageUrl(bangumiLiteResponse)
-            );
-            if (!showResultReferenceImage(liteImageUrl,
-                    isBlank(firstLitePoint.getImage()) ? "作品图片" : getString(R.string.label_reference_frame))) {
-                hideResultReferenceImage();
-            }
+            SceneReference scene = SceneReference.forLitePoint(firstLitePoint, true);
+            String liteImageUrl = scene != null ? scene.imageUrl : getBangumiWorkImageUrl(bangumiLiteResponse);
+            showSceneReference(scene);
 
             updateCurrentResultSnapshot(
                     animeDisplayName,
@@ -4934,6 +5894,7 @@ public class MainActivity extends AppCompatActivity {
             );
             updateNextOptionButtonState();
             updateNavigateButtonState();
+            scheduleResultContentStagger();
         });
     }
 
@@ -4946,7 +5907,7 @@ public class MainActivity extends AppCompatActivity {
             Log.e(TAG, message, exception);
         }
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false);
+            updateLoadingState(false, true);
             if (showToast) {
                 showToast(message);
             }
@@ -5002,6 +5963,8 @@ public class MainActivity extends AppCompatActivity {
             setReferenceImageVisibility(View.GONE);
             updateNavigateButtonState();
             updateNextStepHint();
+            UiMotionHelper.shakeError(cardResult);
+            UiMotionHelper.flashAmberBorder(cardResult);
         });
     }
 
@@ -5027,6 +5990,7 @@ public class MainActivity extends AppCompatActivity {
         if (tvDomesticIntro != null) {
             tvDomesticIntro.setText("");
         }
+        setAnimeRematchExpanded(false, false);
         hideWorkInfoSection();
         hideBackendCostSection();
         clearAnimeCandidateViews();
@@ -5059,6 +6023,7 @@ public class MainActivity extends AppCompatActivity {
         if (tvDomesticIntro != null) {
             tvDomesticIntro.setText("");
         }
+        setAnimeRematchExpanded(false, false);
         hideWorkInfoSection();
         hideBackendCostSection();
         clearAnimeCandidateViews();
@@ -5068,6 +6033,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateLoadingState(boolean loading) {
+        updateLoadingState(loading, false);
+    }
+
+    private void updateLoadingState(boolean loading, boolean smoothExit) {
         boolean wasLoading = recognitionLoading;
         if (loading && !recognitionLoading) recognitionStartedAt = android.os.SystemClock.elapsedRealtime();
         recognitionLoading = loading;
@@ -5081,7 +6050,7 @@ public class MainActivity extends AppCompatActivity {
         if (loading) {
             startScanlineIndicator();
         } else {
-            stopScanlineIndicator();
+            stopScanlineIndicator(smoothExit);
             if (wasLoading) {
                 animateResultCardReveal();
             }
@@ -5175,6 +6144,7 @@ public class MainActivity extends AppCompatActivity {
                 .setDuration(300L)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator())
                 .start();
+        scheduleResultContentStagger();
         if (scrollContent != null) {
             cardResult.postDelayed(() -> {
                 if (!isFinishing() && !isDestroyed() && cardResult.getVisibility() == View.VISIBLE) {
@@ -5184,11 +6154,32 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void scheduleResultContentStagger() {
+        if (cardResult == null || pendingResultStaggerReveal) {
+            return;
+        }
+        pendingResultStaggerReveal = true;
+        cardResult.post(() -> {
+            pendingResultStaggerReveal = false;
+            if (isFinishing() || isDestroyed() || cardResult.getVisibility() != View.VISIBLE) {
+                return;
+            }
+            UiMotionHelper.staggerFadeSlideIn(
+                    45L,
+                    layoutResultMeta,
+                    tvAnimeTitle,
+                    layoutOverseasContent,
+                    layoutDomesticContent,
+                    layoutWorkInfo
+            );
+        });
+    }
+
     private void openFullscreenSceneCompare() {
-        Bitmap animeBmp = extractBitmapFromImageView(ivResultReference);
-        Bitmap realBmp = extractBitmapFromImageView(ivScenePreview);
-        if (animeBmp == null && realBmp == null) {
-            showToast("暂无可对照的原片或实拍图片");
+        SceneReference scene = currentSceneReference;
+        Uri photo = selectedImageUri;
+        if (scene == null) {
+            showToast(getString(R.string.scene_frame_missing));
             return;
         }
         UiMotionHelper.tick(ivResultReference);
@@ -5208,22 +6199,19 @@ public class MainActivity extends AppCompatActivity {
         MaterialButton btnOverlay = content.findViewById(R.id.btnCompareOverlay);
         TextView tvSliderLabel = content.findViewById(R.id.tvCompareSliderLabel);
         TextView tvPercent = content.findViewById(R.id.tvComparePercent);
+        TextView status = content.findViewById(R.id.tvCompareStatus);
         android.widget.SeekBar seekBar = content.findViewById(R.id.seekCompareControl);
 
         String titleText = chooseFirstNonBlank(
-                confirmedAnimeName,
                 currentAnimeName,
+                confirmedAnimeName,
                 tvAnimeTitle != null ? tvAnimeTitle.getText().toString() : null,
                 "圣地同框对照台"
         );
-        String locText = chooseFirstNonBlank(
-                confirmedLocationName,
-                currentLocation,
-                "左右拖动分割线，或切换透明叠图核对机位"
-        );
         tvTitle.setText("✦ " + titleText);
-        tvSub.setText(locText);
-        compareView.setBitmaps(animeBmp, realBmp);
+        tvSub.setText(chooseFirstNonBlank(sceneDetails(scene), getString(sceneReferenceLabel(scene))));
+        compareView.setReferenceLabel(getString(sceneReferenceLabel(scene)));
+        bindSceneSource(content.findViewById(R.id.tvCompareSource), scene);
 
         int primary = getThemePrimaryColor();
         Runnable syncModeButtons = () -> {
@@ -5232,7 +6220,7 @@ public class MainActivity extends AppCompatActivity {
             btnCurtain.setTextColor(isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
             btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? primary : Color.parseColor("#26FFFFFF")));
             btnOverlay.setTextColor(!isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
-            tvSliderLabel.setText(isCurtain ? "拉帘位置" : "原片透明");
+            tvSliderLabel.setText(isCurtain ? "拉帘位置" : "参考图透明度");
             int pct = Math.round(compareView.getActiveProgress() * 100f);
             seekBar.setProgress(pct);
             tvPercent.setText(pct + "%");
@@ -5250,7 +6238,7 @@ public class MainActivity extends AppCompatActivity {
             syncModeButtons.run();
         });
         compareView.setOnProgressChangeListener(fraction -> {
-            int pct = Math.round(fraction * 100f);
+            int pct = Math.max(0, Math.min(100, Math.round(fraction * 100f)));
             seekBar.setProgress(pct);
             tvPercent.setText(pct + "%");
         });
@@ -5275,33 +6263,68 @@ public class MainActivity extends AppCompatActivity {
         UiMotionHelper.attachSpringPress(btnCurtain);
         UiMotionHelper.attachSpringPress(btnOverlay);
         dialog.show();
+
+        Bitmap[] frames = new Bitmap[2];
+        boolean[] finished = {false, photo == null};
+        boolean[] introDemoPlayed = {false};
+        Runnable refreshFrames = () -> {
+            compareView.setBitmaps(frames[0], frames[1]);
+            boolean ready = frames[0] != null && frames[1] != null;
+            btnCurtain.setEnabled(ready);
+            btnOverlay.setEnabled(ready);
+            seekBar.setEnabled(ready);
+            status.setVisibility(ready ? View.GONE : View.VISIBLE);
+            if (ready && !introDemoPlayed[0]) {
+                introDemoPlayed[0] = true;
+                compareView.post(compareView::playIntroCurtainDemo);
+            }
+            if (!ready) {
+                if (!finished[0] || !finished[1]) {
+                    status.setText(R.string.scene_compare_loading);
+                } else if (photo == null && frames[0] != null) {
+                    status.setText(R.string.scene_compare_photo_missing);
+                } else {
+                    status.setText(R.string.scene_compare_failed);
+                }
+            }
+        };
+        refreshFrames.run();
+        CustomTarget<Bitmap> sceneTarget = loadCompareImage(scene.imageUrl, bitmap -> {
+            frames[0] = bitmap;
+            finished[0] = true;
+            refreshFrames.run();
+        });
+        CustomTarget<Bitmap> photoTarget = photo == null ? null : loadCompareImage(photo, bitmap -> {
+            frames[1] = bitmap;
+            finished[1] = true;
+            refreshFrames.run();
+        });
+        dialog.setOnDismissListener(closed -> {
+            Glide.with(getApplicationContext()).clear(sceneTarget);
+            if (photoTarget != null) {
+                Glide.with(getApplicationContext()).clear(photoTarget);
+            }
+        });
     }
 
-    @Nullable
-    private Bitmap extractBitmapFromImageView(@Nullable ImageView imageView) {
-        if (imageView == null) {
-            return null;
-        }
-        Drawable drawable = imageView.getDrawable();
-        if (drawable == null) {
-            return null;
-        }
-        if (drawable instanceof android.graphics.drawable.BitmapDrawable) {
-            Bitmap bmp = ((android.graphics.drawable.BitmapDrawable) drawable).getBitmap();
-            if (bmp != null && !bmp.isRecycled()) {
-                return bmp;
+    private CustomTarget<Bitmap> loadCompareImage(Object source, java.util.function.Consumer<Bitmap> receive) {
+        CustomTarget<Bitmap> target = new CustomTarget<Bitmap>(1280, 1280) {
+            @Override
+            public void onResourceReady(@NonNull Bitmap frame, @Nullable Transition<? super Bitmap> transition) {
+                receive.accept(frame);
             }
-        }
-        int w = drawable.getIntrinsicWidth() > 0 ? drawable.getIntrinsicWidth() : imageView.getWidth();
-        int h = drawable.getIntrinsicHeight() > 0 ? drawable.getIntrinsicHeight() : imageView.getHeight();
-        if (w <= 0 || h <= 0) {
-            return null;
-        }
-        Bitmap bitmap = Bitmap.createBitmap(Math.min(w, 1280), Math.min(h, 1280), Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
-        drawable.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
-        drawable.draw(canvas);
-        return bitmap;
+
+            @Override
+            public void onLoadFailed(@Nullable Drawable errorDrawable) {
+                receive.accept(null);
+            }
+
+            @Override
+            public void onLoadCleared(@Nullable Drawable placeholder) {
+                receive.accept(null);
+            }
+        };
+        return Glide.with(this).asBitmap().load(source).dontTransform().disallowHardwareConfig().into(target);
     }
 
     private void startScanlineIndicator() {
@@ -5375,8 +6398,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void stopScanlineIndicator() {
+        stopScanlineIndicator(false);
+    }
+
+    private void stopScanlineIndicator(boolean smoothExit) {
         if (glassScanOverlay != null) {
-            glassScanOverlay.stopGlassAnimation();
+            if (smoothExit) {
+                glassScanOverlay.stopGlassAnimationSmooth(null);
+            } else {
+                glassScanOverlay.stopGlassAnimation();
+            }
         }
         animatePreviewGlassBlur(0f);
         if (sparklePulseAnimator != null) {
@@ -5396,9 +6427,28 @@ public class MainActivity extends AppCompatActivity {
         }
         if (layoutGlassScanStatus != null) {
             layoutGlassScanStatus.animate().cancel();
-            layoutGlassScanStatus.setAlpha(0f);
-            layoutGlassScanStatus.setTranslationY(0f);
-            layoutGlassScanStatus.setVisibility(View.GONE);
+            if (smoothExit
+                    && layoutGlassScanStatus.getVisibility() == View.VISIBLE
+                    && ValueAnimator.areAnimatorsEnabled()
+                    && layoutGlassScanStatus.isAttachedToWindow()) {
+                layoutGlassScanStatus.animate()
+                        .alpha(0f)
+                        .translationY(dp(6))
+                        .setDuration(220L)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .withEndAction(() -> {
+                            if (!recognitionLoading && layoutGlassScanStatus != null) {
+                                layoutGlassScanStatus.setAlpha(0f);
+                                layoutGlassScanStatus.setTranslationY(0f);
+                                layoutGlassScanStatus.setVisibility(View.GONE);
+                            }
+                        })
+                        .start();
+            } else {
+                layoutGlassScanStatus.setAlpha(0f);
+                layoutGlassScanStatus.setTranslationY(0f);
+                layoutGlassScanStatus.setVisibility(View.GONE);
+            }
         }
         if (scanlineAnimator != null) {
             scanlineAnimator.cancel();
@@ -5460,6 +6510,19 @@ public class MainActivity extends AppCompatActivity {
             ((TextView) hudBadge).setText(hasLoadedImage
                     ? "✦ 实景已载入 · 轻触画面重选"
                     : "✦ 圣地取景框 · 待载入");
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        applyModeMoodVisuals(palette);
+        if (hasLoadedImage) {
+            stopIdleViewfinderAnimations();
+            if (btnStartMatch != null) {
+                btnStartMatch.setElevation(dp(6));
+            }
+        } else {
+            startIdleViewfinderAnimations();
+            if (btnStartMatch != null) {
+                btnStartMatch.setElevation(0f);
+            }
         }
         layoutActionButtons.setVisibility(View.VISIBLE);
         updatePreviewHeight();
@@ -5746,7 +6809,8 @@ public class MainActivity extends AppCompatActivity {
                 spotSearchKeywords,
                 confidence,
                 reason,
-                animeCandidates
+                animeCandidates,
+                getJsonString(businessObject, "personal_correction_work")
         );
     }
 
@@ -6043,18 +7107,45 @@ public class MainActivity extends AppCompatActivity {
             if (hintDesc != null) {
                 hintDesc.setTextColor(palette.textSecondary);
             }
+            if (ivAnimeRematchChevron != null) {
+                ivAnimeRematchChevron.setImageTintList(ColorStateList.valueOf(palette.primary));
+            }
+            if (chipQuickFillDetectedWork != null) {
+                chipQuickFillDetectedWork.setChipBackgroundColor(ColorStateList.valueOf(palette.softPrimaryBg));
+                chipQuickFillDetectedWork.setTextColor(palette.primary);
+                chipQuickFillDetectedWork.setChipStrokeColor(ColorStateList.valueOf(palette.stroke));
+            }
+            ColorStateList boxStrokeStates = new ColorStateList(
+                    new int[][] {
+                            new int[] {android.R.attr.state_focused},
+                            new int[] {}
+                    },
+                    new int[] {palette.primary, palette.stroke}
+            );
+            for (TextInputLayout inputLayout : new TextInputLayout[] {tilManualAnimeName, tilManualLocationName}) {
+                if (inputLayout != null) {
+                    inputLayout.setBoxBackgroundColor(palette.surface);
+                    inputLayout.setBoxStrokeColorStateList(boxStrokeStates);
+                    inputLayout.setDefaultHintTextColor(ColorStateList.valueOf(palette.textSecondary));
+                    inputLayout.setHintTextColor(ColorStateList.valueOf(palette.primary));
+                    inputLayout.setEndIconTintList(ColorStateList.valueOf(palette.textSecondary));
+                }
+            }
             for (EditText input : new EditText[] {etManualAnimeName, etManualLocationName}) {
                 if (input != null) {
-                    android.graphics.drawable.GradientDrawable fieldBg = new android.graphics.drawable.GradientDrawable();
-                    fieldBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-                    fieldBg.setCornerRadius(dp(14));
-                    fieldBg.setColor(palette.surface);
-                    fieldBg.setStroke(dp(1), palette.stroke);
-                    input.setBackground(fieldBg);
                     input.setTextColor(palette.textPrimary);
                     input.setHintTextColor(palette.textSecondary);
                 }
             }
+        }
+        if (btnCopyDomesticAddress != null) {
+            int copyFg = palette.isDark ? Color.parseColor("#4ADE80") : Color.parseColor("#35684A");
+            int copyBg = palette.isDark ? Color.parseColor("#1D382B") : Color.parseColor("#EAF6EE");
+            int copyStroke = palette.isDark ? Color.parseColor("#2E5C45") : Color.parseColor("#C6E2CF");
+            btnCopyDomesticAddress.setTextColor(copyFg);
+            btnCopyDomesticAddress.setIconTint(ColorStateList.valueOf(copyFg));
+            btnCopyDomesticAddress.setBackgroundTintList(ColorStateList.valueOf(copyBg));
+            btnCopyDomesticAddress.setStrokeColor(ColorStateList.valueOf(copyStroke));
         }
     }
 
@@ -6089,6 +7180,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void setReferenceImageVisibility(int visibility) {
+        if (visibility != View.VISIBLE) {
+            currentSceneReference = null;
+            Glide.with(this).clear(ivResultReference);
+        }
         ivResultReference.setVisibility(visibility);
         View frame = findViewById(R.id.cardReferenceFrame);
         if (frame != null) {
@@ -6104,26 +7199,91 @@ public class MainActivity extends AppCompatActivity {
                         .centerCrop()
                         .into(compareShot);
             } else {
+                Glide.with(this).clear(compareShot);
                 compareRow.setVisibility(View.GONE);
             }
         }
+        if (visibility == View.VISIBLE) {
+            startReferenceCompareHintPulse();
+        } else {
+            stopReferenceCompareHintPulse();
+        }
+    }
+
+    private void startReferenceCompareHintPulse() {
+        View hintBadge = findOptionalViewByName("tvReferenceCompareHint");
+        if (hintBadge == null || !ValueAnimator.areAnimatorsEnabled()) {
+            return;
+        }
+        if (referenceCompareHintAnimator != null && referenceCompareHintAnimator.isRunning()) {
+            return;
+        }
+        referenceCompareHintAnimator = ObjectAnimator.ofFloat(hintBadge, "alpha", 1f, 0.72f, 1f);
+        referenceCompareHintAnimator.setDuration(2200L);
+        referenceCompareHintAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        referenceCompareHintAnimator.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        referenceCompareHintAnimator.start();
+    }
+
+    private void stopReferenceCompareHintPulse() {
+        if (referenceCompareHintAnimator != null) {
+            referenceCompareHintAnimator.cancel();
+            referenceCompareHintAnimator = null;
+        }
+        View hintBadge = findOptionalViewByName("tvReferenceCompareHint");
+        if (hintBadge != null) {
+            hintBadge.setAlpha(1f);
+        }
+    }
+
+    private void toggleCommentaryExpanded() {
+        commentaryExpanded = !commentaryExpanded;
+        if (cardResult != null && ValueAnimator.areAnimatorsEnabled() && cardResult.isAttachedToWindow()) {
+            TransitionSet transition = new TransitionSet()
+                    .setOrdering(TransitionSet.ORDERING_TOGETHER)
+                    .addTransition(new ChangeBounds())
+                    .addTransition(new Fade())
+                    .setDuration(220L);
+            TransitionManager.beginDelayedTransition(cardResult, transition);
+        }
+        updateCommentaryDisclosure(true);
     }
 
     private void updateCommentaryDisclosure() {
+        updateCommentaryDisclosure(false);
+    }
+
+    private void updateCommentaryDisclosure(boolean animateChevron) {
         boolean collapsible = currentResultMode == ResultMode.OVERSEAS;
-        tvResultSummary.setMaxLines(collapsible && !commentaryExpanded ? 3 : Integer.MAX_VALUE);
-        tvResultSummary.setEllipsize(collapsible && !commentaryExpanded
-                ? android.text.TextUtils.TruncateAt.END : null);
+        boolean collapsed = collapsible && !commentaryExpanded;
+        tvResultSummary.setMaxLines(collapsed ? 3 : Integer.MAX_VALUE);
+        tvResultSummary.setEllipsize(collapsed ? android.text.TextUtils.TruncateAt.END : null);
         if (tvCommentaryLabel != null) {
             tvCommentaryLabel.setText(commentaryExpanded ? "AI 解说 · 收起" : "AI 解说 · 展开");
             ViewCompat.setStateDescription(tvCommentaryLabel, commentaryExpanded ? "已展开" : "已收起");
+        }
+        if (viewCommentaryFadeMask != null) {
+            viewCommentaryFadeMask.setVisibility(collapsed ? View.VISIBLE : View.GONE);
+        }
+        if (ivCommentaryChevron != null) {
+            float targetRotation = commentaryExpanded ? 180f : 0f;
+            ivCommentaryChevron.animate().cancel();
+            if (animateChevron && ValueAnimator.areAnimatorsEnabled() && ivCommentaryChevron.isAttachedToWindow()) {
+                ivCommentaryChevron.animate()
+                        .rotation(targetRotation)
+                        .setDuration(220L)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                        .start();
+            } else {
+                ivCommentaryChevron.setRotation(targetRotation);
+            }
         }
     }
 
     private void switchResultMode(ResultMode resultMode) {
         commentaryExpanded = false;
         currentResultMode = resultMode;
-        updateCommentaryDisclosure();
+        updateCommentaryDisclosure(false);
         applyResultModeVisualStyle(resultMode);
         if (layoutOverseasContent != null) {
             layoutOverseasContent.setVisibility(resultMode == ResultMode.DOMESTIC ? View.GONE : View.VISIBLE);
@@ -6134,8 +7294,15 @@ public class MainActivity extends AppCompatActivity {
         if (layoutWorkInfo != null && resultMode != ResultMode.OVERSEAS) {
             layoutWorkInfo.setVisibility(View.GONE);
         }
+        int commentaryVisibility = resultMode == ResultMode.OVERSEAS ? View.VISIBLE : View.GONE;
         if (tvCommentaryLabel != null) {
-            tvCommentaryLabel.setVisibility(resultMode == ResultMode.OVERSEAS ? View.VISIBLE : View.GONE);
+            tvCommentaryLabel.setVisibility(commentaryVisibility);
+        }
+        if (layoutCommentaryHeader != null) {
+            layoutCommentaryHeader.setVisibility(commentaryVisibility);
+        }
+        if (ivCommentaryChevron != null) {
+            ivCommentaryChevron.setVisibility(commentaryVisibility);
         }
         if (tvDesc != null) {
             tvDesc.setVisibility(resultMode == ResultMode.OVERSEAS && !isBlank(tvDesc.getText().toString())
@@ -6331,11 +7498,22 @@ public class MainActivity extends AppCompatActivity {
             boolean hasCandidateSpots,
             boolean noSpotCandidates
     ) {
+        return buildResultGuidance(parsedResult, hasCandidateSpots, noSpotCandidates, false);
+    }
+
+    private String buildResultGuidance(
+            @Nullable ParsedResult parsedResult,
+            boolean hasCandidateSpots,
+            boolean noSpotCandidates,
+            boolean automaticAnimeRoute
+    ) {
         if (parsedResult == null) {
             return "";
         }
         List<String> lines = new ArrayList<>();
-        if (!isBlank(parsedResult.reason)) {
+        // The auto prompt can explain why it ruled out the other route. Show the chosen
+        // route in the result badge and keep the photo description as the evidence here.
+        if (!automaticAnimeRoute && !isBlank(parsedResult.reason)) {
             lines.add("判断依据：" + parsedResult.reason);
         }
         if (noSpotCandidates) {
@@ -6530,7 +7708,7 @@ public class MainActivity extends AppCompatActivity {
             btnNextOption.setText("收起候选");
         } else if (canRevealSpotCandidates) {
             btnNextOption.setText(currentSpotCandidateCount > 0
-                    ? "查看其他候选(" + Math.min(currentSpotCandidateCount, 5) + ")"
+                    ? "查看其他候选(" + Math.min(currentSpotCandidateCount, 8) + ")"
                     : "查看其他候选");
         } else if (hasNextCandidate) {
             btnNextOption.setText("换一个作品候选");
@@ -6974,6 +8152,8 @@ public class MainActivity extends AppCompatActivity {
                 currentLocation,
                 lastParsedResult != null ? lastParsedResult.locationName : null
         );
+        String imageFingerprint = isBlank(correctedAnimeName) ? null : currentImageFingerprint;
+        Uri correctedImage = selectedImageUri;
         TourInfoApiClient.CorrectionPayload payload = new TourInfoApiClient.CorrectionPayload()
                 .put("recognition_id", lastManagementRecognitionId)
                 .put("app_user_id", getCurrentManagementAppUserId())
@@ -6981,21 +8161,30 @@ public class MainActivity extends AppCompatActivity {
                 .put("corrected_theme", chooseFirstNonBlank(correctedAnimeName, originalTheme))
                 .put("original_location", originalLocation)
                 .put("corrected_location", chooseFirstNonBlank(correctedLocationName, originalLocation))
+                .put("image_fingerprint", imageFingerprint)
                 .put("correction_reason", buildCorrectionReason(correctedAnimeName, correctedLocationName));
         tourInfoApiClient.submitCorrection(payload, getCurrentManagementAuthToken(), new TourInfoApiClient.ApiCallback<Void>() {
             @Override
             public void onSuccess(Void data) {
-                lastCorrectionSyncStatus = buildCorrectionSubmittedStatus(correctedAnimeName, correctedLocationName);
                 Log.d(DEBUG_TAG, "management correction submitted: anime=" + correctedAnimeName
                         + ", location=" + correctedLocationName);
-                runSafelyOnUiThread(() -> showCorrectionLearningFeedback(true));
+                runSafelyOnUiThread(() -> {
+                    if (!java.util.Objects.equals(selectedImageUri, correctedImage)) return;
+                    lastCorrectionSyncStatus = isBlank(imageFingerprint)
+                            ? buildCorrectionSubmittedStatus(correctedAnimeName, correctedLocationName)
+                            : "已记录，同一张照片再次识别时会优先带出这部作品";
+                    showCorrectionLearningFeedback(true);
+                });
             }
 
             @Override
             public void onFailure(@NonNull Exception exception) {
-                lastCorrectionSyncStatus = "后台学习暂未同步但已继续匹配";
                 Log.d(DEBUG_TAG, "management correction skipped: " + exception.getMessage());
-                runSafelyOnUiThread(() -> showCorrectionLearningFeedback(true));
+                runSafelyOnUiThread(() -> {
+                    if (!java.util.Objects.equals(selectedImageUri, correctedImage)) return;
+                    lastCorrectionSyncStatus = "后台学习暂未同步但已继续匹配";
+                    showCorrectionLearningFeedback(true);
+                });
             }
         });
     }
@@ -7012,6 +8201,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void clearManualCorrectionContext() {
+        currentImageFingerprint = null;
         lastManualCorrectedAnimeName = null;
         lastManualCorrectedLocationName = null;
         lastCorrectionSyncStatus = null;
@@ -7329,8 +8519,7 @@ public class MainActivity extends AppCompatActivity {
                 theme.getDescription(),
                 coverUrl
         );
-        showWorkCoverImage(coverUrl);
-        if (showWorkImageIfPresent(coverUrl)) {
+        if (showWorkCoverImage(coverUrl) && canStoreWorkCover()) {
             currentReferenceUrl = coverUrl;
             if (!isBlank(confirmedAnimeName)) {
                 confirmedReferenceUrl = coverUrl;
@@ -7530,7 +8719,12 @@ public class MainActivity extends AppCompatActivity {
         String tierLabel = "输入长度 <= 32K";
 
         String effectiveModel = chooseFirstNonBlank(lastDoubaoModelId, BuildConfig.DOUBAO_MODEL_ID, "");
-        if (effectiveModel.startsWith("doubao-seed-evolving") || "doubao-seed-2-1-pro-260915".equals(effectiveModel)) {
+        if (effectiveModel.startsWith("doubao-seed-2-1-lite")) {
+            inputPrice = 0.8d;
+            cachedInputPrice = 0.16d;
+            outputPrice = 2.7d;
+            tierLabel = "Seed 2.1 Lite 官方估算";
+        } else if (effectiveModel.startsWith("doubao-seed-evolving") || "doubao-seed-2-1-pro-260915".equals(effectiveModel)) {
             inputPrice = 6d;
             cachedInputPrice = 1.2d;
             outputPrice = 30d;
@@ -7910,6 +9104,11 @@ public class MainActivity extends AppCompatActivity {
         int pointEpisode = parseIntSafely(firstPoint.getEp());
         if (pointEpisode > 0) {
             lines.add("关联集数：第" + pointEpisode + "集");
+        } else if (!isBlank(firstPoint.getEp())) {
+            lines.add("关联集数：" + firstPoint.getEp().trim());
+        }
+        if (!isBlank(firstPoint.getMark())) {
+            lines.add("同地点巡礼备注：" + firstPoint.getMark().trim());
         }
         if (!isBlank(firstPoint.getOrigin())) {
             lines.add("图片来源：" + firstPoint.getOrigin());
@@ -8105,25 +9304,70 @@ public class MainActivity extends AppCompatActivity {
         if (isBlank(normalizedExpected)) {
             return 0;
         }
+        List<String> expandedExpected = expandSameLocationTerms(normalizedExpected);
         int bestScore = 0;
         for (String candidate : candidates) {
             String normalizedCandidate = normalizeLocationForMatch(candidate);
             if (isBlank(normalizedCandidate)) {
                 continue;
             }
-            int score = 0;
-            if (normalizedExpected.equals(normalizedCandidate)) {
-                score += 100;
-            }
-            if (normalizedExpected.contains(normalizedCandidate) || normalizedCandidate.contains(normalizedExpected)) {
-                score += 50;
-            }
-            score += countSharedCharacters(normalizedExpected, normalizedCandidate) * 2;
-            if (score > bestScore) {
-                bestScore = score;
+            for (String expectedTerm : expandedExpected) {
+                int score = 0;
+                if (expectedTerm.equals(normalizedCandidate)) {
+                    score += 100;
+                }
+                if (expectedTerm.length() >= 2 && normalizedCandidate.length() >= 2
+                        && (expectedTerm.contains(normalizedCandidate) || normalizedCandidate.contains(expectedTerm))) {
+                    score += 55;
+                }
+                score += countSharedCharacters(expectedTerm, normalizedCandidate) * 2;
+                if (score > bestScore) {
+                    bestScore = score;
+                }
             }
         }
         return bestScore;
+    }
+
+    private List<String> expandSameLocationTerms(String normalizedLocation) {
+        List<String> terms = new ArrayList<>();
+        terms.add(normalizedLocation);
+        String[][] aliasGroups = new String[][] {
+                {"東京国際展示場", "国際展示場", "tokyobigsight", "bigsight", "東京ビッグサイト", "ビッグサイト", "会議棟", "西展示棟", "東展示棟", "有明"},
+                {"divercity", "台場購物廣場", "台場购物广场", "独角兽高达", "ユニコーンガンダム", "gundam", "ダイバーシティ", "フェスティバル広場", "お台場", "台場"},
+                {"彩虹大橋", "rainbowbridge", "レインボーブリッジ", "レインボープロムナード", "お台場海浜公園", "自由の女神像"},
+                {"台場", "odaiba", "お台場", "デックス", "アクアシティ", "潮風公園", "ヴィーナスフォート", "有明"},
+                {"秋葉原", "akihabara", "神田明神", "ラジオ会館", "udx"},
+                {"渋谷", "shibuya", "スクランブル", "ハチ公", "センター街"},
+                {"新宿", "shinjuku", "歌舞伎町", "都庁", "須賀神社"},
+                {"鎌倉", "kamakura", "江ノ島", "江の島", "enoshima", "鎌倉高校前", "七里ヶ浜"},
+                {"晴空塔", "skytree", "スカイツリー", "押上", "ソラマチ"},
+                {"東京塔", "tokyotower", "東京タワー", "芝公園"},
+                {"浅草", "asakusa", "雷門", "仲見世"},
+                {"下北沢", "shimokitazawa", "shelter", "スターリー"},
+                {"宇治", "uji", "宇治橋", "大吉山", "平等院"},
+                {"沼津", "numazu", "内浦", "三津", "淡島"},
+                {"大洗", "oarai", "磯前神社", "まいわい市場"}
+        };
+        for (String[] group : aliasGroups) {
+            boolean matched = false;
+            for (String alias : group) {
+                String normalizedAlias = normalizeLocationForMatch(alias);
+                if (normalizedAlias.length() >= 2 && normalizedLocation.contains(normalizedAlias)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (matched) {
+                for (String alias : group) {
+                    String normalizedAlias = normalizeLocationForMatch(alias);
+                    if (!isBlank(normalizedAlias) && !terms.contains(normalizedAlias)) {
+                        terms.add(normalizedAlias);
+                    }
+                }
+            }
+        }
+        return terms;
     }
 
     private String normalizeLocationForMatch(String value) {
@@ -8131,6 +9375,31 @@ public class MainActivity extends AppCompatActivity {
             return "";
         }
         return value
+                .replace('东', '東')
+                .replace('广', '広')
+                .replace('场', '場')
+                .replace('馆', '館')
+                .replace('站', '駅')
+                .replace('桥', '橋')
+                .replace('滨', '浜')
+                .replace('园', '園')
+                .replace('栋', '棟')
+                .replace('议', '議')
+                .replace('涩', '渋')
+                .replace('泽', '沢')
+                .replace('镰', '鎌')
+                .replace('仓', '倉')
+                .replace('岛', '島')
+                .replace('叶', '葉')
+                .replace('铁', '鉄')
+                .replace('线', '線')
+                .replace('门', '門')
+                .replace('际', '際')
+                .replace('阶', '階')
+                .replace('国', '国')
+                .replace('國', '国')
+                .replace('學', '学')
+                .replace('會', '会')
                 .replaceAll("[\\s\\p{Punct}【】「」『』（）()·・、，。:：-]", "")
                 .toLowerCase(Locale.ROOT);
     }

@@ -6,9 +6,16 @@
     <path
         android:fillColor="#0E1324"
         android:pathData="M0,0H400V800H0Z" />
+    <!-- Upper-left deep cyan-violet aurora glow -->
     <path
-        android:fillColor="#265B6CFF"
-        android:pathData="M240,0H400V240C310,205 255,115 240,0Z" />
+        android:fillColor="#2638BDF8"
+        android:pathData="M0,0H210C152,85 88,150 0,198Z" />
+    <path
+        android:fillColor="#2A5B6CFF"
+        android:pathData="M230,0H400V245C305,210 250,115 230,0Z" />
+    <path
+        android:fillColor="#22FF6B9D"
+        android:pathData="M180,0H400V128C310,122 232,74 180,0Z" />
     <path
         android:fillColor="#1FF43F8E"
         android:pathData="M0,560C90,515 165,610 245,590S350,550 400,605V800H0Z" />
@@ -17,7 +24,7 @@
         android:pathData="M0,665C85,625 160,710 240,675S340,645 400,680V800H0Z" />
     <path
         android:fillColor="@android:color/transparent"
-        android:pathData="M295,0C250,95 380,150 400,225M18,756H382M18,763H382"
+        android:pathData="M295,0C250,95 380,150 400,225M-12,165C90,118 225,152 412,78M18,756H382M18,763H382"
         android:strokeWidth="1.2"
         android:strokeColor="#336C7EFF" />
     <!-- Night anime sparkles -->

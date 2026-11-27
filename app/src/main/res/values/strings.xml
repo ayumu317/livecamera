@@ -22,6 +22,16 @@
     <string name="result_location_name">现实地点名称占位</string>
     <string name="result_summary_placeholder">大模型的分析结果将显示在这里，例如镜头出现的集数、剧情上下文、巡礼站位建议，以及现场值得留意的画面细节。</string>
     <string name="label_reference_frame">动画原片参考</string>
+    <string name="scene_candidate_frame">候选点位分镜</string>
+    <string name="scene_point_frame">点位分镜</string>
+    <string name="scene_web_reference">网络参考图</string>
+    <string name="scene_frame_episode">第 %1$s 集</string>
+    <string name="scene_frame_source">来源：%1$s ↗</string>
+    <string name="scene_frame_source_unavailable">无法打开图源链接</string>
+    <string name="scene_frame_missing">当前地点暂无可对照的参考图</string>
+    <string name="scene_compare_loading">正在加载对照图片…</string>
+    <string name="scene_compare_failed">对照图片加载失败，请关闭后重试</string>
+    <string name="scene_compare_photo_missing">选择一张实拍照片后即可对照</string>
     <string name="label_ai_commentary">AI 巡礼解说</string>
     <string name="label_domestic_address">景点地址</string>
     <string name="label_domestic_intro">旅行科普介绍</string>

@@ -19,6 +19,9 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class SettingsActivity extends AppCompatActivity {
 
     private static final String PREF_DEFAULT_MODE = "default_identify_mode";
@@ -36,7 +39,11 @@ public class SettingsActivity extends AppCompatActivity {
     private static final String THEME_DARK = "dark";
 
     private SharedPreferences settings;
+    private VisionSettings visionSettings;
+    private TourInfoApiClient visionCatalogClient;
     private MaterialCardView rowDefaultMode;
+    private MaterialCardView rowVisionModel;
+    private MaterialCardView rowVisionThinking;
     private MaterialCardView rowPreviewMode;
     private MaterialCardView rowRecognitionDebug;
     private MaterialCardView rowSaveAction;
@@ -50,6 +57,7 @@ public class SettingsActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_settings);
         settings = getSharedPreferences(TourManagementBackendConfig.PREFS_NAME, MODE_PRIVATE);
+        visionSettings = new VisionSettings(this);
         applyWindowInsets();
         bindViews();
         initListeners();
@@ -69,6 +77,8 @@ public class SettingsActivity extends AppCompatActivity {
         MaterialButton btnSettingsBack = findViewById(R.id.btnSettingsBack);
         btnSettingsBack.setOnClickListener(view -> finish());
         rowDefaultMode = findViewById(R.id.rowDefaultMode);
+        rowVisionModel = findViewById(R.id.rowVisionModel);
+        rowVisionThinking = findViewById(R.id.rowVisionThinking);
         rowPreviewMode = findViewById(R.id.rowPreviewMode);
         rowRecognitionDebug = findViewById(R.id.rowRecognitionDebug);
         rowSaveAction = findViewById(R.id.rowSaveAction);
@@ -81,6 +91,8 @@ public class SettingsActivity extends AppCompatActivity {
 
     private void initListeners() {
         rowDefaultMode.setOnClickListener(view -> chooseDefaultMode());
+        rowVisionModel.setOnClickListener(view -> loadVisionModels());
+        rowVisionThinking.setOnClickListener(view -> chooseVisionThinking());
         rowPreviewMode.setOnClickListener(view -> choosePreviewMode());
         rowRecognitionDebug.setOnClickListener(view -> toggleRecognitionDebugInfo());
         rowSaveAction.setOnClickListener(view -> chooseSaveAction());
@@ -99,6 +111,10 @@ public class SettingsActivity extends AppCompatActivity {
                 getDefaultModeLabel(getDefaultModeValue()),
                 null
         );
+        bindSettingRow(rowVisionModel, R.drawable.ic_sparkles_auto, "识图模型",
+                "更改后，下一次识图或作品复匹配时生效", visionSettings.modelLabel(), null);
+        bindSettingRow(rowVisionThinking, R.drawable.ic_settings_tune, "模型深度思考",
+                "开启后通常需要更长时间，可能影响候选结果", visionThinkingLabel(), null);
         bindSettingRow(
                 rowPreviewMode,
                 R.drawable.ic_gallery_photo,
@@ -204,6 +220,83 @@ public class SettingsActivity extends AppCompatActivity {
                     Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
                 }
         );
+    }
+
+    private void loadVisionModels() {
+        if (visionCatalogClient != null) return;
+        visionCatalogClient = TourManagementBackendConfig.newClient(this);
+        bindSettingRow(rowVisionModel, R.drawable.ic_sparkles_auto, "识图模型",
+                "正在获取服务器支持的模型", "加载中…", null);
+        try {
+            visionCatalogClient.getVisionOptions(new TourInfoApiClient.ApiCallback<VisionSettings.Catalog>() {
+                @Override
+                public void onSuccess(VisionSettings.Catalog catalog) {
+                    runOnUiThread(() -> finishLoadingVisionModels(catalog));
+                }
+
+                @Override
+                public void onFailure(@NonNull Exception exception) {
+                    runOnUiThread(() -> finishLoadingVisionModels(null));
+                }
+            });
+        } catch (RuntimeException exception) {
+            finishLoadingVisionModels(null);
+        }
+    }
+
+    private void finishLoadingVisionModels(VisionSettings.Catalog catalog) {
+        visionCatalogClient = null;
+        if (isFinishing() || isDestroyed()) return;
+        refreshSettingRows();
+        List<String> labels = new ArrayList<>();
+        List<String> descriptions = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        labels.add("跟随服务器");
+        descriptions.add(catalog == null ? "模型列表暂时无法获取，可以恢复为服务器默认"
+                : "当前默认：" + valueOrDefault(catalog.default_label, "服务器默认模型"));
+        ids.add(VisionSettings.DEFAULT);
+        if (catalog != null && catalog.items != null) {
+            for (VisionSettings.Option option : catalog.items) {
+                if (option == null || option.id == null || option.id.trim().isEmpty()
+                        || option.label == null || option.label.trim().isEmpty() || ids.contains(option.id)) {
+                    continue;
+                }
+                ids.add(option.id);
+                labels.add(option.label);
+                descriptions.add(valueOrDefault(option.description, ""));
+            }
+        }
+        AppThemeStyler.showChoiceBottomSheet(this, "识图模型", "选择用于识别地点和作品的模型",
+                labels.toArray(new String[0]), descriptions.toArray(new String[0]),
+                ids.toArray(new String[0]), visionSettings.profile(), selected -> {
+                    visionSettings.setProfile(selected, labels.get(ids.indexOf(selected)));
+                    refreshSettingRows();
+                });
+    }
+
+    private void chooseVisionThinking() {
+        AppThemeStyler.showChoiceBottomSheet(this, "模型深度思考", "设置下一次识图的思考模式",
+                new String[] {"跟随服务器", "关闭", "开启"},
+                new String[] {"由服务器使用推荐配置", "优先缩短等待时间", "多分析画面线索，等待可能更长"},
+                new String[] {VisionSettings.DEFAULT, VisionSettings.DISABLED, VisionSettings.ENABLED},
+                visionSettings.thinking(), selected -> {
+                    visionSettings.setThinking(selected);
+                    refreshSettingRows();
+                });
+    }
+
+    private String visionThinkingLabel() {
+        switch (visionSettings.thinking()) {
+            case VisionSettings.ENABLED: return "开启";
+            case VisionSettings.DISABLED: return "关闭";
+            default: return "跟随服务器";
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (visionCatalogClient != null) visionCatalogClient.cancelAll();
+        super.onDestroy();
     }
 
     private void choosePreviewMode() {

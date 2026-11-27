@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
@@ -18,6 +19,80 @@ import static org.junit.Assert.*;
 /** Offline fixture; verifies grouping and name selection without sending recognition requests. */
 @RunWith(AndroidJUnit4.class)
 public class AnimeCandidatePresentationTest {
+    @Test public void automaticAnimeRouteKeepsLocationWhenTheWorkListIsEmpty() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                try {
+                    Field client = MainActivity.class.getDeclaredField("tourInfoApiClient");
+                    client.setAccessible(true);
+                    Object savedClient = client.get(activity);
+                    client.set(activity, null);
+                    try {
+                        activity.findViewById(R.id.btnModeAuto).performClick();
+                        Method generation = MainActivity.class.getDeclaredMethod("beginNewSearchGeneration");
+                        generation.setAccessible(true);
+                        Class<?> modeClass = Class.forName("com.example.livecamera.MainActivity$IdentifyMode");
+                        Method handle = MainActivity.class.getDeclaredMethod(
+                                "handleDoubaoSuccess", String.class, int.class, modeClass, String.class);
+                        handle.setAccessible(true);
+                        Object auto = java.util.Arrays.stream(modeClass.getEnumConstants())
+                                .filter(mode -> "AUTO".equals(((Enum<?>) mode).name())).findFirst().get();
+
+                        com.google.gson.JsonObject result = new com.google.gson.JsonObject();
+                        result.addProperty("is_domestic", false);
+                        result.addProperty("location_name", "镰仓高校前站");
+                        result.addProperty("description", "画面有铁路道口和站牌。");
+                        result.addProperty("reason", "境外地点，不符合国内旅行的判定条件。");
+                        com.google.gson.JsonArray works = new com.google.gson.JsonArray();
+                        works.add("灌篮高手");
+                        result.add("anime_names", works);
+                        handle.invoke(activity, result.toString(), generation.invoke(activity), auto, null);
+                        LinearLayout candidates = activity.findViewById(R.id.layoutAnimeCandidateList);
+                        assertEquals(2, candidates.getChildCount());
+                        assertEquals("自动判断 · 动漫巡礼", text(activity, R.id.chipConfidence));
+                        assertFalse(text(activity, R.id.tv_desc).contains("国内旅行"));
+
+                        result.addProperty("location_name", "大阪城音乐厅");
+                        result.addProperty("description", "招牌上写有 OSAKA-JO HALL。");
+                        result.add("anime_names", new com.google.gson.JsonArray());
+                        handle.invoke(activity, result.toString(), generation.invoke(activity), auto, null);
+                        assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutOverseasContent).getVisibility());
+                        assertEquals(View.GONE, activity.findViewById(R.id.layoutDomesticContent).getVisibility());
+                        assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutAnimeRematch).getVisibility());
+                        assertEquals("自动判断 · 动漫巡礼", text(activity, R.id.chipConfidence));
+                        assertEquals("作品待确认", text(activity, R.id.chipResultState));
+                        assertTrue(text(activity, R.id.tvLocationName).contains("大阪城音乐厅"));
+                        assertTrue(text(activity, R.id.tv_result).contains("已进入动漫巡礼"));
+                        assertFalse(text(activity, R.id.tv_result).contains("切换自动判断"));
+                        assertTrue(text(activity, R.id.tv_desc).contains("OSAKA-JO HALL"));
+                        assertFalse(text(activity, R.id.tv_desc).contains("国内旅行"));
+                        assertEquals(0, candidates.getChildCount());
+
+                        works = new com.google.gson.JsonArray();
+                        works.add("虹咲学园学园偶像同好会");
+                        works.add("LoveLive! Superstar!!");
+                        result.add("anime_names", works);
+                        result.addProperty("personal_correction_work", "虹咲学园学园偶像同好会");
+                        handle.invoke(activity, result.toString(), generation.invoke(activity), auto, "test-photo");
+                        assertEquals(3, candidates.getChildCount());
+                        assertEquals("作品候选", ((TextView) candidates.getChildAt(0)).getText().toString());
+                        LinearLayout personalCard = (LinearLayout) ((android.view.ViewGroup) candidates.getChildAt(1)).getChildAt(0);
+                        assertEquals("虹咲学园学园偶像同好会", ((TextView) personalCard.getChildAt(0)).getText().toString());
+                        assertEquals("来自你对这张照片的纠正", ((TextView) personalCard.getChildAt(1)).getText().toString());
+                    } finally {
+                        client.set(activity, savedClient);
+                    }
+                } catch (ReflectiveOperationException error) {
+                    throw new AssertionError(error);
+                }
+            });
+        }
+    }
+
+    private static String text(MainActivity activity, int id) {
+        return ((TextView) activity.findViewById(id)).getText().toString();
+    }
+
     @Test public void arbitraryStructuredWorksKeepLanguagesAcrossRouteAndRematchCopies() throws Exception {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(a -> {

@@ -79,6 +79,7 @@ dependencies {
     implementation(libs.constraintlayout)
     implementation("androidx.drawerlayout:drawerlayout:1.2.0")
     implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.work:work-runtime:2.10.5")
     implementation("com.github.bumptech.glide:glide:4.16.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

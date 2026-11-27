@@ -1,21 +1,67 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="100dp" android:height="200dp" android:viewportWidth="400" android:viewportHeight="800">
-    <path android:fillColor="#F5F8FF" android:pathData="M0,0H400V800H0Z" />
-    <path android:fillColor="#E6EBFF" android:pathData="M279,0H400V207C320,169 270,87 279,0Z" />
-    <path android:strokeColor="#CDD9F7" android:strokeWidth="1" android:fillColor="@android:color/transparent"
-        android:pathData="M318,0C271,95 391,148 400,210M331,0C284,95 404,148 413,210" />
-    <path android:fillColor="#FFFFFF" android:pathData="M273,76C265,62 280,51 294,57C299,35 329,32 337,53C354,46 370,64 362,78Z" />
-    <path android:fillColor="#DBE6FA" android:pathData="M0,631C84,567 111,633 173,610S298,551 400,610V800H0Z" />
-    <path android:fillColor="#EEF3FC" android:pathData="M0,715C70,659 147,733 218,687S334,645 400,670V800H0Z" />
-    <path android:fillColor="#D1DEF3" android:pathData="M14,743V674L40,653 66,674V743H82V698H110V743H128V653L155,636 182,653V743H197V687H224V743H254V667L281,645 309,667V743H330V693H371V743Z" />
-    <path android:strokeColor="#A6BCD9" android:strokeWidth="1.5" android:fillColor="@android:color/transparent"
-        android:pathData="M9,678L40,653 70,678M124,656L155,636 186,656M250,670L281,645 313,670M24,697h9v11h-9ZM47,697h9v11h-9ZM142,674h10v12h-10ZM163,674h10v12h-10ZM269,686h10v12h-10ZM290,686h10v12h-10ZM18,756H382M18,763H382" />
-    <path android:strokeColor="#A7BBD9" android:strokeWidth="1.5" android:strokeLineCap="round" android:fillColor="@android:color/transparent"
-        android:pathData="M32,599V582H49M350,582h17v17M367,619v17H350M49,636H32V619M272,532h12m-6,-6v12M69,541h10m-5,-5v10M354,295h10m-5,-5v10" />
-    <path android:fillColor="#BAD3DF" android:pathData="M317,558l4,-8 4,8 -4,8ZM22,385l3,-6 3,6 -3,6Z" />
-    <!-- Falling sakura petals and manga sparkles stay behind the content. -->
-    <path android:fillColor="#F5D6DF" android:pathData="M357,124Q345,108 358,109Q372,108 365,122ZM382,367Q370,356 379,351Q393,350 389,361ZM17,497Q5,485 15,481Q29,482 24,492ZM302,584Q289,574 300,568Q313,569 309,579ZM74,770Q63,757 74,753Q86,755 82,766Z" />
-    <path android:fillColor="#E7CFA0" android:pathData="M369,234l3,9 9,3 -9,3 -3,9 -3,-9 -9,-3 9,-3ZM42,562l3,7 7,3 -7,3 -3,7 -3,-7 -7,-3 7,-3Z" />
-    <path android:strokeColor="#CDD9EF" android:strokeWidth="1" android:fillColor="@android:color/transparent" android:pathData="M314,501l40,-8 9,41 -40,8ZM321,526l9,-13 10,7 6,-9 11,15M20,170l7,-3M20,182l10,1M376,427l8,4M374,438l9,-1" />
+    android:width="100dp"
+    android:height="200dp"
+    android:viewportWidth="400"
+    android:viewportHeight="800">
+    <!-- Anime sakura-sky base -->
+    <path
+        android:fillColor="#F8F5FF"
+        android:pathData="M0,0H400V800H0Z" />
+    <!-- Upper sakura & lavender aurora sweeps -->
+    <path
+        android:fillColor="#22FF6B9D"
+        android:pathData="M0,0H215C158,82 88,142 0,185Z" />
+    <path
+        android:fillColor="#1A8B5CF6"
+        android:pathData="M0,65C110,22 225,112 400,26V175C290,210 185,158 85,220C45,244 18,248 0,236Z" />
+    <path
+        android:fillColor="#E9E7FF"
+        android:pathData="M279,0H400V207C320,169 270,87 279,0Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M318,0C271,95 391,148 400,210M331,0C284,95 404,148 413,210M-15,155C95,105 225,148 415,72"
+        android:strokeWidth="1"
+        android:strokeColor="#30C084FC" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M273,76C265,62 280,51 294,57C299,35 329,32 337,53C354,46 370,64 362,78Z" />
+    <!-- Upper anime starlight & petals -->
+    <path
+        android:fillColor="#73FF6B9D"
+        android:pathData="M56,112l2.4,6 6,2.4 -6,2.4 -2.4,6 -2.4,-6 -6,-2.4 6,-2.4ZM248,48l2,5 5,2 -5,2 -2,5 -2,-5 -5,-2 5,-2Z" />
+    <path
+        android:fillColor="#DBE6FA"
+        android:pathData="M0,631C84,567 111,633 173,610S298,551 400,610V800H0Z" />
+    <path
+        android:fillColor="#EEF3FC"
+        android:pathData="M0,715C70,659 147,733 218,687S334,645 400,670V800H0Z" />
+    <path
+        android:fillColor="#D1DEF3"
+        android:pathData="M14,743V674L40,653 66,674V743H82V698H110V743H128V653L155,636 182,653V743H197V687H224V743H254V667L281,645 309,667V743H330V693H371V743Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M9,678L40,653 70,678M124,656L155,636 186,656M250,670L281,645 313,670M24,697h9v11h-9ZM47,697h9v11h-9ZM142,674h10v12h-10ZM163,674h10v12h-10ZM269,686h10v12h-10ZM290,686h10v12h-10ZM18,756H382M18,763H382"
+        android:strokeWidth="1.5"
+        android:strokeColor="#A6BCD9" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M32,599V582H49M350,582h17v17M367,619v17H350M49,636H32V619M272,532h12m-6,-6v12M69,541h10m-5,-5v10M354,295h10m-5,-5v10"
+        android:strokeWidth="1.5"
+        android:strokeColor="#A7BBD9"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#BAD3DF"
+        android:pathData="M317,558l4,-8 4,8 -4,8ZM22,385l3,-6 3,6 -3,6Z" />
+    <!-- Falling sakura petals and manga sparkles -->
+    <path
+        android:fillColor="#F5C6D8"
+        android:pathData="M357,124Q345,108 358,109Q372,108 365,122ZM382,367Q370,356 379,351Q393,350 389,361ZM17,497Q5,485 15,481Q29,482 24,492ZM302,584Q289,574 300,568Q313,569 309,579ZM74,770Q63,757 74,753Q86,755 82,766Z" />
+    <path
+        android:fillColor="#E7CFA0"
+        android:pathData="M369,234l3,9 9,3 -9,3 -3,9 -3,-9 -9,-3 9,-3ZM42,562l3,7 7,3 -7,3 -3,7 -3,-7 -7,-3 7,-3Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M314,501l40,-8 9,41 -40,8ZM321,526l9,-13 10,7 6,-9 11,15M20,170l7,-3M20,182l10,1M376,427l8,4M374,438l9,-1"
+        android:strokeWidth="1"
+        android:strokeColor="#CDD9EF" />
 </vector>
-

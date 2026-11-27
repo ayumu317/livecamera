@@ -156,7 +156,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:lineSpacingExtra="5dp"
-                        android:text="拍摄或上传现实街景、车站、神社、海边或旅行地标，多模态 AI 会自动分析画面线索，联动 Bangumi / Anitabi 数据库与地图定位完成圣地巡礼或旅行导览。"
+                        android:text="拍摄或上传现实街景、车站、神社、海边或旅行地标，系统会自动识别画面线索，匹配作品资料、原片分镜与地图位置，助你轻松完成圣地巡礼或旅行导览。"
                         android:textColor="@color/text_body"
                         android:textSize="14sp"
                         tools:ignore="HardcodedText" />

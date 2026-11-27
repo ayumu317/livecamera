@@ -157,96 +157,110 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:includeFontPadding="false"
-                    android:text="拍下现实街景与地标，AI 自动锁定次元作品与取景坐标"
+                    android:text="拍下眼前街景与地标，自动识别作品与现实取景地"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp"
                     tools:ignore="HardcodedText" />
 
-                <LinearLayout
-                    android:id="@+id/layoutIdentifyMode"
+                <FrameLayout
+                    android:id="@+id/layoutIdentifyModeShell"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
                     android:background="@drawable/bg_mode_switcher_track"
-                    android:baselineAligned="false"
-                    android:orientation="horizontal"
                     android:padding="4dp">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnModeAuto"
+                    <View
+                        android:id="@+id/viewModeSlider"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="0dp"
-                        android:minHeight="42dp"
-                        android:paddingStart="6dp"
-                        android:paddingTop="8dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="8dp"
-                        android:text="@string/home_mode_auto"
-                        android:textAllCaps="false"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold"
-                        app:backgroundTint="@color/chip_brand_background"
-                        app:cornerRadius="16dp"
-                        app:icon="@drawable/ic_sparkles_auto"
-                        app:iconGravity="textStart"
-                        app:iconPadding="4dp"
-                        app:iconSize="15dp"
-                        app:strokeWidth="0dp" />
+                        android:layout_height="match_parent"
+                        android:clickable="false"
+                        android:focusable="false"
+                        android:importantForAccessibility="no" />
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnModeAnime"
-                        android:layout_width="0dp"
+                    <LinearLayout
+                        android:id="@+id/layoutIdentifyMode"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="0dp"
-                        android:minHeight="42dp"
-                        android:paddingStart="6dp"
-                        android:paddingTop="8dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="8dp"
-                        android:text="@string/home_mode_anime"
-                        android:textAllCaps="false"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold"
-                        app:backgroundTint="@color/chip_brand_background"
-                        app:cornerRadius="16dp"
-                        app:icon="@drawable/ic_anime_aperture"
-                        app:iconGravity="textStart"
-                        app:iconPadding="4dp"
-                        app:iconSize="15dp"
-                        app:strokeWidth="0dp" />
+                        android:baselineAligned="false"
+                        android:orientation="horizontal">
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnModeDomestic"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:minWidth="0dp"
-                        android:minHeight="42dp"
-                        android:paddingStart="6dp"
-                        android:paddingTop="8dp"
-                        android:paddingEnd="6dp"
-                        android:paddingBottom="8dp"
-                        android:text="@string/home_mode_domestic"
-                        android:textAllCaps="false"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold"
-                        app:backgroundTint="@color/chip_brand_background"
-                        app:cornerRadius="16dp"
-                        app:icon="@drawable/ic_compass_domestic"
-                        app:iconGravity="textStart"
-                        app:iconPadding="4dp"
-                        app:iconSize="15dp"
-                        app:strokeWidth="0dp" />
-                </LinearLayout>
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnModeAuto"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="42dp"
+                            android:paddingStart="6dp"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="8dp"
+                            android:text="@string/home_mode_auto"
+                            android:textAllCaps="false"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@android:color/transparent"
+                            app:cornerRadius="16dp"
+                            app:icon="@drawable/ic_sparkles_auto"
+                            app:iconGravity="textStart"
+                            app:iconPadding="4dp"
+                            app:iconSize="15dp"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnModeAnime"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="42dp"
+                            android:paddingStart="6dp"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="8dp"
+                            android:text="@string/home_mode_anime"
+                            android:textAllCaps="false"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@android:color/transparent"
+                            app:cornerRadius="16dp"
+                            app:icon="@drawable/ic_anime_aperture"
+                            app:iconGravity="textStart"
+                            app:iconPadding="4dp"
+                            app:iconSize="15dp"
+                            app:strokeWidth="0dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnModeDomestic"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="42dp"
+                            android:paddingStart="6dp"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="8dp"
+                            android:text="@string/home_mode_domestic"
+                            android:textAllCaps="false"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@android:color/transparent"
+                            app:cornerRadius="16dp"
+                            app:icon="@drawable/ic_compass_domestic"
+                            app:iconGravity="textStart"
+                            app:iconPadding="4dp"
+                            app:iconSize="15dp"
+                            app:strokeWidth="0dp" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardPreview"
@@ -255,7 +269,7 @@
                     android:layout_marginTop="16dp"
                     app:cardBackgroundColor="@color/surface_primary"
                     app:cardCornerRadius="26dp"
-                    app:cardElevation="2dp"
+                    app:cardElevation="4dp"
                     app:strokeColor="@color/card_stroke"
                     app:strokeWidth="1dp">
 
@@ -293,15 +307,13 @@
                                 app:layout_constraintStart_toStartOf="parent"
                                 app:layout_constraintTop_toTopOf="parent" />
 
-                            <ImageView
+                            <com.example.livecamera.ViewfinderHudView
                                 android:id="@+id/ivViewfinderHud"
                                 android:layout_width="0dp"
                                 android:layout_height="0dp"
                                 android:clickable="false"
                                 android:focusable="false"
                                 android:importantForAccessibility="no"
-                                android:scaleType="fitXY"
-                                android:src="@drawable/bg_viewfinder_corners"
                                 app:layout_constraintBottom_toBottomOf="parent"
                                 app:layout_constraintEnd_toEndOf="parent"
                                 app:layout_constraintStart_toStartOf="parent"
@@ -311,16 +323,16 @@
                                 android:id="@+id/tvViewfinderBadge"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="16dp"
-                                android:layout_marginTop="14dp"
-                                android:background="@drawable/bg_hud_pill"
+                                android:layout_marginStart="24dp"
+                                android:layout_marginTop="20dp"
+                                android:background="@drawable/bg_hud_pill_light"
                                 android:clickable="false"
                                 android:focusable="false"
                                 android:includeFontPadding="false"
                                 android:paddingHorizontal="10dp"
                                 android:paddingVertical="5dp"
-                                android:text="✦ 圣地取景框 · 待载入"
-                                android:textColor="#F8FAFF"
+                                android:text="✦ 智能取景框 · 待载入"
+                                android:textColor="@color/text_primary"
                                 android:textSize="11sp"
                                 android:textStyle="bold"
                                 app:layout_constraintStart_toStartOf="parent"
@@ -331,7 +343,7 @@
                                 android:id="@+id/ivPreviewIllustration"
                                 android:layout_width="196dp"
                                 android:layout_height="112dp"
-                                android:layout_marginTop="34dp"
+                                android:layout_marginTop="46dp"
                                 android:importantForAccessibility="no"
                                 android:src="@drawable/illustration_journey_auto"
                                 app:layout_constraintEnd_toEndOf="parent"
@@ -808,42 +820,11 @@
                             android:paddingEnd="10dp"
                             android:paddingBottom="16dp">
 
-                            <LinearLayout
+                            <com.example.livecamera.FilmPerforationView
+                                android:id="@+id/viewFilmPerforationLeft"
                                 android:layout_width="10dp"
                                 android:layout_height="match_parent"
-                                android:gravity="center"
-                                android:orientation="vertical">
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-                            </LinearLayout>
+                                android:importantForAccessibility="no" />
 
                             <LinearLayout
                                 android:layout_width="0dp"
@@ -919,11 +900,12 @@
                                                 android:layout_height="186dp"
                                                 android:background="@color/image_placeholder"
                                                 android:contentDescription="@string/cd_reference_frame"
-                                                android:scaleType="centerCrop"
+                                                android:scaleType="fitCenter"
                                                 app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.MediumComponent"
                                                 tools:src="@android:drawable/screen_background_light_transparent" />
 
                                             <TextView
+                                                android:id="@+id/tvReferenceFrameBadge"
                                                 android:layout_width="wrap_content"
                                                 android:layout_height="wrap_content"
                                                 android:layout_gravity="top|start"
@@ -932,7 +914,7 @@
                                                 android:includeFontPadding="false"
                                                 android:paddingHorizontal="8dp"
                                                 android:paddingVertical="3dp"
-                                                android:text="ANIME SCENE · 原片"
+                                                android:text="@string/scene_point_frame"
                                                 android:textColor="#FDE68A"
                                                 android:textSize="10sp"
                                                 android:textStyle="bold"
@@ -954,6 +936,26 @@
                                                 android:textStyle="bold"
                                                 tools:ignore="HardcodedText,SmallSp" />
                                         </FrameLayout>
+
+                                        <TextView
+                                            android:id="@+id/tvReferencePointDetails"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginTop="8dp"
+                                            android:textColor="#E0F2FE"
+                                            android:textSize="13sp"
+                                            android:visibility="gone" />
+
+                                        <TextView
+                                            android:id="@+id/tvReferenceSource"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:background="?attr/selectableItemBackground"
+                                            android:gravity="center_vertical"
+                                            android:minHeight="48dp"
+                                            android:textColor="#A5F3FC"
+                                            android:textSize="12sp"
+                                            android:visibility="gone" />
 
                                         <LinearLayout
                                             android:id="@+id/layoutUserShotCompare"
@@ -1004,34 +1006,69 @@
                                     </LinearLayout>
                                 </com.google.android.material.card.MaterialCardView>
 
-                                <TextView
-                                    android:id="@+id/tvCommentaryLabel"
+                                <LinearLayout
+                                    android:id="@+id/layoutCommentaryHeader"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="14dp"
-                                    android:background="?attr/selectableItemBackground"
-                                    android:clickable="true"
-                                    android:focusable="true"
                                     android:gravity="center_vertical"
-                                    android:includeFontPadding="false"
-                                    android:minHeight="44dp"
-                                    android:text="@string/label_ai_commentary"
-                                    android:textColor="#FBBF24"
-                                    android:textSize="14.5sp"
-                                    android:textStyle="bold" />
+                                    android:orientation="horizontal">
 
-                                <TextView
-                                    android:id="@+id/tv_result"
+                                    <TextView
+                                        android:id="@+id/tvCommentaryLabel"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:background="?attr/selectableItemBackground"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:gravity="center_vertical"
+                                        android:includeFontPadding="false"
+                                        android:minHeight="44dp"
+                                        android:text="@string/label_ai_commentary"
+                                        android:textColor="#FBBF24"
+                                        android:textSize="14.5sp"
+                                        android:textStyle="bold" />
+
+                                    <ImageView
+                                        android:id="@+id/ivCommentaryChevron"
+                                        android:layout_width="20dp"
+                                        android:layout_height="20dp"
+                                        android:layout_marginStart="6dp"
+                                        android:importantForAccessibility="no"
+                                        android:src="@drawable/ic_chevron_down"
+                                        app:tint="#FBBF24" />
+                                </LinearLayout>
+
+                                <FrameLayout
+                                    android:id="@+id/layoutCommentaryTextContainer"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:layout_marginTop="6dp"
-                                    android:breakStrategy="high_quality"
-                                    android:hyphenationFrequency="normal"
-                                    android:lineSpacingExtra="6dp"
-                                    android:text="@string/result_summary_placeholder"
-                                    android:textColor="#E2E8F8"
-                                    android:textSize="14.5sp"
-                                    tools:text="AI 解说占位" />
+                                    android:layout_marginTop="4dp">
+
+                                    <TextView
+                                        android:id="@+id/tv_result"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:breakStrategy="high_quality"
+                                        android:hyphenationFrequency="normal"
+                                        android:lineSpacingExtra="6dp"
+                                        android:text="@string/result_summary_placeholder"
+                                        android:textColor="#E2E8F8"
+                                        android:textSize="14.5sp"
+                                        tools:text="AI 解说占位" />
+
+                                    <View
+                                        android:id="@+id/viewCommentaryFadeMask"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="26dp"
+                                        android:layout_gravity="bottom"
+                                        android:background="@drawable/bg_commentary_fade_mask"
+                                        android:clickable="false"
+                                        android:focusable="false"
+                                        android:importantForAccessibility="no"
+                                        android:visibility="gone" />
+                                </FrameLayout>
 
                                 <TextView
                                     android:id="@+id/tv_desc"
@@ -1046,42 +1083,11 @@
                                     tools:text="补充信息" />
                             </LinearLayout>
 
-                            <LinearLayout
+                            <com.example.livecamera.FilmPerforationView
+                                android:id="@+id/viewFilmPerforationRight"
                                 android:layout_width="10dp"
                                 android:layout_height="match_parent"
-                                android:gravity="center"
-                                android:orientation="vertical">
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-
-                                <View
-                                    android:layout_width="7dp"
-                                    android:layout_height="11dp"
-                                    android:layout_marginVertical="5dp"
-                                    android:background="@drawable/bg_overseas_perforation" />
-                            </LinearLayout>
+                                android:importantForAccessibility="no" />
                         </LinearLayout>
 
                         <LinearLayout
@@ -1090,142 +1096,208 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="14dp"
                             android:background="@drawable/bg_work_info_card"
-                            android:orientation="vertical"
-                            android:padding="16dp"
+                            android:gravity="top"
+                            android:orientation="horizontal"
+                            android:padding="14dp"
                             android:visibility="gone">
-
-                            <TextView
-                                android:id="@+id/tvWorkInfoTitle"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:includeFontPadding="false"
-                                android:text="✦ 番剧档案 · Bangumi"
-                                android:textColor="@color/brand_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold"
-                                tools:ignore="HardcodedText" />
 
                             <com.google.android.material.imageview.ShapeableImageView
                                 android:id="@+id/iv_work_cover"
-                                android:layout_width="match_parent"
-                                android:layout_height="200dp"
-                                android:layout_marginTop="10dp"
+                                android:layout_width="86dp"
+                                android:layout_height="120dp"
+                                android:layout_marginEnd="14dp"
                                 android:background="@color/image_placeholder"
                                 android:contentDescription="作品图片"
-                                android:scaleType="fitCenter"
+                                android:scaleType="centerCrop"
                                 android:visibility="gone"
                                 app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.MediumComponent"
                                 tools:ignore="HardcodedText"
                                 tools:src="@android:drawable/screen_background_light_transparent" />
 
-                            <TextView
-                                android:id="@+id/tvWorkInfo"
-                                android:layout_width="match_parent"
+                            <LinearLayout
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
-                                android:breakStrategy="high_quality"
-                                android:includeFontPadding="false"
-                                android:lineSpacingExtra="5dp"
-                                android:textColor="@color/text_body"
-                                android:textSize="14sp"
-                                tools:text="中文名：LoveLive! 虹咲学园学园偶像同好会" />
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvWorkInfoTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:includeFontPadding="false"
+                                    android:text="✦ 作品档案"
+                                    android:textColor="@color/brand_primary"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold"
+                                    tools:ignore="HardcodedText" />
+
+                                <TextView
+                                    android:id="@+id/tvWorkInfo"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:breakStrategy="high_quality"
+                                    android:includeFontPadding="false"
+                                    android:lineSpacingExtra="4dp"
+                                    android:textColor="@color/text_body"
+                                    android:textSize="13.5sp"
+                                    tools:text="中文名：LoveLive! 虹咲学园学园偶像同好会" />
+                            </LinearLayout>
                         </LinearLayout>
 
-                        <LinearLayout
+                        <FrameLayout
                             android:id="@+id/layoutDomesticContent"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="16dp"
                             android:background="@drawable/bg_domestic_postcard"
                             android:elevation="2dp"
-                            android:orientation="vertical"
-                            android:padding="18dp"
                             android:visibility="gone">
 
-                            <TextView
-                                android:id="@+id/tvDomesticBadge"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:background="@drawable/bg_domestic_badge"
-                                android:gravity="center"
-                                android:includeFontPadding="false"
-                                android:paddingStart="12dp"
-                                android:paddingTop="5dp"
-                                android:paddingEnd="12dp"
-                                android:paddingBottom="5dp"
-                                android:text="国内旅行"
-                                android:textColor="#4F8A66"
-                                android:textSize="12sp"
-                                android:textStyle="bold"
-                                tools:ignore="HardcodedText" />
+                            <ImageView
+                                android:id="@+id/ivDomesticPostmark"
+                                android:layout_width="96dp"
+                                android:layout_height="96dp"
+                                android:layout_gravity="top|end"
+                                android:layout_marginTop="6dp"
+                                android:layout_marginEnd="6dp"
+                                android:alpha="0.22"
+                                android:clickable="false"
+                                android:focusable="false"
+                                android:importantForAccessibility="no"
+                                android:rotation="-14"
+                                android:src="@drawable/ic_travel_postmark_stamp" />
 
-                            <TextView
-                                android:id="@+id/tvDomesticPanelTitle"
+                            <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="12dp"
-                                android:includeFontPadding="false"
-                                android:text="旅行目的地导览"
-                                android:textColor="#315A42"
-                                android:textSize="19sp"
-                                android:textStyle="bold"
-                                tools:ignore="HardcodedText" />
+                                android:orientation="vertical"
+                                android:padding="18dp">
 
-                            <TextView
-                                android:id="@+id/tvDomesticAddressLabel"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="14dp"
-                                android:includeFontPadding="false"
-                                android:text="@string/label_domestic_address"
-                                android:textColor="@color/text_primary"
-                                android:textSize="15sp"
-                                android:textStyle="bold" />
+                                <TextView
+                                    android:id="@+id/tvDomesticBadge"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:background="@drawable/bg_domestic_badge"
+                                    android:gravity="center"
+                                    android:includeFontPadding="false"
+                                    android:paddingStart="12dp"
+                                    android:paddingTop="5dp"
+                                    android:paddingEnd="12dp"
+                                    android:paddingBottom="5dp"
+                                    android:text="国内旅行"
+                                    android:textColor="#4F8A66"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold"
+                                    tools:ignore="HardcodedText" />
 
-                            <TextView
-                                android:id="@+id/tvDomesticAddress"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="8dp"
-                                android:breakStrategy="high_quality"
-                                android:drawableStart="@drawable/ic_map_pin"
-                                android:drawablePadding="8dp"
-                                android:drawableTint="#4F8A66"
-                                android:gravity="center_vertical"
-                                android:lineSpacingExtra="4dp"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="14sp"
-                                tools:text="北京市东城区景山前街4号" />
+                                <TextView
+                                    android:id="@+id/tvDomesticPanelTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="12dp"
+                                    android:includeFontPadding="false"
+                                    android:text="旅行目的地导览"
+                                    android:textColor="#315A42"
+                                    android:textSize="19sp"
+                                    android:textStyle="bold"
+                                    tools:ignore="HardcodedText" />
 
-                            <View
-                                android:layout_width="match_parent"
-                                android:layout_height="1dp"
-                                android:layout_marginTop="14dp"
-                                android:background="#EFE5D8" />
+                                <TextView
+                                    android:id="@+id/tvDomesticAddressLabel"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="14dp"
+                                    android:includeFontPadding="false"
+                                    android:text="@string/label_domestic_address"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
 
-                            <TextView
-                                android:id="@+id/tvDomesticIntroLabel"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="14dp"
-                                android:includeFontPadding="false"
-                                android:text="@string/label_domestic_intro"
-                                android:textColor="@color/text_primary"
-                                android:textSize="15sp"
-                                android:textStyle="bold" />
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
 
-                            <TextView
-                                android:id="@+id/tvDomesticIntro"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="10dp"
-                                android:breakStrategy="high_quality"
-                                android:hyphenationFrequency="normal"
-                                android:lineSpacingExtra="6dp"
-                                android:textColor="@color/text_body"
-                                android:textSize="14.5sp"
-                                tools:text="景点科普导览内容" />
-                        </LinearLayout>
+                                    <TextView
+                                        android:id="@+id/tvDomesticAddress"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:breakStrategy="high_quality"
+                                        android:drawableStart="@drawable/ic_map_pin"
+                                        android:drawablePadding="8dp"
+                                        android:drawableTint="#4F8A66"
+                                        android:gravity="center_vertical"
+                                        android:lineSpacingExtra="4dp"
+                                        android:textColor="@color/text_secondary"
+                                        android:textSize="14sp"
+                                        tools:text="北京市东城区景山前街4号" />
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btnCopyDomesticAddress"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="8dp"
+                                        android:insetTop="0dp"
+                                        android:insetBottom="0dp"
+                                        android:minWidth="0dp"
+                                        android:minHeight="32dp"
+                                        android:paddingStart="10dp"
+                                        android:paddingTop="5dp"
+                                        android:paddingEnd="10dp"
+                                        android:paddingBottom="5dp"
+                                        android:text="复制地址"
+                                        android:textAllCaps="false"
+                                        android:textColor="#35684A"
+                                        android:textSize="11.5sp"
+                                        android:textStyle="bold"
+                                        app:backgroundTint="#EAF6EE"
+                                        app:cornerRadius="12dp"
+                                        app:icon="@drawable/ic_copy_address"
+                                        app:iconGravity="textStart"
+                                        app:iconPadding="4dp"
+                                        app:iconSize="13dp"
+                                        app:iconTint="#35684A"
+                                        app:strokeColor="#C6E2CF"
+                                        app:strokeWidth="1dp"
+                                        tools:ignore="HardcodedText" />
+                                </LinearLayout>
+
+                                <View
+                                    android:layout_width="match_parent"
+                                    android:layout_height="2dp"
+                                    android:layout_marginTop="14dp"
+                                    android:background="@drawable/bg_domestic_dashed_divider"
+                                    android:importantForAccessibility="no"
+                                    android:layerType="software" />
+
+                                <TextView
+                                    android:id="@+id/tvDomesticIntroLabel"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="14dp"
+                                    android:includeFontPadding="false"
+                                    android:text="@string/label_domestic_intro"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="15sp"
+                                    android:textStyle="bold" />
+
+                                <TextView
+                                    android:id="@+id/tvDomesticIntro"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:breakStrategy="high_quality"
+                                    android:hyphenationFrequency="normal"
+                                    android:lineSpacingExtra="6dp"
+                                    android:textColor="@color/text_body"
+                                    android:textSize="14.5sp"
+                                    tools:text="景点科普导览内容" />
+                            </LinearLayout>
+                        </FrameLayout>
 
                         <LinearLayout
                             android:id="@+id/layoutBackendCost"
@@ -1284,70 +1356,138 @@
                             android:layout_marginTop="18dp"
                             android:background="@drawable/bg_rematch_panel"
                             android:orientation="vertical"
-                            android:padding="16dp"
+                            android:paddingStart="14dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="14dp"
+                            android:paddingBottom="10dp"
                             android:visibility="gone">
 
-                            <TextView
-                                android:id="@+id/tvManualAnimeHint"
+                            <LinearLayout
+                                android:id="@+id/rowAnimeRematchToggle"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:includeFontPadding="false"
-                                android:text="✦ 手动指定作品或地点线索"
-                                android:textColor="@color/text_primary"
-                                android:textSize="15sp"
-                                android:textStyle="bold"
-                                tools:ignore="HardcodedText" />
+                                android:background="?attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center_vertical"
+                                android:minHeight="40dp"
+                                android:orientation="horizontal">
 
-                            <TextView
-                                android:id="@+id/tvManualAnimeDescription"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="6dp"
-                                android:includeFontPadding="false"
-                                android:lineSpacingExtra="3dp"
-                                android:text="若 AI 初判有误，输入准确作品名或地点线索后重新匹配。"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12.5sp"
-                                tools:ignore="HardcodedText" />
+                                <TextView
+                                    android:id="@+id/tvManualAnimeHint"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:includeFontPadding="false"
+                                    android:text="没找到想要的作品？点此手动重匹配"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold"
+                                    tools:ignore="HardcodedText" />
+
+                                <ImageView
+                                    android:id="@+id/ivAnimeRematchChevron"
+                                    android:layout_width="20dp"
+                                    android:layout_height="20dp"
+                                    android:layout_marginStart="8dp"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_chevron_down"
+                                    app:tint="@color/brand_primary" />
+                            </LinearLayout>
 
                             <LinearLayout
+                                android:id="@+id/layoutAnimeRematchBody"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="12dp"
-                                android:orientation="vertical">
+                                android:orientation="vertical"
+                                android:paddingTop="8dp"
+                                android:paddingBottom="4dp"
+                                android:visibility="gone">
 
-                                <EditText
-                                    android:id="@+id/etManualAnimeName"
+                                <TextView
+                                    android:id="@+id/tvManualAnimeDescription"
                                     android:layout_width="match_parent"
-                                    android:layout_height="48dp"
-                                    android:background="@drawable/bg_account_field"
-                                    android:hint="输入准确作品名（推荐）"
-                                    android:imeOptions="actionNext"
-                                    android:inputType="text"
-                                    android:maxLines="1"
-                                    android:paddingStart="14dp"
-                                    android:paddingEnd="14dp"
-                                    android:textColor="@color/text_primary"
-                                    android:textColorHint="@color/text_secondary"
-                                    android:textSize="14sp"
+                                    android:layout_height="wrap_content"
+                                    android:includeFontPadding="false"
+                                    android:lineSpacingExtra="3dp"
+                                    android:text="若初判有误，输入准确作品名或地点线索后重新匹配。"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="12.5sp"
                                     tools:ignore="HardcodedText" />
 
-                                <EditText
-                                    android:id="@+id/etManualLocationName"
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipQuickFillDetectedWork"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="8dp"
+                                    android:text="填入当前初判名"
+                                    android:textColor="@color/brand_primary"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold"
+                                    android:visibility="gone"
+                                    app:chipBackgroundColor="@color/chip_brand_background"
+                                    app:chipCornerRadius="12dp"
+                                    app:chipMinHeight="32dp"
+                                    app:chipStrokeColor="@color/card_stroke"
+                                    app:chipStrokeWidth="1dp"
+                                    app:ensureMinTouchTargetSize="false"
+                                    tools:ignore="HardcodedText" />
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/tilManualAnimeName"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
                                     android:layout_width="match_parent"
-                                    android:layout_height="48dp"
+                                    android:layout_height="wrap_content"
                                     android:layout_marginTop="10dp"
-                                    android:background="@drawable/bg_account_field"
+                                    android:hint="输入准确作品名（推荐）"
+                                    app:boxBackgroundColor="@color/surface_primary"
+                                    app:boxCornerRadiusBottomEnd="14dp"
+                                    app:boxCornerRadiusBottomStart="14dp"
+                                    app:boxCornerRadiusTopEnd="14dp"
+                                    app:boxCornerRadiusTopStart="14dp"
+                                    app:boxStrokeColor="@color/brand_primary"
+                                    app:endIconMode="clear_text"
+                                    app:endIconTint="@color/text_secondary"
+                                    tools:ignore="HardcodedText">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/etManualAnimeName"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:imeOptions="actionNext"
+                                        android:inputType="text"
+                                        android:maxLines="1"
+                                        android:textColor="@color/text_primary"
+                                        android:textSize="14sp" />
+                                </com.google.android.material.textfield.TextInputLayout>
+
+                                <com.google.android.material.textfield.TextInputLayout
+                                    android:id="@+id/tilManualLocationName"
+                                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
                                     android:hint="补充地点线索 / 车站 / 城市（可选）"
-                                    android:imeOptions="actionSearch"
-                                    android:inputType="text"
-                                    android:maxLines="1"
-                                    android:paddingStart="14dp"
-                                    android:paddingEnd="14dp"
-                                    android:textColor="@color/text_primary"
-                                    android:textColorHint="@color/text_secondary"
-                                    android:textSize="14sp"
-                                    tools:ignore="HardcodedText" />
+                                    app:boxBackgroundColor="@color/surface_primary"
+                                    app:boxCornerRadiusBottomEnd="14dp"
+                                    app:boxCornerRadiusBottomStart="14dp"
+                                    app:boxCornerRadiusTopEnd="14dp"
+                                    app:boxCornerRadiusTopStart="14dp"
+                                    app:boxStrokeColor="@color/brand_primary"
+                                    app:endIconMode="clear_text"
+                                    app:endIconTint="@color/text_secondary"
+                                    tools:ignore="HardcodedText">
+
+                                    <com.google.android.material.textfield.TextInputEditText
+                                        android:id="@+id/etManualLocationName"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:imeOptions="actionSearch"
+                                        android:inputType="text"
+                                        android:maxLines="1"
+                                        android:textColor="@color/text_primary"
+                                        android:textSize="14sp" />
+                                </com.google.android.material.textfield.TextInputLayout>
 
                                 <com.google.android.material.button.MaterialButton
                                     android:id="@+id/btnSearchManualAnime"

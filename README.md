@@ -77,6 +77,12 @@ Focuses on Chinese landmarks, city icons, architecture, and natural scenery. Thi
 - Bangumi API
 - SerpApi fallback
 
+## Bangumi catalog updates
+
+The app checks for a catalog on first launch and about every 30 days thereafter. It downloads newer snapshots and replaces its local copy after verification. Live lookups remain the primary source. Once an app version with this feature is installed, catalog updates are independent of APK releases. [Catalog downloads](https://github.com/ayumu317/livecamera/releases/tag/bangumi-catalog)
+
+The publisher checks the official archive on the first of each month. Run `py -3 scripts/sync_bangumi_archive.py --publish` from the Android project to synchronize and publish a verified snapshot. Subject data comes from Bangumi Wiki contributors under the CC BY-SA terms stated by Bangumi. [Bangumi Archive](https://github.com/bangumi/Archive) · [Bangumi copyright notice](https://bgm.tv/about/copyright)
+
 <p align="center">
   <b>English</b> · <a href="README.zh-CN.md">中文文档</a>
 </p>

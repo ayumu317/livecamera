@@ -16,7 +16,10 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
@@ -30,7 +33,25 @@ import okhttp3.ResponseBody;
 public class AnitabiApiClient {
 
     private static final String TAG = "AnitabiApiClient";
+    private static final String PUBLIC_ANITABI_API_BASE = "https://api.anitabi.cn";
+    private static final long CACHE_TTL_MS = TimeUnit.HOURS.toMillis(6);
+    private static final Map<Integer, CachedEntry<BangumiLiteResponse>> LITE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, CachedEntry<List<PointDetail>>> POINTS_CACHE = new ConcurrentHashMap<>();
     private static final int MIN_BANGUMI_SEARCH_SCORE = 20;
+
+    private static final class CachedEntry<T> {
+        final T data;
+        final long savedAt;
+
+        CachedEntry(T data) {
+            this.data = data;
+            this.savedAt = System.currentTimeMillis();
+        }
+
+        boolean isFresh() {
+            return System.currentTimeMillis() - savedAt < CACHE_TTL_MS;
+        }
+    }
     private static final Pattern LABEL_PREFIX_PATTERN =
             Pattern.compile("^(动漫名称|动画名称|作品名称|番剧名称)\\s*[：:]\\s*");
 
@@ -38,17 +59,24 @@ public class AnitabiApiClient {
     private final Gson gson;
     @Nullable
     private final SitesApiSupport sitesApiSupport;
+    @Nullable
+    private final BangumiCatalog catalog;
 
     public AnitabiApiClient() {
         this((SitesApiSupport) null);
     }
 
     public AnitabiApiClient(@NonNull Context context) {
-        this(new SitesApiSupport(context));
+        this(new SitesApiSupport(context), new BangumiCatalog(context));
     }
 
     AnitabiApiClient(@Nullable SitesApiSupport sitesApiSupport) {
+        this(sitesApiSupport, null);
+    }
+
+    AnitabiApiClient(@Nullable SitesApiSupport sitesApiSupport, @Nullable BangumiCatalog catalog) {
         this.sitesApiSupport = sitesApiSupport;
+        this.catalog = catalog;
         this.okHttpClient = new OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
@@ -71,6 +99,11 @@ public class AnitabiApiClient {
             callback.onFailure(new IllegalArgumentException("subjectId 必须大于 0"));
             return;
         }
+        CachedEntry<BangumiLiteResponse> cached = LITE_CACHE.get(subjectId);
+        if (cached != null && cached.isFresh() && cached.data != null) {
+            callback.onSuccess(cached.data);
+            return;
+        }
 
         HttpUrl url = buildSitesUrl(
                 "api/app/metadata/anitabi/" + subjectId + "/lite",
@@ -84,20 +117,25 @@ public class AnitabiApiClient {
                 .get()
                 .build();
 
-        executeRequest(request, BangumiLiteResponse.class, new ResponseParser<BangumiLiteResponse>() {
-            @Override
-            public BangumiLiteResponse parse(String responseBody) throws Exception {
-                BangumiLiteResponse response = gson.fromJson(responseBody, BangumiLiteResponse.class);
-                if (response == null) {
-                    throw new IOException("Anitabi 返回的作品轻量信息为空");
-                }
-                if (parseIntSafely(response.getId()) <= 0
-                        || (isBlank(response.getCn()) && isBlank(response.getTitle()))) {
-                    throw new IOException("Anitabi 返回的作品轻量信息缺少关键字段");
-                }
-                return response;
+        ResponseParser<BangumiLiteResponse> parser = responseBody -> {
+            BangumiLiteResponse response = gson.fromJson(responseBody, BangumiLiteResponse.class);
+            if (response == null) {
+                throw new IOException("Anitabi 返回的作品轻量信息为空");
             }
-        }, callback);
+            if (parseIntSafely(response.getId()) <= 0
+                    || (isBlank(response.getCn()) && isBlank(response.getTitle()))) {
+                throw new IOException("Anitabi 返回的作品轻量信息缺少关键字段");
+            }
+            LITE_CACHE.put(subjectId, new CachedEntry<>(response));
+            return response;
+        };
+
+        executeRequest(request, BangumiLiteResponse.class, parser, withPublicAnitabiFallback(
+                callback,
+                PUBLIC_ANITABI_API_BASE + "/bangumi/" + subjectId + "/lite",
+                BangumiLiteResponse.class,
+                parser
+        ));
     }
 
     public void getPointsDetail(int subjectId, boolean haveImage, ApiCallback<List<PointDetail>> callback) {
@@ -106,6 +144,12 @@ public class AnitabiApiClient {
         }
         if (subjectId <= 0) {
             callback.onFailure(new IllegalArgumentException("subjectId 必须大于 0"));
+            return;
+        }
+        String cacheKey = subjectId + ":" + haveImage;
+        CachedEntry<List<PointDetail>> cached = POINTS_CACHE.get(cacheKey);
+        if (cached != null && cached.isFresh() && cached.data != null && !cached.data.isEmpty()) {
+            callback.onSuccess(cached.data);
             return;
         }
 
@@ -125,16 +169,23 @@ public class AnitabiApiClient {
                 .build();
 
         Type responseType = new TypeToken<List<PointDetail>>() {}.getType();
-        executeRequest(request, responseType, new ResponseParser<List<PointDetail>>() {
-            @Override
-            public List<PointDetail> parse(String responseBody) throws Exception {
-                List<PointDetail> pointDetails = gson.fromJson(responseBody, responseType);
-                if (pointDetails == null || pointDetails.isEmpty()) {
-                    throw new IOException("Anitabi 未返回地标详情");
-                }
-                return pointDetails;
+        ResponseParser<List<PointDetail>> parser = responseBody -> {
+            List<PointDetail> pointDetails = gson.fromJson(responseBody, responseType);
+            if (pointDetails == null || pointDetails.isEmpty()) {
+                throw new IOException("Anitabi 未返回地标详情");
             }
-        }, callback);
+            POINTS_CACHE.put(cacheKey, new CachedEntry<>(pointDetails));
+            return pointDetails;
+        };
+
+        String publicUrl = PUBLIC_ANITABI_API_BASE + "/bangumi/" + subjectId + "/points/detail"
+                + (haveImage ? "?haveImage=true" : "");
+        executeRequest(request, responseType, parser, withPublicAnitabiFallback(
+                callback,
+                publicUrl,
+                responseType,
+                parser
+        ));
     }
 
     public void getBangumiSubjectInfo(int subjectId, ApiCallback<BangumiSubjectInfo> callback) {
@@ -167,7 +218,7 @@ public class AnitabiApiClient {
                 }
                 return response;
             }
-        }, callback);
+        }, withCatalogFallback(callback, () -> catalog.findSubject(subjectId)));
     }
 
     public void searchSubjectIdByName(String keyword, ApiCallback<Integer> callback) {
@@ -253,16 +304,121 @@ public class AnitabiApiClient {
             @Override
             public Integer parse(String responseBody) throws Exception {
                 BangumiV0SearchResponse response = gson.fromJson(responseBody, BangumiV0SearchResponse.class);
-                if (response == null || response.getData() == null || response.getData().isEmpty()) {
+                if (response == null || response.getData() == null) {
                     throw new IOException("Bangumi v0 未找到对应 subjectId");
                 }
                 Integer subjectId = findBestBangumiSubjectId(response.getData(), normalizedKeyword);
                 if (subjectId == null || subjectId <= 0) {
-                    throw new IOException("Bangumi v0 未找到可用 subjectId");
+                    throw new BangumiNoMatchException();
                 }
                 return subjectId;
             }
-        }, callback);
+        }, withCatalogFallback(callback, () -> catalog.findSubjectId(normalizedKeyword)));
+    }
+
+    private <T> ApiCallback<T> withCatalogFallback(ApiCallback<T> callback, Supplier<T> lookup) {
+        if (catalog == null) {
+            return callback;
+        }
+        return new ApiCallback<T>() {
+            @Override
+            public void onSuccess(T data) {
+                callback.onSuccess(data);
+            }
+
+            @Override
+            public void onFailure(Exception e) {
+                if (!(e instanceof BangumiNoMatchException) && isTemporaryFailure(e)) {
+                    T data = lookup.get();
+                    if (data != null) {
+                        callback.onSuccess(data);
+                        return;
+                    }
+                }
+                callback.onFailure(e);
+            }
+        };
+    }
+
+    private <T> ApiCallback<T> withPublicAnitabiFallback(
+            ApiCallback<T> callback,
+            String publicUrl,
+            Type type,
+            ResponseParser<T> parser
+    ) {
+        if (sitesApiSupport == null || isBlank(publicUrl)) {
+            return callback;
+        }
+        return new ApiCallback<T>() {
+            @Override
+            public void onSuccess(T data) {
+                callback.onSuccess(data);
+            }
+
+            @Override
+            public void onFailure(Exception e) {
+                if (!shouldFallbackToPublicAnitabi(e)) {
+                    callback.onFailure(e);
+                    return;
+                }
+                HttpUrl parsedUrl = HttpUrl.parse(publicUrl);
+                if (parsedUrl == null) {
+                    callback.onFailure(e);
+                    return;
+                }
+                Log.w(TAG, "Sites Anitabi gateway unavailable (" + safeMessage(e, "unknown")
+                        + "), falling back to public Anitabi API: " + publicUrl);
+                Request fallbackRequest = new Request.Builder()
+                        .url(parsedUrl)
+                        .header("Accept", "application/json")
+                        .get()
+                        .build();
+                executeRequest(fallbackRequest, type, parser, callback);
+            }
+        };
+    }
+
+    private static boolean shouldFallbackToPublicAnitabi(Exception error) {
+        if (error instanceof HttpFailure) {
+            int status = ((HttpFailure) error).status;
+            return status == 502 || status == 503 || status == 504;
+        }
+        return false;
+    }
+
+    @Nullable
+    static String pointServiceNotice(Exception error) {
+        if (!(error instanceof HttpFailure)) return null;
+        int status = ((HttpFailure) error).status;
+        if (status == 429) return "巡礼点位查询较忙，已保留当前识别结果。";
+        if (status == 403 || (status == 502 && error.getMessage() != null
+                && error.getMessage().contains("Anitabi HTTP 403"))) {
+            return "巡礼点位服务暂时无法访问，已保留当前识别结果。";
+        }
+        return null;
+    }
+
+    private static boolean isTemporaryFailure(Exception error) {
+        if (error instanceof HttpFailure) {
+            int status = ((HttpFailure) error).status;
+            return status == 429 || status >= 500;
+        }
+        return error instanceof IOException;
+    }
+
+    private static final class BangumiNoMatchException extends IOException {
+        BangumiNoMatchException() {
+            super("Bangumi v0 未找到可用 subjectId");
+        }
+    }
+
+    private static final class HttpFailure extends IOException {
+        private final int status;
+
+        HttpFailure(int status, String message) {
+            super(message);
+            this.status = status;
+        }
     }
 
     public static String getHighResImageUrl(String originUrl) {
@@ -288,29 +444,26 @@ public class AnitabiApiClient {
             }
 
             @Override
-            public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException {
-                try (ResponseBody responseBody = response.body()) {
+            public void onResponse(@NonNull Call call, @NonNull Response response) {
+                T data;
+                try (Response received = response) {
+                    ResponseBody responseBody = received.body();
                     String body = responseBody != null ? responseBody.string() : "";
                     if (!response.isSuccessful()) {
-                        callback.onFailure(new IOException(buildHttpErrorMessage(response.code(), body)));
-                        return;
+                        throw new HttpFailure(response.code(), buildHttpErrorMessage(response.code(), body));
                     }
                     if (body.trim().isEmpty()) {
-                        callback.onFailure(new IOException("接口返回为空"));
-                        return;
+                        throw new IOException("接口返回为空");
                     }
-
-                    try {
-                        T data = parser.parse(SitesApiSupport.unwrapData(body));
-                        if (data == null) {
-                            callback.onFailure(new IOException("接口解析结果为空"));
-                            return;
-                        }
-                        callback.onSuccess(data);
-                    } catch (Exception e) {
-                        callback.onFailure(asException(type, e));
+                    data = parser.parse(SitesApiSupport.unwrapData(body));
+                    if (data == null) {
+                        throw new IOException("接口解析结果为空");
                     }
+                } catch (Exception e) {
+                    callback.onFailure(asException(type, e));
+                    return;
                 }
+                callback.onSuccess(data);
             }
         });
     }
@@ -806,6 +959,17 @@ public class AnitabiApiClient {
         @SerializedName("images")
         private BangumiImageInfo images;
 
+        public BangumiSubjectInfo() {
+        }
+
+        BangumiSubjectInfo(String name, String nameCn, String summary, String date, String platform) {
+            this.name = name;
+            this.nameCn = nameCn;
+            this.summary = summary;
+            this.date = date;
+            this.platform = platform;
+        }
+
         public String getName() {
             return name;
         }
@@ -890,6 +1054,9 @@ public class AnitabiApiClient {
         @SerializedName("s")
         private String s;
 
+        @SerializedName("mark")
+        private String mark;
+
         @SerializedName("geo")
         private List<String> geo;
 
@@ -948,6 +1115,14 @@ public class AnitabiApiClient {
         public void setGeo(List<String> geo) {
             this.geo = geo;
         }
+
+        public String getMark() {
+            return mark;
+        }
+
+        public void setMark(String mark) {
+            this.mark = mark;
+        }
     }
 
     public static class PointDetail {
@@ -957,6 +1132,9 @@ public class AnitabiApiClient {
         @SerializedName("name")
         private String name;
 
+        @SerializedName("cn")
+        private String cn;
+
         @SerializedName("image")
         private String image;
 
@@ -965,6 +1143,9 @@ public class AnitabiApiClient {
 
         @SerializedName("s")
         private String s;
+
+        @SerializedName("mark")
+        private String mark;
 
         @SerializedName("geo")
         private List<String> geo;
@@ -1037,6 +1218,22 @@ public class AnitabiApiClient {
 
         public void setOriginURL(String originURL) {
             this.originURL = originURL;
+        }
+
+        public String getCn() {
+            return cn;
+        }
+
+        public void setCn(String cn) {
+            this.cn = cn;
+        }
+
+        public String getMark() {
+            return mark;
+        }
+
+        public void setMark(String mark) {
+            this.mark = mark;
         }
     }
 

@@ -105,6 +105,7 @@
   - `app/src/main/res/layout/dialog_scene_compare.xml`
   - `app/src/main/res/layout/item_pilgrim_grid.xml`
 - **新增视图 ID**：`tvReferenceCompareHint`、`tvStampCelebration`、`tvDiaryWorkStats`、`btnDiaryLayoutToggle`、`btnDetailShareCard`。
+- **文案去工具化润色（2026-11-27）**：移除首页动漫模式副标题、结果页 `tvWorkInfoTitle`（「✦ 作品档案」）与巡礼指南欢迎卡介绍中面向用户露出的 `Bangumi` / `Anitabi` 等底层数据源名称，统一为更自然的产品语言（内部缓存优先级状态逻辑未改动）。
 
 ---
 
@@ -205,3 +206,111 @@
    - `adb install -r -t` 保留本地数据安装 `app-debug.apk` 与 `app-debug-androidTest.apk` 成功；
    - 运行 6 组 8 项离线表现层测试（`GlassScanPresentationTest`、`PreviewPresentationTest`、`ResultPresentationTest`、`AnimeCandidatePresentationTest`、`AccountSettingsPresentationTest`、`DiaryPresentationTest`）-> **`OK (8 tests)` 全部通过（0 失败）**；
    - **真机发现并修复的问题**：首轮在真机执行 `ResultPresentationTest` 时发现 `syncSecondaryActionSpacing()` 将 `layoutResultSecondaryActions` 设为 `GONE` 会导致外部直接设置 `btnNavigateSpot.setVisibility(View.VISIBLE)` 时按钮无法完成布局；已移除容器隐藏逻辑并将 `layout_marginTop="8dp"` 下沉至按钮自身，复测 8/8 全绿并通过真机截图确认排版无裁切、无遮挡。
+
+---
+
+## 六、2026-11-27 持续视觉富化（Phase 1：首页液态玻璃质感、流体模式滑块与抽屉通行证）
+
+在保留全部 Codex 未提交改动（`BangumiCatalog*`、`VisionSettings`、`TourInfoApiClient` 等）且零后端改动的前提下，完成了四阶段持续优化路线图的 **Phase 1**：
+
+1. **天际极光背景与液态玻璃顶栏**：
+   - 更新 `bg_journey_page.xml`、`bg_journey_anime.xml`、`bg_journey_domestic.xml`、`bg_journey_dark.xml`，在上半区补齐淡靛蓝/樱粉/青绿极光晕染、透视云弧与星光点缀，消除首屏上部大面积纯白感；
+   - `btnDrawerMenu` 与 `btn_diary` 升级为多层液态玻璃质感（半透底 + 顶部高光镜面边 + 主题折射描边）。
+2. **模式切换流体滑块 + 模式情绪色串联**：
+   - `activity_main.xml` 将 `layoutIdentifyMode` 包裹进 `layoutIdentifyModeShell` 玻璃凹槽，并新增底层平滑移动胶囊 `viewModeSlider`（`translationX` 220ms 缓动 + 选中回弹；大字体竖排模式自动降级隐藏滑块）；
+   - 切换“智能识别 / 动漫巡礼 / 国内旅行”时，滑块渐变、取景角标、品牌副标、空态 HUD 标牌文案与主 CTA 极光渐变实时联动模式色（蓝紫 / 樱粉 / 青绿）。
+3. **等比取景 HUD 与空态呼吸感**：
+   - 新增 `ViewfinderHudView.java` 替换原 `ImageView`（保留相同 ID `R.id.ivViewfinderHud`），以纯自绘方式输出永不拉伸的四角取景框、中心准星，并在空态叠加淡径向光晕与三分法构图线；
+   - `tvViewfinderBadge` 空态改用浅色液态玻璃标牌（`bg_hud_pill_light.xml` + 动态渐变描边），载图后自动切为深色磨砂 `bg_hud_pill`；空态插画与标牌增加轻量呼吸动效（载图与 `onDestroy` 时自动停止）。
+4. **操作按钮主次权重与极光液态主 CTA**：
+   - 拉开 `btn_camera`（高光白玻璃卡）与 `btn_gallery`（轻透浅底磨砂）视觉主次；
+   - `btn_identify` 改用 `StateListDrawable + RippleDrawable` 极光渐变液态按钮（顶部镜面高光 + 启用态阴影 + 禁用态自动切换）。
+5. **抽屉“巡礼手帐通行证”横版头图**：
+   - 新增横向专属底图 `bg_drawer_passport.xml` / `bg_drawer_passport_dark.xml` 与相机通行证徽章 `ic_drawer_passport_emblem.xml`，更新 `drawer_header.xml` 替换原先被裁切的竖屏底图与重复首页插画。
+6. **真机回归与密钥扫描**：
+   - 物理真机 `PJZ110` 上 6 组 9 项 UI 表现层测试（含 Codex 新增的 `automaticAnimeRouteKeepsLocationWhenTheWorkListIsEmpty`）全部 **`OK (9 tests)`** 通过，并通过真机多模式截图核验间距与排版。
+
+---
+
+## 七、2026-11-27 协同修复：补全 Codex 新增 Anitabi 点位对比在高置信度/选定作品路径中的遗漏
+
+真机实测（如《虹咲学园学园偶像同好会》东京台场彩虹大桥 80% 置信度路径）发现 Codex 新增的 `SceneReference` 点位分镜对比卡片未显示，经逐行核查定位并修复了 3 处衔接缺口：
+
+1. **核心缺口（`MainActivity.java`：`selectAnimeCandidateAsCurrentResult` -> `applyWorkInfoToCurrentResult`）**：
+   - 用户点击“选定此作品”或“使用此作品匹配”后命中 `hasReliableAnimeLocation(parsedResult)` 会直接进入 `selectAnimeCandidateAsCurrentResult(...)`，该路径此前先隐藏 `cardReferenceFrame`，再调用 `requestWorkInfoForCurrentResult`（仅拉取 Bangumi 作品资料），**从未触发 Anitabi 点位接口，也未调用 `showSceneReference(...)`**。
+   - **修复**：在 `applyWorkInfoToCurrentResult` 获取有效 `subjectId > 0` 且 `currentSceneReference == null` 时，新增 `requestAnitabiSceneReferenceForSelectedWork(...)`，自动请求 `anitabiApiClient.getPointsDetail(subjectId, true, ...)`（失败回退 `getBangumiLite(subjectId)`），按 `buildSortedSpotCandidates` 排序选出最匹配的有图点位调用 `showSceneReference(bestScene)`，同时装填折叠态的 `layoutSpotCandidateList` 并启用 `btnNextOption`（`"查看其他候选(5)"`）方便用户切换其他点位分镜；全过程继续严守“绝不拿作品封面替代点位分镜”原则。
+2. **点位图 URL 兼容扩展（`SceneReference.java`）**：
+   - `pointImage(...)` 此前仅放行 3 段路径 `image.anitabi.cn/points/{digits}/{file}`，会过滤掉 Anitabi 上常见的用户投稿点位图 `image.anitabi.cn/user/...`；已扩展支持 `/points/...` 与 `/user/...` 两类点位图（仍严格拒绝 `/bangumi/...` 作品封面），并将默认跳转图源统一为 `https://www.anitabi.cn/map?bangumiId={id}`。
+3. **候选扫描与 Lite 回退补齐（`MainActivity.java`）**：
+   - `renderSpotCandidates` 放宽为遍历全部已排序候选（避免前 5 个点位无图时错过后续有图点位）；`findLiteSceneReference` 在中/日文地名未直接命中关键词时回退为首个有图的 `LitePoint`。
+4. **验证结果**：
+   - 新增单元测试 `app/src/test/java/com/example/livecamera/SceneReferenceTest.java`；
+   - `:app:assembleDebug`、`:app:testDebugUnitTest`、`scripts\scan-secrets.ps1` 全绿；
+   - 真机 `PJZ110` 装机后运行含 Codex 新增 `SceneReferencePresentationTest` 在内的 **7 组 10 项 UI 表现层测试** -> **`OK (10 tests)`** 全部通过。
+5. **真机直连探测发现的上游服务端阻塞与客户端 502 公开兜底 + 同地点匹配升级**：
+   - 真机实测《虹咲学园》（`subjectId=296659`）已成功命中 `applyWorkInfoToCurrentResult` 并发起点位请求，但 `https://api.xunli.work/api/app/metadata/anitabi/296659/points?have_image=true` 与 `/lite` 均返回 **`HTTP 502: Anitabi HTTP 403`**（公开接口 `https://api.anitabi.cn/bangumi/296659/points/detail?haveImage=true` 可正常返回 `200` 及 196 个带图点位）。
+   - **经用户明确确认后已落地客户端缓解与同地点增强**：
+     - `AnitabiApiClient.java`：新增 6 小时内存缓存（避免重复高频请求上游），仍优先走 Sites 网关；仅当网关返回 `502/503/504` 时自动兜底请求公开只读 `https://api.anitabi.cn/bangumi/{id}/points/detail` 与 `/lite`（保留 `new AnitabiApiClient()` 无 Context 直接报错契约）；为 `PointDetail` / `LitePoint` 补齐 `cn` 与 `mark` 备注字段。
+     - `SceneReference.java`：透传 `note`（`mark`）与中/日合并地名。
+     - `MainActivity.java`：`requestBangumiLite` 失败后仍继续请求 `points/detail` 不再直接放弃；升级 `scoreLocationMatch` / `normalizeLocationForMatch` 支持简繁日汉字归一、中英日巡礼地标同义词组（如 `东京国际展示场` / `Tokyo Big Sight` ↔ `東京ビッグサイト` / `会議棟` / `有明`，`DiverCity` / `彩虹大桥` / `台场` 等）与照片 EXIF GPS 距离加权（350m 内 +120）；`sceneDetails` 与 `buildResultText` 兼容非纯数字集数（如 `S2-02`、`第09話「仲間でライバル」`）及 `mark` 备注，并通过 `appendSameLocationClueToCommentary` 把同地点参考分镜线索融合进 AI 巡礼解说，候选点位上限扩至 8 个。
+   - 后续 Codex 仍建议修复 `api.xunli.work` 服务端访问 `api.anitabi.cn` 返回 `403` 的根因，修复后客户端会自动优先走网关。
+
+---
+
+## 八、2026-11-27 持续视觉富化（Phase 2：120Hz 零分配动效、全屏对照台精修与结果流卡片仪式感）
+
+在完整保留 Codex 全部未提交改动（`BangumiCatalog*`、`VisionSettings`、`TourInfoApiClient`、`SceneReference`、`AnitabiApiClient` 等）且不修改后端 API / Room 契约的前提下，完成了持续视觉富化路线图的 **Phase 2**，涵盖零分配 120Hz 扫描与微交互动效、全屏同框对照台打磨以及结果卡片/候选列表视觉仪式感升级。
+
+### 1. 文件变更清单（Phase 2）
+
+**新增文件（6 个）：**
+- `app/src/main/java/com/example/livecamera/FilmPerforationView.java`（自适应高度的 35mm 电影胶片齿孔自绘视图，零 `onDraw` 堆分配）
+- `app/src/main/res/drawable/bg_commentary_fade_mask.xml`（折叠态 AI 解说底部渐隐遮罩）
+- `app/src/main/res/drawable/ic_chevron_down.xml`（解说展开 / 手动重匹配折叠面板旋转箭头）
+- `app/src/main/res/drawable/bg_domestic_dashed_divider.xml`（国内明信片虚线穿孔分隔线）
+- `app/src/main/res/drawable/ic_travel_postmark_stamp.xml`（国内明信片右上角斜向旅行邮戳水印矢量图）
+- `app/src/main/res/drawable/ic_copy_address.xml`（景点地址一键复制图标）
+
+**修改文件（6 个）：**
+- `app/src/main/java/com/example/livecamera/GlassScanOverlayView.java`
+- `app/src/main/java/com/example/livecamera/UiMotionHelper.java`
+- `app/src/main/java/com/example/livecamera/SceneCompareView.java`
+- `app/src/main/res/layout/dialog_scene_compare.xml`
+- `app/src/main/res/layout/activity_main.xml`
+- `app/src/main/java/com/example/livecamera/MainActivity.java`
+
+### 2. 核心设计与行为改动
+
+1. **120Hz 零分配液态玻璃扫描层与全局微交互辅助（Part A）**：
+   - `GlassScanOverlayView.java`：将全部 `RectF` 与 `LinearGradient` / `RadialGradient` 创建移出 `onDraw()`，统一在 `onSizeChanged()` / `setAccentColors()` 预构建缓存，帧绘制阶段仅通过预分配 `Matrix` + `Shader.setLocalMatrix(...)` 平移旋转，实现 120Hz 零堆分配；保留同步立即隐藏的 `stopGlassAnimation()`，新增 `stopGlassAnimationSmooth(@Nullable Runnable)` 在真实识别结果/错误回包时执行 `220ms` 淡出微扩散收尾，`startGlassAnimation()` 自动取消挂起的退场动画并复位缩放与透明度。
+   - `UiMotionHelper.java`：新增 `staggerFadeSlideIn(stepDelayMs, views...)`（仅对可见子块执行 `14dp -> 0` + `alpha 0 -> 1` 阶梯入场，`ValueAnimator.areAnimatorsEnabled()` 关闭时自动直达终态）、`shakeError(view)`（`340ms` 阻尼水平轻抖 + 拒绝触感）与 `flashAmberBorder(view)`（`MaterialCardView` 琥珀色 `#F59E0B` `>= 2dp` 描边提示 `650ms` 后安全恢复原样，兼容重复触发与 detach 清理）。
+2. **全屏拉帘 / 透明叠图对照台精修（Part B）**：
+   - `SceneCompareView.java`：完整保留全部既有公开/包级方法及等比 `frameRect` 构图逻辑；将分割线发光渐变与手柄外晕改为预分配 Shader + `Matrix.setLocalMatrix(...)` 零分配绘制；新增 `playIntroCurtainDemo()`（双图就绪后播放 `550ms` `0.50 -> 0.34 -> 0.50` 拉帘引导演示，首次触摸/切换模式/detach 立即取消）；拉帘手柄按下时平滑放大（`20dp -> 24dp`）并点亮青色外发光光晕；拉帘靠近边缘（`< 0.16` / `> 0.84`）自动渐隐左右角标避免遮挡；透明叠图模式新增画布内横向拖拽直接调节透明度并同步回调底部滑块；模式切换新增 `180ms` 交叉淡入淡出（同步更新 `compareMode` 保证 `getCompareMode()` 即时返回新状态）。
+   - `dialog_scene_compare.xml`：重构为通透深色毛玻璃顶栏（`layoutCompareHeader`）+ 底栏（`layoutCompareDock`）+ 青色高光发丝分隔线（`viewCompareHeaderDivider` / `viewCompareDockDivider`）与胶囊分段模式槽，保留全部既有视图 ID 与无障碍/测试文案契约。
+3. **结果卡仪式感、双栏番剧档案、国内明信片与可折叠重匹配（Part C）**：
+   - **平滑退场与错误反馈（`MainActivity.java`）**：保留单参同步 `updateLoadingState(boolean)` 以兼容 `GlassScanPresentationTest`，新增 `updateLoadingState(boolean, boolean smoothExit)` 在真实异步回包链路调用平滑退场；`renderError` 联动 `shakeError(cardResult)` 与 `flashAmberBorder(cardResult)`。
+   - **结果揭幕、解说展开与自适应胶片齿孔**：新结果渲染调用 `staggerFadeSlideIn(45L, ...)`；`tvCommentaryLabel` 点击切换 `tv_result` 行数（`3 <-> Integer.MAX_VALUE`）并包裹 `TransitionManager(ChangeBounds + Fade, 220ms)`，联动 `ivCommentaryChevron` `0° <-> 180°` 旋转与折叠态底部 `viewCommentaryFadeMask` 渐隐遮罩；将 `layoutOverseasContent` 左右固定 5 孔替换为随卡片高度动态平铺的 `FilmPerforationView`。
+   - **双栏作品档案与国内旅行明信片**：`layoutWorkInfo` 升级为左侧 `86dp x 120dp` 圆角 `centerCrop` `iv_work_cover`（Glide `200ms` crossfade，无封面时隐藏无灰边）+ 右侧标题/摘要双栏布局；`layoutDomesticContent` 引入虚线穿孔分隔线、右上角非交互斜向旅行邮戳水印（`ivDomesticPostmark`）与地址旁紧凑 `复制地址` 按钮（`btnCopyDomesticAddress`，写入剪贴板 + `UiMotionHelper.confirm` + `"已复制地址"` Toast）。
+   - **候选卡片序号徽章与折叠重匹配**：候选卡接入 `attachSpringPress`、拉开主次按钮对比度并在卡片右上角挂载 `01`/`02` 序号胶囊；`layoutAnimeRematch` 默认折叠收起于 `rowAnimeRematchToggle`（`"没找到想要的作品？点此手动重匹配"` + 旋转箭头）下，展开后提供 `TextInputLayout`（`clear_text` 清除图标）及 `"填入当前初判名"` 快捷芯片（`chipQuickFillDetectedWork`）。
+   - **全屏对照入口与首开引导**：为 `tvReferenceCompareHint` 增加温和呼吸提示，弹窗加载完双图后自动调用 `playIntroCurtainDemo()` 并双向同步 `seekCompareControl`。
+
+### 3. 验证与真机视觉 QA 结果
+
+1. **密钥扫描**：`scripts\scan-secrets.ps1 -Mode WorkingTree` -> `[secret-scan] OK: no obvious secrets found in WorkingTree.`
+2. **构建与单元测试**：`.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest --console=plain` -> **`BUILD SUCCESSFUL`**
+3. **真机全量仪器化 UI 回归（物理真机 `PJZ110` / `3B158T00KSY00000`，`adb install -r -t` 保留本地数据）**：
+   - 执行全部 7 组 10 项测试（`PreviewPresentationTest`、`GlassScanPresentationTest`、`ResultPresentationTest`、`AnimeCandidatePresentationTest`、`SceneReferencePresentationTest`、`DiaryPresentationTest`、`AccountSettingsPresentationTest`）-> **`OK (10 tests)`**（耗时 `26.953s`，0 失败）。
+4. **真机截图视觉 QA 复核**：
+   - `glass-scanning.png`：液态玻璃扫描层、光晕扫光、激光扫描带与悬浮阶段胶囊清晰通透，无裁切与重影；
+   - `result-anime.png`：自适应胶片齿孔左右对齐、折叠解说渐隐遮罩与旋转箭头自然、作品档案卡无灰色侧边；
+   - `result-domestic.png`：明信片虚线分隔、右上角邮戳水印与「复制地址」胶囊按钮排布均衡；
+   - `candidate-aliases.png`：候选卡右上角 `01` 序号胶囊清晰无裁切、不遮挡双语单选文本，主次按钮层级明确。
+
+### 4. Phase 2 新增保护的测试与协作契约
+
+后续迭代（含 Codex 协同开发）请持续遵守以下不变量：
+- `GlassScanPresentationTest`：单参 `MainActivity.updateLoadingState(boolean)` 及 `GlassScanOverlayView.stopGlassAnimation()` 必须保持同步立即设为 `View.GONE`，平滑退场仅走双参 `updateLoadingState(false, true)` / `stopGlassAnimationSmooth(...)`。
+- `ResultPresentationTest`：`cardResult` 必须保持 `NestedScrollView -> LinearLayout -> MaterialCardView` 两级父子链；`tvCommentaryLabel` 点击继续精确切换 `tv_result.maxLines`（`3` 与 `Integer.MAX_VALUE`）。
+- `AnimeCandidatePresentationTest`：每张候选 `MaterialCardView` 的 `getChildAt(0)` 必须保持为内容 `LinearLayout`（其 `getChildAt(0)` 为多别名 `RadioGroup`，末尾按钮保持 `"使用此作品匹配"`）；`01`/`02` 序号徽章必须作为 `MaterialCardView` 的第二个子视图叠加。
+- `SceneReferencePresentationTest`：严禁使用作品封面替代点位分镜；`dialog_scene_compare.xml` 保留全部既有视图 ID 与 `"参考图透明度"` 滑块标签文案。
+- 密钥扫描兼容性：Java/XML 代码中避免声明字面量名为 `token` 的局部变量，防止触发 `scripts/scan-secrets.ps1` 误报。
