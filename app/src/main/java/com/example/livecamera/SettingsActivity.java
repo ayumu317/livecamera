@@ -57,6 +57,7 @@ public class SettingsActivity extends AppCompatActivity {
     private View rowColorTheme;
     private View dividerManagementBackend;
     private View rowManagementBackend;
+    private View rowAgentSettings;
     private View rowFeatureGuide;
     private boolean updatingDebugSwitch;
 
@@ -128,7 +129,14 @@ public class SettingsActivity extends AppCompatActivity {
         int backendVisibility = BuildConfig.DEBUG ? View.VISIBLE : View.GONE;
         dividerManagementBackend.setVisibility(backendVisibility);
         rowManagementBackend.setVisibility(backendVisibility);
+        rowAgentSettings = findViewById(R.id.rowAgentSettings);
         rowFeatureGuide = findViewById(R.id.rowFeatureGuide);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshSettingRows();
     }
 
     private void initListeners() {
@@ -155,6 +163,10 @@ public class SettingsActivity extends AppCompatActivity {
         rowSaveAction.setOnClickListener(view -> chooseSaveAction());
         rowColorTheme.setOnClickListener(view -> chooseColorTheme());
         rowManagementBackend.setOnClickListener(view -> openManagementBackendDialog());
+        if (rowAgentSettings != null) {
+            rowAgentSettings.setOnClickListener(view ->
+                    startActivity(new Intent(this, AgentSettingsActivity.class)));
+        }
         rowFeatureGuide.setOnClickListener(view -> startActivity(new Intent(this, FeatureGuideActivity.class)));
     }
 
@@ -228,6 +240,20 @@ public class SettingsActivity extends AppCompatActivity {
                 "在结果页展示匹配来源与候选排序详情",
                 isRecognitionDebugEnabled()
         );
+        if (rowAgentSettings != null) {
+            AgentModelSettings agentSettings = new AgentModelSettings(this);
+            AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
+            bindSettingRow(
+                    rowAgentSettings,
+                    R.drawable.ic_agent_compass,
+                    "巡礼助手设置",
+                    "独立管理对话模型、上下文上限、推理滑块与自定义第三方模型",
+                    ep.displayLabel + " · " + agentSettings.getContextWindowDisplayLabel(),
+                    "新",
+                    null,
+                    false
+            );
+        }
         bindSettingRow(
                 rowFeatureGuide,
                 R.drawable.ic_info_spark,

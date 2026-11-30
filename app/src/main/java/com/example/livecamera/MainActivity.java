@@ -491,16 +491,80 @@ public class MainActivity extends AppCompatActivity {
         initViewState();
         initListeners();
         restoreState(savedInstanceState);
+        handleAgentTakeoverIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAgentTakeoverIntent(intent);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (appSettings != null && refreshSettingsOnResume) {
+        boolean settingsChangedByAgent = AppAgentBridge.consumeSettingsDirty();
+        if (appSettings != null && (refreshSettingsOnResume || settingsChangedByAgent)) {
             refreshSettingsOnResume = false;
             loadAppSettings();
             applyAppSettingsToUi();
         }
+        syncAgentHomeRuntimeState();
+    }
+
+    private void handleAgentTakeoverIntent(@Nullable Intent intent) {
+        if (intent == null) return;
+        String action = intent.getStringExtra(AppAgentBridge.EXTRA_AGENT_ACTION);
+        if (isBlank(action)) return;
+        intent.removeExtra(AppAgentBridge.EXTRA_AGENT_ACTION);
+        if (AppAgentBridge.ACTION_OPEN_CAMERA.equals(action)) {
+            recognitionUiHandler.postDelayed(this::openCamera, 180L);
+        } else if (AppAgentBridge.ACTION_OPEN_GALLERY.equals(action)) {
+            recognitionUiHandler.postDelayed(() -> galleryLauncher.launch("image/*"), 180L);
+        } else if (AppAgentBridge.ACTION_SWITCH_MODE.equals(action)) {
+            String modeRaw = intent.getStringExtra(AppAgentBridge.EXTRA_AGENT_IDENTIFY_MODE);
+            intent.removeExtra(AppAgentBridge.EXTRA_AGENT_IDENTIFY_MODE);
+            IdentifyMode targetMode = readIdentifyModeSetting(modeRaw);
+            setIdentifyMode(targetMode);
+            showToast("巡礼助手已切换至「" + getIdentifyModeLabel(targetMode) + "」");
+        } else if (AppAgentBridge.ACTION_START_MATCH.equals(action)) {
+            recognitionUiHandler.postDelayed(this::startIdentifyFlow, 180L);
+        }
+    }
+
+    private void syncAgentHomeRuntimeState() {
+        String animeName = chooseFirstNonBlank(confirmedAnimeName, currentAnimeName);
+        String placeName = chooseFirstNonBlank(
+                currentNavigationTarget != null ? currentNavigationTarget.displayName : null,
+                confirmedSpotName,
+                confirmedLocationName,
+                lastParsedResult != null ? lastParsedResult.locationName : null,
+                currentLocation
+        );
+        String address = chooseFirstNonBlank(
+                currentNavigationTarget != null ? currentNavigationTarget.address : null,
+                currentLocation
+        );
+        Double lat = null;
+        Double lng = null;
+        if (currentNavigationTarget != null && currentNavigationTarget.hasCoordinates()) {
+            lat = currentNavigationTarget.latitude;
+            lng = currentNavigationTarget.longitude;
+        } else if (currentDeviceLocation != null && currentDeviceLocation.hasCoordinates()) {
+            lat = currentDeviceLocation.latitude;
+            lng = currentDeviceLocation.longitude;
+        }
+        int subjectId = lastAnitabiReferenceSubjectId > 0 ? lastAnitabiReferenceSubjectId : 0;
+        AppAgentBridge.updateHomeRuntimeState(new AppAgentBridge.RuntimeHomeState(
+                animeName,
+                subjectId,
+                placeName,
+                address,
+                lat,
+                lng,
+                selectedImageUri != null
+        ));
     }
 
     @Override
@@ -578,6 +642,30 @@ public class MainActivity extends AppCompatActivity {
         btnStartMatch = findViewById(R.id.btn_identify);
         btnDrawerMenu = findOptionalViewByName("btnDrawerMenu");
         btnDiary = findOptionalViewByName("btn_diary");
+        View btnAgentView = findOptionalViewByName("btn_agent");
+        if (btnAgentView != null) {
+            UiMotionHelper.attachSpringPress(btnAgentView);
+            btnAgentView.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openAgentAssistant(false, "", "");
+            });
+        }
+        View btnAskNearby = findOptionalViewByName("btnResultAskNearby");
+        if (btnAskNearby != null) {
+            UiMotionHelper.attachSpringPress(btnAskNearby);
+            btnAskNearby.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openAgentAssistant(true, "帮我查一下当前位置附近同作品还可以顺便打卡的机位", "nearby_spots");
+            });
+        }
+        View btnPlanRoute = findOptionalViewByName("btnResultPlanRoute");
+        if (btnPlanRoute != null) {
+            UiMotionHelper.attachSpringPress(btnPlanRoute);
+            btnPlanRoute.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openAgentAssistant(true, "把当前机位和附近顺路点位排成一份半日巡礼路线提案", "plan_route");
+            });
+        }
         btnModeAnime = findViewById(R.id.btnModeAnime);
         btnModeDomestic = findViewById(R.id.btnModeDomestic);
         btnModeAuto = findViewById(R.id.btnModeAuto);
@@ -704,6 +792,8 @@ public class MainActivity extends AppCompatActivity {
                     setIdentifyMode(IdentifyMode.ANIME);
                 } else if (itemId == R.id.nav_mode_domestic) {
                     setIdentifyMode(IdentifyMode.DOMESTIC);
+                } else if (itemId == R.id.nav_agent) {
+                    openAgentAssistant(false, "", "");
                 } else if (itemId == R.id.nav_diary) {
                     openPilgrimDiary();
                 } else if (itemId == R.id.nav_pick_image) {
@@ -1371,6 +1461,68 @@ public class MainActivity extends AppCompatActivity {
             intent.putExtra(TravelPlanActivity.EXTRA_PLACE_LONGITUDE, currentNavigationTarget.longitude);
         }
         startActivity(intent);
+    }
+
+    private void openAgentAssistant(
+            boolean asSheet,
+            @NonNull String initialPrompt,
+            @NonNull String initialIntent
+    ) {
+        String animeName = chooseFirstNonBlank(
+                confirmedAnimeName,
+                currentAnimeName
+        );
+        String placeName = chooseFirstNonBlank(
+                currentNavigationTarget != null ? currentNavigationTarget.displayName : null,
+                confirmedSpotName,
+                confirmedLocationName,
+                lastParsedResult != null ? lastParsedResult.locationName : null,
+                currentLocation
+        );
+        String address = chooseFirstNonBlank(
+                currentNavigationTarget != null ? currentNavigationTarget.address : null,
+                currentLocation
+        );
+        Double lat = null;
+        Double lng = null;
+        if (currentNavigationTarget != null && currentNavigationTarget.hasCoordinates()) {
+            lat = currentNavigationTarget.latitude;
+            lng = currentNavigationTarget.longitude;
+        } else if (currentDeviceLocation != null && currentDeviceLocation.hasCoordinates()) {
+            lat = currentDeviceLocation.latitude;
+            lng = currentDeviceLocation.longitude;
+        }
+        int subjectId = lastAnitabiReferenceSubjectId > 0 ? lastAnitabiReferenceSubjectId : 0;
+        if (subjectId <= 0 && currentSpotCandidateBangumiLiteResponse != null) {
+            try {
+                String liteId = currentSpotCandidateBangumiLiteResponse.getId();
+                if (liteId != null && !liteId.trim().isEmpty()) {
+                    subjectId = Integer.parseInt(liteId.trim());
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        syncAgentHomeRuntimeState();
+        TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
+                asSheet ? "home_result" : "home",
+                animeName,
+                subjectId,
+                placeName,
+                address,
+                lat,
+                lng,
+                0,
+                "",
+                null,
+                null,
+                initialPrompt,
+                initialIntent
+        );
+        if (asSheet) {
+            AgentAssistantSheet.show(this, snapshot);
+        } else {
+            AgentAssistantActivity.launch(this, snapshot);
+        }
     }
 
     private void openSettingsMenu() {

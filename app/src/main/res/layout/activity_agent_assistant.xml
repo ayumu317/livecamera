@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/mainAgentAssistant"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_journey_page"
+    tools:context=".AgentAssistantActivity">
+
+    <FrameLayout
+        android:id="@+id/layoutAgentHeaderWrap"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <include
+            android:id="@+id/layoutAgentHeader"
+            layout="@layout/view_secondary_glass_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAgentTopSettings"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="14dp"
+            android:layout_marginBottom="13dp"
+            android:contentDescription="打开巡礼助手设置"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="38dp"
+            android:minHeight="38dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            app:backgroundTint="@color/glass_button_background"
+            app:cornerRadius="19dp"
+            app:elevation="0dp"
+            app:icon="@drawable/ic_settings_tune"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="18dp"
+            app:iconTint="@color/brand_primary"
+            app:rippleColor="@color/glass_button_ripple"
+            app:strokeColor="@color/card_stroke"
+            app:strokeWidth="1dp" />
+    </FrameLayout>
+
+    <include
+        android:id="@+id/layoutAgentWorkspace"
+        layout="@layout/view_agent_workspace"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutAgentHeaderWrap" />
+
+</androidx.constraintlayout.widget.ConstraintLayout>

@@ -25,6 +25,11 @@
     <item android:title="手帐与管理">
         <menu>
             <item
+                android:id="@+id/nav_agent"
+                android:icon="@drawable/ic_agent_compass"
+                android:title="巡礼助手" />
+
+            <item
                 android:id="@+id/nav_diary"
                 android:icon="@drawable/ic_diary_book"
                 android:title="巡礼日记" />

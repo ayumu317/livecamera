@@ -29,6 +29,15 @@
         </provider>
 
         <activity
+            android:name=".AgentAssistantActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".AgentSettingsActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".FeatureGuideActivity"
             android:exported="false" />
 

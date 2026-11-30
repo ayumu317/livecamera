@@ -205,6 +205,14 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         layoutDiaryFilterChips = findViewById(R.id.layoutDiaryFilterChips);
         btnExportDiary = findViewById(R.id.btnExportDiary);
         btnDiaryLayoutToggle = findViewById(R.id.btnDiaryLayoutToggle);
+        MaterialButton btnDiaryAgent = findViewById(R.id.btnDiaryAgentSummary);
+        if (btnDiaryAgent != null) {
+            UiMotionHelper.attachSpringPress(btnDiaryAgent);
+            btnDiaryAgent.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openAgentForDiarySummary();
+            });
+        }
         btnDiaryClearSearch = findViewById(R.id.btnDiaryClearSearch);
         btnDiaryEmptyAction = findViewById(R.id.btnDiaryEmptyAction);
         tvDiaryCount = findViewById(R.id.tvDiaryCount);
@@ -219,6 +227,41 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         scrollDiaryContent = findViewById(R.id.scrollDiaryContent);
         layoutDiaryRecords = findViewById(R.id.layoutDiaryRecords);
         updateHeaderBadge();
+    }
+
+    private void openAgentForDiarySummary() {
+        List<TourAgentModels.AgentDiaryDigest> digests = new ArrayList<>();
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        int limit = Math.min(12, currentRecords.size());
+        for (int i = 0; i < limit; i++) {
+            PilgrimRecord rec = currentRecords.get(i);
+            if (rec == null) continue;
+            String dateStr = rec.timestamp > 0 ? fmt.format(new java.util.Date(rec.timestamp)) : "";
+            String desc = rec.description == null ? "" : rec.description.trim();
+            if (desc.length() > 140) desc = desc.substring(0, 140);
+            digests.add(new TourAgentModels.AgentDiaryDigest(
+                    rec.animeName,
+                    rec.locationName,
+                    dateStr,
+                    desc
+            ));
+        }
+        TourAgentModels.AgentContextSnapshot ctx = new TourAgentModels.AgentContextSnapshot(
+                "diary",
+                "",
+                0,
+                "",
+                "",
+                null,
+                null,
+                0,
+                "",
+                null,
+                digests,
+                "帮我总结这些巡礼手帐足迹，并给出下次顺路补拍建议",
+                "summarize_diary"
+        );
+        AgentAssistantSheet.show(this, ctx);
     }
 
     private void updateHeaderBadge() {

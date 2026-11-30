@@ -1,0 +1,1763 @@
+package com.example.livecamera;
+
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.LinearInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.widget.NestedScrollView;
+
+import com.bumptech.glide.Glide;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Shared controller rendering the built-in pilgrimage navigator Agent workspace inside both
+ * the 75%-height contextual BottomSheet and the full-screen AgentAssistantActivity.
+ */
+public final class AgentAssistantController {
+
+    public interface HostCallbacks {
+        void onPendingCountChanged(int pendingProposals);
+
+        void onOpenTravelPlans();
+
+        void onRequestClose();
+    }
+
+    private final AppCompatActivity activity;
+    private final View rootView;
+    private final HostCallbacks hostCallbacks;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final TourAgentApiClient apiClient;
+    private final TourAuthSession authSession;
+    private final AgentModelSettings modelSettings;
+
+    private final List<TourAgentModels.AgentChatMessage> messages = new ArrayList<>();
+    private final List<TourAgentModels.AgentCard> activeProposals = new ArrayList<>();
+
+    private TourAgentModels.AgentContextSnapshot currentContext;
+    @Nullable private AppAgentBridge.LiveAppTelemetry liveTelemetry;
+    private String compressedSummary = "";
+    private int foldedTurnCount = 0;
+    private int compressionCount = 0;
+    private boolean isCompacting = false;
+    private String sessionId = "";
+    private boolean isRequestRunning = false;
+    private boolean destroyed = false;
+
+    private final View layoutContextBar;
+    private final TextView tvContextText;
+    private final View btnClearContext;
+    @Nullable private final TextView tvBridgeChip;
+    @Nullable private final View layoutContextStats;
+    @Nullable private final TextView tvContextMeterText;
+    @Nullable private final ProgressBar pbContextProgress;
+    @Nullable private final TextView btnCompactContext;
+    private final NestedScrollView scrollMessages;
+    private final View cardWelcome;
+    private final LinearLayout layoutFeed;
+    private final View layoutThinkingPill;
+    private final ImageView ivThinkingSparkle;
+    private final TextView tvThinkingStage;
+    private final EditText etInput;
+    private final MaterialButton btnSend;
+
+    @Nullable private final View cardReasoningPopover;
+    @Nullable private final ImageView btnEffortPopoverFast;
+    @Nullable private final TextView tvUltraFastBadge;
+    @Nullable private final TextView tvEffortPopoverLevel;
+    @Nullable private final TextView btnEffortPopoverModel;
+    @Nullable private final View btnEffortPopoverReset;
+    @Nullable private final ReasoningEffortSliderView sliderReasoningEffort;
+    @Nullable private final TextView tvEffortPopoverDesc;
+    @Nullable private final MaterialButton btnModelEffort;
+    @Nullable private final MaterialButton btnModelSettings;
+
+    @Nullable private ObjectAnimator sparkleAnimator;
+    @Nullable private TextView streamingReplyView;
+    @Nullable private TextView streamingReasoningView;
+    @Nullable private View streamingReasoningBox;
+
+    public AgentAssistantController(
+            @NonNull AppCompatActivity activity,
+            @NonNull View workspaceRoot,
+            @Nullable TourAgentModels.AgentContextSnapshot initialContext,
+            @NonNull HostCallbacks hostCallbacks
+    ) {
+        this.activity = activity;
+        this.rootView = workspaceRoot;
+        this.hostCallbacks = hostCallbacks;
+        this.currentContext = initialContext == null ? TourAgentModels.AgentContextSnapshot.empty() : initialContext;
+        this.apiClient = new TourAgentApiClient(activity);
+        this.authSession = new TourAuthSession(activity);
+        this.modelSettings = new AgentModelSettings(activity);
+
+        this.layoutContextBar = workspaceRoot.findViewById(R.id.layoutAgentContextBar);
+        this.tvContextText = workspaceRoot.findViewById(R.id.tvAgentContextText);
+        this.btnClearContext = workspaceRoot.findViewById(R.id.btnAgentClearContext);
+        this.tvBridgeChip = workspaceRoot.findViewById(R.id.tvAgentBridgeChip);
+        this.layoutContextStats = workspaceRoot.findViewById(R.id.layoutAgentContextStats);
+        this.tvContextMeterText = workspaceRoot.findViewById(R.id.tvAgentContextMeterText);
+        this.pbContextProgress = workspaceRoot.findViewById(R.id.pbAgentContextProgress);
+        this.btnCompactContext = workspaceRoot.findViewById(R.id.btnAgentCompact);
+        this.scrollMessages = workspaceRoot.findViewById(R.id.scrollAgentMessages);
+        this.cardWelcome = workspaceRoot.findViewById(R.id.cardAgentWelcome);
+        this.layoutFeed = workspaceRoot.findViewById(R.id.layoutAgentFeed);
+        this.layoutThinkingPill = workspaceRoot.findViewById(R.id.layoutAgentThinkingPill);
+        this.ivThinkingSparkle = workspaceRoot.findViewById(R.id.ivAgentThinkingSparkle);
+        this.tvThinkingStage = workspaceRoot.findViewById(R.id.tvAgentThinkingStage);
+        this.etInput = workspaceRoot.findViewById(R.id.etAgentInput);
+        this.btnSend = workspaceRoot.findViewById(R.id.btnAgentSend);
+
+        this.cardReasoningPopover = workspaceRoot.findViewById(R.id.cardAgentReasoningPopover);
+        this.btnEffortPopoverFast = workspaceRoot.findViewById(R.id.btnEffortPopoverFast);
+        this.tvUltraFastBadge = workspaceRoot.findViewById(R.id.tvUltraFastBadge);
+        this.tvEffortPopoverLevel = workspaceRoot.findViewById(R.id.tvEffortPopoverLevel);
+        this.btnEffortPopoverModel = workspaceRoot.findViewById(R.id.btnEffortPopoverModel);
+        this.btnEffortPopoverReset = workspaceRoot.findViewById(R.id.btnEffortPopoverReset);
+        this.sliderReasoningEffort = workspaceRoot.findViewById(R.id.sliderReasoningEffort);
+        this.tvEffortPopoverDesc = workspaceRoot.findViewById(R.id.tvEffortPopoverDesc);
+        this.btnModelEffort = workspaceRoot.findViewById(R.id.btnAgentModelEffort);
+        this.btnModelSettings = workspaceRoot.findViewById(R.id.btnAgentModelSettings);
+
+        bindInteractions();
+        refreshContextPill();
+        refreshModelControls();
+        refreshLiveAppChannel(false);
+        refreshContextMeter();
+
+        if (!currentContext.initialPrompt.isEmpty()) {
+            mainHandler.postDelayed(() -> {
+                if (!destroyed) {
+                    submitPrompt(currentContext.initialPrompt, currentContext.initialIntent);
+                }
+            }, 120L);
+        }
+    }
+
+    @NonNull
+    public TourAgentModels.AgentContextSnapshot getCurrentContext() {
+        return currentContext;
+    }
+
+    public void destroy() {
+        destroyed = true;
+        apiClient.cancelAll();
+        stopThinkingIndicator();
+        mainHandler.removeCallbacksAndMessages(null);
+    }
+
+    private void bindInteractions() {
+        if (btnClearContext != null) {
+            btnClearContext.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                currentContext = TourAgentModels.AgentContextSnapshot.empty();
+                refreshContextPill();
+            });
+        }
+
+        View chipNearby = rootView.findViewById(R.id.chipQuickNearby);
+        View chipPlan = rootView.findViewById(R.id.chipQuickPlan);
+        View chipDiary = rootView.findViewById(R.id.chipQuickDiary);
+        View chipPhoto = rootView.findViewById(R.id.chipQuickPhotoTips);
+
+        if (chipNearby != null) {
+            UiMotionHelper.attachSpringPress(chipNearby);
+            chipNearby.setOnClickListener(v -> submitPrompt("帮我查一下附近步行可达的同作品取景机位", "nearby_spots"));
+        }
+        if (chipPlan != null) {
+            UiMotionHelper.attachSpringPress(chipPlan);
+            chipPlan.setOnClickListener(v -> submitPrompt("帮我按顺路顺序整理一份半日巡礼路线草案", "plan_route"));
+        }
+        if (chipDiary != null) {
+            UiMotionHelper.attachSpringPress(chipDiary);
+            chipDiary.setOnClickListener(v -> submitPrompt("帮我总结目前的巡礼手帐足迹并给出补拍建议", "summarize_diary"));
+        }
+        if (chipPhoto != null) {
+            UiMotionHelper.attachSpringPress(chipPhoto);
+            chipPhoto.setOnClickListener(v -> submitPrompt("这个机位什么时间段光线最好、怎么构图更还原？", "ask_scene"));
+        }
+
+        UiMotionHelper.attachSpringPress(btnSend);
+        btnSend.setOnClickListener(v -> {
+            if (isRequestRunning) {
+                apiClient.cancelAll();
+                isRequestRunning = false;
+                stopThinkingIndicator();
+                updateSendButtonState();
+                return;
+            }
+            String text = etInput.getText() == null ? "" : etInput.getText().toString().trim();
+            if (text.isEmpty()) return;
+            etInput.setText("");
+            submitPrompt(text, "");
+        });
+
+        etInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND && !isRequestRunning) {
+                btnSend.performClick();
+                return true;
+            }
+            return false;
+        });
+
+        if (btnModelEffort != null) {
+            UiMotionHelper.attachSpringPress(btnModelEffort);
+            btnModelEffort.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                toggleReasoningPopover();
+            });
+        }
+        if (btnModelSettings != null) {
+            UiMotionHelper.attachSpringPress(btnModelSettings);
+            btnModelSettings.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                AgentModelPickerSheet.show(activity, modelSettings, this::refreshModelControls);
+            });
+        }
+        if (btnEffortPopoverModel != null) {
+            btnEffortPopoverModel.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                AgentModelPickerSheet.show(activity, modelSettings, this::refreshModelControls);
+            });
+        }
+        if (btnEffortPopoverFast != null) {
+            UiMotionHelper.attachSpringPress(btnEffortPopoverFast);
+            btnEffortPopoverFast.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                boolean next = !modelSettings.isUltraFastEnabled();
+                modelSettings.setUltraFastEnabled(next);
+                refreshModelControls();
+                Toast.makeText(activity, next ? "⚡ UltraFast · 1.5 倍速度已开启" : "已关闭 UltraFast 加速", Toast.LENGTH_SHORT).show();
+            });
+        }
+        if (btnEffortPopoverReset != null) {
+            btnEffortPopoverReset.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                modelSettings.resetReasoningEffort();
+                refreshModelControls();
+            });
+        }
+        if (sliderReasoningEffort != null) {
+            sliderReasoningEffort.setStepCount(AgentModelSettings.EFFORT_VALUES.length);
+            sliderReasoningEffort.setOnStepChangedListener((stepIndex, fromUser) -> {
+                modelSettings.setReasoningEffortByIndex(stepIndex);
+                refreshModelControls();
+            });
+        }
+        if (tvBridgeChip != null) {
+            UiMotionHelper.attachSpringPress(tvBridgeChip);
+            tvBridgeChip.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                showAppChannelInspectorSheet();
+            });
+        }
+        if (layoutContextStats != null) {
+            layoutContextStats.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                showContextWindowInspectorSheet();
+            });
+        }
+        if (btnCompactContext != null) {
+            UiMotionHelper.attachSpringPress(btnCompactContext);
+            btnCompactContext.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                triggerContextCompaction(true, null);
+            });
+        }
+        etInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                refreshContextMeter();
+            }
+        });
+    }
+
+    private void toggleReasoningPopover() {
+        if (cardReasoningPopover == null) return;
+        if (cardReasoningPopover.getVisibility() == View.VISIBLE) {
+            hideReasoningPopover();
+        } else {
+            refreshModelControls();
+            cardReasoningPopover.setVisibility(View.VISIBLE);
+            UiMotionHelper.staggerFadeSlideIn(0L, cardReasoningPopover);
+        }
+    }
+
+    private void hideReasoningPopover() {
+        if (cardReasoningPopover != null && cardReasoningPopover.getVisibility() == View.VISIBLE) {
+            cardReasoningPopover.setVisibility(View.GONE);
+        }
+    }
+
+    public void refreshModelControls() {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        AgentModelSettings.ResolvedEndpoint endpoint = modelSettings.resolveActiveEndpoint();
+        int stepIdx = modelSettings.getReasoningEffortIndex();
+        boolean fast = modelSettings.isUltraFastEnabled();
+        String effortLabel = AgentModelSettings.effortLabelForIndex(stepIdx);
+        String effortDesc = AgentModelSettings.EFFORT_DESCRIPTIONS[stepIdx];
+        int tierAccent = AgentModelSettings.effortAccentColorForIndex(stepIdx);
+
+        if (btnModelEffort != null) {
+            String shortModel = endpoint.displayLabel;
+            if (shortModel.length() > 14) shortModel = shortModel.substring(0, 13) + "…";
+            btnModelEffort.setText((fast ? "⚡ " : "") + shortModel + " · " + effortLabel);
+            btnModelEffort.setTextColor(stepIdx >= 4 || fast ? tierAccent : palette.textPrimary);
+            btnModelEffort.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+            btnModelEffort.setStrokeColor(ColorStateList.valueOf(stepIdx >= 4 || fast ? tierAccent : palette.stroke));
+        }
+        if (btnEffortPopoverFast != null) {
+            int boltColor = fast ? Color.parseColor("#9333EA") : palette.textSecondary;
+            btnEffortPopoverFast.setImageTintList(ColorStateList.valueOf(boltColor));
+            if (fast) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setShape(GradientDrawable.OVAL);
+                bg.setColor(Color.argb(36, 147, 51, 234));
+                btnEffortPopoverFast.setBackground(bg);
+            } else {
+                btnEffortPopoverFast.setBackground(null);
+            }
+        }
+        if (tvUltraFastBadge != null) {
+            tvUltraFastBadge.setVisibility(fast ? View.VISIBLE : View.GONE);
+        }
+        if (tvEffortPopoverLevel != null) {
+            tvEffortPopoverLevel.setText(effortLabel);
+            tvEffortPopoverLevel.setTextColor(tierAccent);
+        }
+        if (btnEffortPopoverModel != null) {
+            btnEffortPopoverModel.setText(endpoint.displayLabel + " ›");
+            btnEffortPopoverModel.setTextColor(palette.textSecondary);
+        }
+        if (tvEffortPopoverDesc != null) {
+            tvEffortPopoverDesc.setText(effortDesc);
+            tvEffortPopoverDesc.setTextColor(palette.textSecondary);
+        }
+        if (sliderReasoningEffort != null) {
+            sliderReasoningEffort.applyTheme(palette);
+            sliderReasoningEffort.setUltraFast(fast);
+            if (sliderReasoningEffort.getCurrentStep() != stepIdx) {
+                sliderReasoningEffort.setCurrentStep(stepIdx, false);
+            }
+        }
+        refreshBridgeChip();
+        refreshContextMeter();
+    }
+
+    public void refreshLiveAppChannel() {
+        refreshLiveAppChannel(false);
+    }
+
+    private void refreshLiveAppChannel(boolean showToast) {
+        if (destroyed) return;
+        if (tvBridgeChip != null && liveTelemetry == null) {
+            tvBridgeChip.setText(modelSettings.isAppTakeoverEnabled() ? "● APP 通道同步中" : "○ APP 接管已暂停");
+        }
+        AppAgentBridge.collectLiveTelemetryAsync(activity, true, telemetry -> mainHandler.post(() -> {
+            if (destroyed) return;
+            liveTelemetry = telemetry;
+            refreshBridgeChip();
+            refreshContextMeter();
+            if (showToast) {
+                Toast.makeText(activity, "已刷新 APP 实时通道（" + telemetry.buildShortBadgeText() + "）", Toast.LENGTH_SHORT).show();
+            }
+        }));
+    }
+
+    private void refreshBridgeChip() {
+        if (tvBridgeChip == null) return;
+        boolean enabled = modelSettings.isAppTakeoverEnabled();
+        if (!enabled) {
+            tvBridgeChip.setText("○ APP 接管已暂停");
+            tvBridgeChip.setTextColor(AppThemeStyler.resolvePalette(activity).textSecondary);
+            tvBridgeChip.setBackgroundResource(R.drawable.bg_agent_badge_draft);
+            return;
+        }
+        tvBridgeChip.setBackgroundResource(R.drawable.bg_agent_badge_done);
+        tvBridgeChip.setTextColor(Color.parseColor("#0F7B58"));
+        if (liveTelemetry != null) {
+            tvBridgeChip.setText("● " + liveTelemetry.buildShortBadgeText());
+        } else {
+            tvBridgeChip.setText("● APP 通道同步中");
+        }
+    }
+
+    @NonNull
+    public AgentContextCompactor.ContextUsageSnapshot measureCurrentContextUsage() {
+        String sysPrompt = TourAgentApiClient.buildDirectSystemPrompt(
+                currentContext,
+                liveTelemetry,
+                "",
+                modelSettings.isAppTakeoverEnabled()
+        );
+        String draft = etInput.getText() == null ? "" : etInput.getText().toString();
+        return AgentContextCompactor.measure(
+                sysPrompt,
+                compressedSummary,
+                messages,
+                draft,
+                modelSettings.getContextWindowTokens(),
+                foldedTurnCount,
+                compressionCount
+        );
+    }
+
+    public void refreshContextMeter() {
+        if (destroyed) return;
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        AgentContextCompactor.ContextUsageSnapshot usage = measureCurrentContextUsage();
+        if (tvContextMeterText != null) {
+            String suffix = usage.compressionCount > 0 ? (" · 压缩×" + usage.compressionCount) : "";
+            tvContextMeterText.setText(usage.buildInlineLabel() + suffix);
+            if (usage.usagePercent >= 85) {
+                tvContextMeterText.setTextColor(Color.parseColor("#DC2626"));
+            } else if (usage.usagePercent >= 60) {
+                tvContextMeterText.setTextColor(Color.parseColor("#D97706"));
+            } else {
+                tvContextMeterText.setTextColor(palette.textSecondary);
+            }
+        }
+        if (pbContextProgress != null) {
+            int visualProgress = usage.totalUsedTokens > 0 ? Math.max(2, usage.usagePercent) : 0;
+            pbContextProgress.setProgress(visualProgress);
+            int barColor = usage.usagePercent >= 85
+                    ? Color.parseColor("#DC2626")
+                    : (usage.usagePercent >= 60 ? Color.parseColor("#D97706") : palette.primary);
+            pbContextProgress.setProgressTintList(ColorStateList.valueOf(barColor));
+        }
+        if (btnCompactContext != null) {
+            btnCompactContext.setEnabled(!isCompacting && !isRequestRunning);
+            btnCompactContext.setAlpha((isCompacting || isRequestRunning) ? 0.55f : 1.0f);
+            btnCompactContext.setText(isCompacting ? "压缩中" : "压缩");
+            btnCompactContext.setTextColor(palette.primary);
+        }
+    }
+
+    public void triggerContextCompaction(boolean manualTrigger, @Nullable Runnable onAfterCompacted) {
+        if (destroyed || isCompacting || isRequestRunning) return;
+        AgentContextCompactor.CompactionSplit previewSplit = AgentContextCompactor.planSplit(messages, manualTrigger);
+        if (!previewSplit.canCompact()) {
+            if (manualTrigger) {
+                Toast.makeText(activity, "当前对话轮次较少（需至少 2 轮），暂无需压缩", Toast.LENGTH_SHORT).show();
+            }
+            if (onAfterCompacted != null) onAfterCompacted.run();
+            return;
+        }
+        isCompacting = true;
+        refreshContextMeter();
+        startThinkingIndicator(manualTrigger ? "正在压缩对话上下文，保留关键巡礼记忆…" : "上下文接近上限，正在自动压缩较早对话…");
+
+        String sysPrompt = TourAgentApiClient.buildDirectSystemPrompt(
+                currentContext,
+                liveTelemetry,
+                "",
+                modelSettings.isAppTakeoverEnabled()
+        );
+        apiClient.compactConversation(
+                sessionId,
+                new ArrayList<>(messages),
+                compressedSummary,
+                currentContext,
+                sysPrompt,
+                modelSettings.resolveActiveEndpoint(),
+                manualTrigger,
+                outcome -> mainHandler.post(() -> {
+                    if (destroyed) return;
+                    isCompacting = false;
+                    stopThinkingIndicator();
+                    if (outcome.foldedTurnCount > 0) {
+                        compressedSummary = outcome.newSummary;
+                        foldedTurnCount += outcome.foldedTurnCount;
+                        compressionCount += 1;
+                        messages.clear();
+                        messages.addAll(outcome.keptTurns);
+                        appendCompactionSummaryCard(outcome, manualTrigger);
+                    }
+                    refreshContextMeter();
+                    scrollToBottom();
+                    if (onAfterCompacted != null) {
+                        onAfterCompacted.run();
+                    }
+                })
+        );
+    }
+
+    private void refreshContextPill() {
+        if (layoutContextBar == null || tvContextText == null) return;
+        if (currentContext.hasVisibleContext()) {
+            layoutContextBar.setVisibility(View.VISIBLE);
+            tvContextText.setText("已携带：" + currentContext.buildContextLabel());
+        } else {
+            layoutContextBar.setVisibility(View.GONE);
+        }
+    }
+
+    public void submitPrompt(@NonNull String userText, @Nullable String explicitIntent) {
+        if (destroyed || isRequestRunning || isCompacting) return;
+        String clean = userText.trim();
+        if (clean.isEmpty()) return;
+
+        if ("/compact".equalsIgnoreCase(clean) || "压缩上下文".equals(clean)) {
+            triggerContextCompaction(true, null);
+            return;
+        }
+
+        if (modelSettings.isAutoCompactEnabled()) {
+            AgentContextCompactor.ContextUsageSnapshot usage = measureCurrentContextUsage();
+            if (usage.shouldAutoCompact(modelSettings.getAutoCompactThresholdPercent())) {
+                triggerContextCompaction(false, () -> executeSubmitPromptInternal(clean, explicitIntent));
+                return;
+            }
+        }
+        executeSubmitPromptInternal(clean, explicitIntent);
+    }
+
+    private void executeSubmitPromptInternal(@NonNull String clean, @Nullable String explicitIntent) {
+        if (destroyed || isRequestRunning) return;
+
+        if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
+            cardWelcome.setVisibility(View.GONE);
+        }
+        hideReasoningPopover();
+
+        TourAgentModels.AgentChatMessage userMsg = new TourAgentModels.AgentChatMessage(true, clean, null, "");
+        messages.add(userMsg);
+        appendUserBubble(clean);
+        refreshContextMeter();
+
+        isRequestRunning = true;
+        updateSendButtonState();
+        refreshContextMeter();
+        AgentModelSettings.ResolvedEndpoint activeEndpoint = modelSettings.resolveActiveEndpoint();
+        startThinkingIndicator("正在由 " + activeEndpoint.displayLabel + " 联动 APP 思考并整理建议…");
+        streamingReplyView = null;
+        streamingReasoningView = null;
+        streamingReasoningBox = null;
+        scrollToBottom();
+
+        String authCredential = authSession.isLoggedIn() ? authSession.getToken() : null;
+        String appUserId = authSession.getCurrentAppUserId();
+
+        apiClient.sendMessageWithEndpoint(
+                sessionId,
+                clean,
+                explicitIntent,
+                messages,
+                currentContext,
+                compressedSummary,
+                liveTelemetry,
+                modelSettings.isAppTakeoverEnabled(),
+                authCredential,
+                appUserId,
+                activeEndpoint,
+                new TourAgentApiClient.StreamCallback() {
+                    final StringBuilder streamed = new StringBuilder();
+                    final StringBuilder streamedReasoning = new StringBuilder();
+                    final List<TourAgentModels.AgentCard> receivedCards = new ArrayList<>();
+
+                    @Override
+                    public void onStage(@NonNull String stageLabel) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            startThinkingIndicator(stageLabel + "…");
+                        });
+                    }
+
+                    @Override
+                    public void onReasoningDelta(@NonNull String reasoningChunk) {
+                        streamedReasoning.append(reasoningChunk);
+                        final String rSnapshot = streamedReasoning.toString();
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            if (streamingReplyView == null) {
+                                streamingReplyView = appendAssistantBubbleShell(
+                                        activeEndpoint.displayLabel + " · " + modelSettings.getReasoningEffortLabel()
+                                );
+                            }
+                            if (streamingReasoningBox != null && streamingReasoningView != null
+                                    && modelSettings.isShowReasoningChainEnabled()) {
+                                streamingReasoningBox.setVisibility(View.VISIBLE);
+                                streamingReasoningView.setText(rSnapshot);
+                            }
+                            startThinkingIndicator("思考中（" + modelSettings.getReasoningEffortLabel() + "）…");
+                            scrollToBottom();
+                        });
+                    }
+
+                    @Override
+                    public void onDelta(@NonNull String textChunk) {
+                        streamed.append(textChunk);
+                        final String snapshot = streamed.toString();
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            if (streamingReplyView == null) {
+                                streamingReplyView = appendAssistantBubbleShell(
+                                        activeEndpoint.displayLabel + " · " + modelSettings.getReasoningEffortLabel()
+                                );
+                            }
+                            streamingReplyView.setText(snapshot);
+                            scrollToBottom();
+                        });
+                    }
+
+                    @Override
+                    public void onCard(@NonNull TourAgentModels.AgentCard card) {
+                        receivedCards.add(card);
+                    }
+
+                    @Override
+                    public void onTakeoverAction(@NonNull AppAgentBridge.TakeoverAction action) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            handleAppTakeoverAction(action);
+                        });
+                    }
+
+                    @Override
+                    public void onComplete(@NonNull TourAgentModels.AgentTurnResult result) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            isRequestRunning = false;
+                            stopThinkingIndicator();
+                            updateSendButtonState();
+
+                            if (!result.sessionId.isEmpty()) {
+                                sessionId = result.sessionId;
+                            }
+                            String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
+                            if (!finalReply.isEmpty()) {
+                                if (streamingReplyView == null) {
+                                    streamingReplyView = appendAssistantBubbleShell(
+                                            activeEndpoint.displayLabel + " · " + modelSettings.getReasoningEffortLabel()
+                                    );
+                                }
+                                streamingReplyView.setText(finalReply);
+                            }
+                            if (streamingReasoningView != null && streamedReasoning.length() > 0) {
+                                streamingReasoningView.setMaxLines(3);
+                            }
+                            List<TourAgentModels.AgentCard> cardsToShow = !result.cards.isEmpty()
+                                    ? result.cards
+                                    : receivedCards;
+                            for (TourAgentModels.AgentCard card : cardsToShow) {
+                                appendStructuredCard(card);
+                            }
+                            messages.add(new TourAgentModels.AgentChatMessage(false, finalReply, cardsToShow, result.mode));
+                            streamingReplyView = null;
+                            streamingReasoningView = null;
+                            streamingReasoningBox = null;
+                            notifyPendingCount();
+                            refreshContextMeter();
+                            scrollToBottom();
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception error) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            isRequestRunning = false;
+                            stopThinkingIndicator();
+                            updateSendButtonState();
+                            TextView errView = appendAssistantBubbleShell("提示");
+                            errView.setText(error.getMessage() == null ? "巡礼助手暂时无法响应，请稍后重试。" : error.getMessage());
+                            streamingReplyView = null;
+                            streamingReasoningView = null;
+                            streamingReasoningBox = null;
+                            refreshContextMeter();
+                            scrollToBottom();
+                        });
+                    }
+                }
+        );
+    }
+
+    private void appendUserBubble(@NonNull String text) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        LinearLayout wrapper = new LinearLayout(activity);
+        wrapper.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        wrapper.setGravity(Gravity.END);
+        wrapper.setPadding(dp(44), dp(4), 0, dp(8));
+
+        MaterialCardView bubble = new MaterialCardView(activity);
+        bubble.setCardBackgroundColor(palette.primary);
+        bubble.setRadius(dp(18));
+        bubble.setCardElevation(0f);
+        bubble.setStrokeWidth(0);
+
+        TextView tv = new TextView(activity);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(14f);
+        tv.setLineSpacing(dp(3), 1f);
+        tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+        bubble.addView(tv);
+
+        wrapper.addView(bubble);
+        layoutFeed.addView(wrapper);
+    }
+
+    @NonNull
+    private TextView appendAssistantBubbleShell(@NonNull String stateLabel) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+
+        MaterialCardView card = new MaterialCardView(activity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(6);
+        card.setLayoutParams(lp);
+        card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
+        card.setCardBackgroundColor(palette.surface);
+        card.setRadius(dp(20));
+        card.setCardElevation(0f);
+        card.setStrokeColor(palette.stroke);
+        card.setStrokeWidth(dp(1));
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText("✦ 巡礼领航建议");
+        tvTitle.setTextColor(palette.primary);
+        tvTitle.setTextSize(12.5f);
+        tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tvTitle.setLayoutParams(titleLp);
+        head.addView(tvTitle);
+
+        TextView tvBadge = new TextView(activity);
+        tvBadge.setText(stateLabel);
+        tvBadge.setTextSize(10.5f);
+        tvBadge.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvBadge.setTextColor(palette.primary);
+        tvBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setCornerRadius(dp(99));
+        badgeBg.setColor(palette.softPrimaryBg);
+        tvBadge.setBackground(badgeBg);
+        head.addView(tvBadge);
+
+        inner.addView(head);
+
+        // Collapsible Live Reasoning Block (shown only when model streams reasoning_content)
+        LinearLayout reasoningBox = new LinearLayout(activity);
+        reasoningBox.setOrientation(LinearLayout.VERTICAL);
+        reasoningBox.setPadding(dp(11), dp(8), dp(11), dp(8));
+        GradientDrawable rBg = new GradientDrawable();
+        rBg.setCornerRadius(dp(12));
+        rBg.setColor(palette.surfaceElevated);
+        rBg.setStroke(dp(1), palette.stroke);
+        reasoningBox.setBackground(rBg);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rLp.topMargin = dp(8);
+        reasoningBox.setLayoutParams(rLp);
+        reasoningBox.setVisibility(View.GONE);
+
+        TextView tvReasonHeader = new TextView(activity);
+        tvReasonHeader.setText("✦ 思考过程（轻触展开 / 收起）");
+        tvReasonHeader.setTextSize(11f);
+        tvReasonHeader.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvReasonHeader.setTextColor(palette.textSecondary);
+        reasoningBox.addView(tvReasonHeader);
+
+        TextView tvReasonBody = new TextView(activity);
+        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbLp.topMargin = dp(4);
+        tvReasonBody.setLayoutParams(rbLp);
+        tvReasonBody.setTextColor(palette.textSecondary);
+        tvReasonBody.setTextSize(12f);
+        tvReasonBody.setLineSpacing(dp(3), 1f);
+        tvReasonBody.setEllipsize(TextUtils.TruncateAt.END);
+        reasoningBox.addView(tvReasonBody);
+
+        reasoningBox.setOnClickListener(v -> {
+            boolean collapsed = tvReasonBody.getMaxLines() <= 4;
+            tvReasonBody.setMaxLines(collapsed ? Integer.MAX_VALUE : 3);
+        });
+        inner.addView(reasoningBox);
+        streamingReasoningBox = reasoningBox;
+        streamingReasoningView = tvReasonBody;
+
+        TextView tvBody = new TextView(activity);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        bodyLp.topMargin = dp(8);
+        tvBody.setLayoutParams(bodyLp);
+        tvBody.setTextColor(palette.textBody);
+        tvBody.setTextSize(14f);
+        tvBody.setLineSpacing(dp(4), 1f);
+        inner.addView(tvBody);
+
+        card.addView(inner);
+        layoutFeed.addView(card);
+        UiMotionHelper.staggerFadeSlideIn(0L, card);
+        return tvBody;
+    }
+
+    private void appendStructuredCard(@NonNull TourAgentModels.AgentCard card) {
+        if ("spot_list".equals(card.type) && !card.spots.isEmpty()) {
+            appendSpotListCard(card);
+        } else if ("route_draft".equals(card.type) && !card.stops.isEmpty()) {
+            appendRouteDraftCard(card);
+        } else if ("action_proposal".equals(card.type) && !card.items.isEmpty()) {
+            activeProposals.add(card);
+            appendActionProposalCard(card);
+        }
+    }
+
+    private void appendSpotListCard(@NonNull TourAgentModels.AgentCard card) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        MaterialCardView box = new MaterialCardView(activity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.topMargin = dp(6);
+        lp.bottomMargin = dp(6);
+        box.setLayoutParams(lp);
+        box.setTag(AppThemeStyler.TAG_GROUPED_CARD);
+        box.setCardBackgroundColor(palette.surface);
+        box.setRadius(dp(22));
+        box.setCardElevation(0f);
+        box.setStrokeColor(palette.stroke);
+        box.setStrokeWidth(dp(1));
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        TextView title = new TextView(activity);
+        title.setText(card.title.isEmpty() ? "周边推荐巡礼机位" : card.title);
+        title.setTextColor(palette.textPrimary);
+        title.setTextSize(14.5f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        inner.addView(title);
+
+        if (!card.subtitle.isEmpty()) {
+            TextView sub = new TextView(activity);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(3);
+            sub.setLayoutParams(subLp);
+            sub.setText(card.subtitle);
+            sub.setTextColor(palette.textSecondary);
+            sub.setTextSize(12f);
+            inner.addView(sub);
+        }
+
+        HorizontalScrollView hsv = new HorizontalScrollView(activity);
+        LinearLayout.LayoutParams hsvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hsvLp.topMargin = dp(12);
+        hsv.setLayoutParams(hsvLp);
+        hsv.setHorizontalScrollBarEnabled(false);
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LayoutInflater inflater = LayoutInflater.from(activity);
+
+        for (TourAgentModels.AgentStopItem spot : card.spots) {
+            View itemView = inflater.inflate(R.layout.item_agent_spot_card, row, false);
+            ImageView ivThumb = itemView.findViewById(R.id.ivAgentSpotThumb);
+            View thumbWrap = itemView.findViewById(R.id.layoutSpotThumbWrap);
+            TextView tvEp = itemView.findViewById(R.id.tvAgentSpotEpisode);
+            TextView tvName = itemView.findViewById(R.id.tvAgentSpotName);
+            TextView tvMeta = itemView.findViewById(R.id.tvAgentSpotMeta);
+            MaterialButton btnNav = itemView.findViewById(R.id.btnAgentSpotNavigate);
+
+            tvName.setText(spot.name);
+            tvName.setTextColor(palette.textPrimary);
+            String distLabel = spot.buildDistanceLabel();
+            tvMeta.setText(!distLabel.isEmpty() ? distLabel : (spot.address.isEmpty() ? "同作实景机位" : spot.address));
+            tvMeta.setTextColor(palette.primary);
+
+            if (!spot.episode.isEmpty()) {
+                tvEp.setVisibility(View.VISIBLE);
+                tvEp.setText(spot.episode);
+            } else {
+                tvEp.setVisibility(View.GONE);
+            }
+
+            if (!spot.imageUrl.isEmpty()) {
+                thumbWrap.setVisibility(View.VISIBLE);
+                Glide.with(activity).load(spot.imageUrl).centerCrop().into(ivThumb);
+            } else {
+                thumbWrap.setVisibility(View.GONE);
+            }
+
+            if (itemView instanceof MaterialCardView) {
+                MaterialCardView mc = (MaterialCardView) itemView;
+                mc.setCardBackgroundColor(palette.surfaceElevated);
+                mc.setStrokeColor(palette.stroke);
+            }
+            btnNav.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btnNav.setTextColor(palette.primary);
+            btnNav.setIconTint(ColorStateList.valueOf(palette.primary));
+            UiMotionHelper.attachSpringPress(btnNav);
+            btnNav.setOnClickListener(v -> openExternalNavigation(spot));
+
+            row.addView(itemView);
+        }
+
+        hsv.addView(row);
+        inner.addView(hsv);
+        box.addView(inner);
+        layoutFeed.addView(box);
+        UiMotionHelper.staggerFadeSlideIn(35L, box);
+    }
+
+    private void appendRouteDraftCard(@NonNull TourAgentModels.AgentCard card) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        MaterialCardView box = new MaterialCardView(activity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.topMargin = dp(6);
+        lp.bottomMargin = dp(6);
+        box.setLayoutParams(lp);
+        box.setTag(AppThemeStyler.TAG_GROUPED_CARD);
+        box.setCardBackgroundColor(palette.surface);
+        box.setRadius(dp(22));
+        box.setCardElevation(0f);
+        box.setStrokeColor(palette.stroke);
+        box.setStrokeWidth(dp(1));
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(16), dp(14), dp(16), dp(10));
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(activity);
+        title.setText(card.title.isEmpty() ? "顺路顺序建议" : card.title);
+        title.setTextColor(palette.textPrimary);
+        title.setTextSize(14.5f);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(title);
+
+        TextView badge = new TextView(activity);
+        badge.setText("草稿 · 未写入");
+        badge.setTextSize(10.5f);
+        badge.setTypeface(null, android.graphics.Typeface.BOLD);
+        badge.setTextColor(palette.primary);
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(99));
+        bg.setColor(palette.softPrimaryBg);
+        badge.setBackground(bg);
+        head.addView(badge);
+        inner.addView(head);
+
+        if (!card.subtitle.isEmpty()) {
+            TextView sub = new TextView(activity);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(4);
+            subLp.bottomMargin = dp(10);
+            sub.setLayoutParams(subLp);
+            sub.setText(card.subtitle);
+            sub.setTextColor(palette.textSecondary);
+            sub.setTextSize(12f);
+            inner.addView(sub);
+        }
+
+        renderTimelineStops(inner, card.stops, palette);
+        box.addView(inner);
+        layoutFeed.addView(box);
+        UiMotionHelper.staggerFadeSlideIn(45L, box);
+    }
+
+    private void appendActionProposalCard(@NonNull TourAgentModels.AgentCard proposal) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        View view = LayoutInflater.from(activity).inflate(R.layout.item_agent_proposal_card, layoutFeed, false);
+
+        MaterialCardView card = view.findViewById(R.id.cardAgentProposal);
+        TextView tvTitle = view.findViewById(R.id.tvProposalTitle);
+        TextView tvBadge = view.findViewById(R.id.tvProposalStateBadge);
+        TextView tvSubtitle = view.findViewById(R.id.tvProposalSubtitle);
+        LinearLayout layoutStops = view.findViewById(R.id.layoutProposalStops);
+        LinearLayout layoutActions = view.findViewById(R.id.layoutProposalActions);
+        MaterialButton btnCancel = view.findViewById(R.id.btnProposalCancel);
+        MaterialButton btnConfirm = view.findViewById(R.id.btnProposalConfirm);
+        MaterialButton btnOpenPlan = view.findViewById(R.id.btnProposalOpenPlan);
+
+        card.setCardBackgroundColor(palette.surface);
+        tvTitle.setTextColor(palette.textPrimary);
+        tvSubtitle.setTextColor(palette.textSecondary);
+        tvTitle.setText("✦ " + (proposal.title.isEmpty() ? "行程更新提案" : proposal.title));
+        tvSubtitle.setText(proposal.subtitle);
+
+        btnCancel.setText(proposal.cancelLabel);
+        btnCancel.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+        btnCancel.setTextColor(palette.textSecondary);
+        btnCancel.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnConfirm.setText(proposal.confirmLabel);
+        btnConfirm.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
+        btnOpenPlan.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnOpenPlan.setTextColor(palette.primary);
+
+        // Large-font accessibility: stack confirmation buttons vertically
+        if (activity.getResources().getConfiguration().fontScale >= 1.3f) {
+            layoutActions.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cancelLp.bottomMargin = dp(8);
+            btnCancel.setLayoutParams(cancelLp);
+            btnConfirm.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        renderTimelineStops(layoutStops, proposal.items, palette);
+
+        UiMotionHelper.attachSpringPress(btnCancel);
+        UiMotionHelper.attachSpringPress(btnConfirm);
+        UiMotionHelper.attachSpringPress(btnOpenPlan);
+
+        btnCancel.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            proposal.status = "cancelled";
+            tvBadge.setText("已暂不写入");
+            tvBadge.setTextColor(palette.textSecondary);
+            GradientDrawable cancelledBg = new GradientDrawable();
+            cancelledBg.setCornerRadius(dp(99));
+            cancelledBg.setColor(palette.surfaceElevated);
+            tvBadge.setBackground(cancelledBg);
+            card.setStrokeColor(palette.stroke);
+            layoutActions.setVisibility(View.GONE);
+            notifyPendingCount();
+        });
+
+        btnConfirm.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            handleProposalConfirm(proposal, card, tvBadge, tvSubtitle, layoutActions, btnConfirm, btnCancel, btnOpenPlan);
+        });
+
+        btnOpenPlan.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            hostCallbacks.onOpenTravelPlans();
+        });
+
+        layoutFeed.addView(view);
+        UiMotionHelper.staggerFadeSlideIn(60L, view);
+    }
+
+    private void handleProposalConfirm(
+            @NonNull TourAgentModels.AgentCard proposal,
+            @NonNull MaterialCardView card,
+            @NonNull TextView tvBadge,
+            @NonNull TextView tvSubtitle,
+            @NonNull View layoutActions,
+            @NonNull MaterialButton btnConfirm,
+            @NonNull MaterialButton btnCancel,
+            @NonNull MaterialButton btnOpenPlan
+    ) {
+        if (!authSession.isLoggedIn()) {
+            Toast.makeText(activity, "请先在账号中心登录后再确认写入行程", Toast.LENGTH_SHORT).show();
+            activity.startActivity(new Intent(activity, AccountActivity.class));
+            return;
+        }
+        if (proposal.targetPlanId > 0) {
+            executeConfirmForPlan(
+                    proposal,
+                    proposal.targetPlanId,
+                    proposal.targetPlanTitle,
+                    card,
+                    tvBadge,
+                    tvSubtitle,
+                    layoutActions,
+                    btnConfirm,
+                    btnCancel,
+                    btnOpenPlan
+            );
+            return;
+        }
+        // Let the user explicitly pick which owned Travel Plan to write into!
+        btnConfirm.setEnabled(false);
+        btnConfirm.setText("读取行程列表…");
+        TourInfoApiClient tourClient = TourManagementBackendConfig.newClient(activity);
+        tourClient.listTravelPlans(1, 20, authSession.getToken(), new TourInfoApiClient.ApiCallback<TourTravelPlanPageResult>() {
+            @Override
+            public void onSuccess(TourTravelPlanPageResult data) {
+                mainHandler.post(() -> {
+                    if (destroyed) return;
+                    btnConfirm.setEnabled(true);
+                    btnConfirm.setText(proposal.confirmLabel);
+                    List<TourTravelPlanResult> plans = data == null ? null : data.getItems();
+                    if (plans == null || plans.isEmpty()) {
+                        Toast.makeText(activity, "还没有待出行计划，请先在待出行计划页创建一个路线", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    String[] labels = new String[plans.size()];
+                    String[] descs = new String[plans.size()];
+                    String[] values = new String[plans.size()];
+                    for (int i = 0; i < plans.size(); i++) {
+                        TourTravelPlanResult p = plans.get(i);
+                        labels[i] = TextUtils.isEmpty(p.getPlanName()) ? ("行程 #" + p.getId()) : p.getPlanName();
+                        String dest = !TextUtils.isEmpty(p.getDestinationName())
+                                ? p.getDestinationName()
+                                : p.getDestinationCity();
+                        descs[i] = TextUtils.isEmpty(dest) ? "云端待出行计划" : dest;
+                        values[i] = String.valueOf(p.getId());
+                    }
+                    AppThemeStyler.showChoiceBottomSheet(
+                            activity,
+                            "选择要写入的待出行计划",
+                            "确认后将把提案中的 " + proposal.items.size() + " 处机位加入所选行程",
+                            labels,
+                            descs,
+                            values,
+                            "",
+                            selectedValue -> {
+                                int chosenId = Integer.parseInt(selectedValue);
+                                String chosenTitle = "";
+                                for (TourTravelPlanResult p : plans) {
+                                    if (p.getId() == chosenId) {
+                                        chosenTitle = p.getPlanName();
+                                        break;
+                                    }
+                                }
+                                executeConfirmForPlan(
+                                        proposal,
+                                        chosenId,
+                                        chosenTitle,
+                                        card,
+                                        tvBadge,
+                                        tvSubtitle,
+                                        layoutActions,
+                                        btnConfirm,
+                                        btnCancel,
+                                        btnOpenPlan
+                                );
+                            }
+                    );
+                });
+            }
+
+            @Override
+            public void onFailure(@NonNull Exception exception) {
+                mainHandler.post(() -> {
+                    if (destroyed) return;
+                    btnConfirm.setEnabled(true);
+                    btnConfirm.setText(proposal.confirmLabel);
+                    Toast.makeText(activity, "暂时无法读取待出行计划列表，请稍后重试", Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
+    }
+
+    private void executeConfirmForPlan(
+            @NonNull TourAgentModels.AgentCard proposal,
+            int planId,
+            @Nullable String planTitle,
+            @NonNull MaterialCardView card,
+            @NonNull TextView tvBadge,
+            @NonNull TextView tvSubtitle,
+            @NonNull View layoutActions,
+            @NonNull MaterialButton btnConfirm,
+            @NonNull MaterialButton btnCancel,
+            @NonNull MaterialButton btnOpenPlan
+    ) {
+        btnConfirm.setEnabled(false);
+        btnCancel.setEnabled(false);
+        btnConfirm.setText("正在确认写入…");
+
+        apiClient.confirmAction(
+                proposal,
+                planId,
+                planTitle,
+                authSession.getToken(),
+                new TourAgentApiClient.ConfirmCallback() {
+                    @Override
+                    public void onSuccess(@NonNull TourAgentModels.AgentActionConfirmResult result) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            proposal.status = "confirmed";
+                            proposal.targetPlanId = result.planId;
+                            if (!result.planName.isEmpty()) proposal.targetPlanTitle = result.planName;
+
+                            tvBadge.setText("已写入行程");
+                            tvBadge.setTextColor(Color.parseColor("#0F7B58"));
+                            tvBadge.setBackgroundResource(R.drawable.bg_agent_badge_done);
+                            card.setStrokeColor(Color.parseColor("#18B797"));
+                            tvSubtitle.setText(result.message);
+                            layoutActions.setVisibility(View.GONE);
+                            btnOpenPlan.setVisibility(View.VISIBLE);
+                            UiMotionHelper.confirm(card);
+                            Toast.makeText(activity, result.message, Toast.LENGTH_SHORT).show();
+                            notifyPendingCount();
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception error) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            btnConfirm.setEnabled(true);
+                            btnCancel.setEnabled(true);
+                            btnConfirm.setText(proposal.confirmLabel);
+                            UiMotionHelper.shakeError(card);
+                            Toast.makeText(
+                                    activity,
+                                    error.getMessage() == null ? "写入行程失败，请稍后重试" : error.getMessage(),
+                                    Toast.LENGTH_LONG
+                            ).show();
+                        });
+                    }
+                }
+        );
+    }
+
+    private void renderTimelineStops(
+            @NonNull LinearLayout container,
+            @NonNull List<TourAgentModels.AgentStopItem> stops,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        LayoutInflater inflater = LayoutInflater.from(activity);
+        for (int i = 0; i < stops.size(); i++) {
+            TourAgentModels.AgentStopItem stop = stops.get(i);
+            View node = inflater.inflate(R.layout.item_travel_stop_node, container, false);
+            View topLine = node.findViewById(R.id.viewStopLineTop);
+            View bottomLine = node.findViewById(R.id.viewStopLineBottom);
+            TextView tvNum = node.findViewById(R.id.tvStopNumber);
+            TextView tvName = node.findViewById(R.id.tvStopName);
+            TextView tvBadge = node.findViewById(R.id.tvStopBadge);
+            View layoutAddr = node.findViewById(R.id.layoutStopAddress);
+            TextView tvAddr = node.findViewById(R.id.tvStopAddress);
+            TextView tvDesc = node.findViewById(R.id.tvStopDescription);
+            MaterialCardView stopCard = node.findViewById(R.id.cardStopItem);
+
+            topLine.setVisibility(i == 0 ? View.INVISIBLE : View.VISIBLE);
+            bottomLine.setVisibility(i == stops.size() - 1 ? View.INVISIBLE : View.VISIBLE);
+            tvNum.setText(String.format(Locale.US, "%02d", i + 1));
+            tvName.setText(stop.name);
+            tvName.setTextColor(palette.textPrimary);
+
+            boolean isExisting = "existing".equals(stop.statusTag);
+            tvBadge.setText(isExisting ? "已有站点" : "+ 拟新增");
+            tvBadge.setTextColor(isExisting ? palette.textSecondary : palette.primary);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setCornerRadius(dp(99));
+            badgeBg.setColor(isExisting ? palette.placeholderBg : palette.softPrimaryBg);
+            tvBadge.setBackground(badgeBg);
+
+            String addrText = !stop.address.isEmpty() ? stop.address : stop.buildDistanceLabel();
+            if (!addrText.isEmpty()) {
+                layoutAddr.setVisibility(View.VISIBLE);
+                tvAddr.setText(addrText);
+                tvAddr.setTextColor(palette.textSecondary);
+            } else {
+                layoutAddr.setVisibility(View.GONE);
+            }
+
+            String descText = !stop.episode.isEmpty()
+                    ? stop.episode + (stop.description.isEmpty() ? "" : " · " + stop.description)
+                    : stop.description;
+            if (!descText.isEmpty()) {
+                tvDesc.setVisibility(View.VISIBLE);
+                tvDesc.setText(descText);
+                tvDesc.setTextColor(palette.textBody);
+            } else {
+                tvDesc.setVisibility(View.GONE);
+            }
+
+            if (stopCard != null) {
+                stopCard.setCardBackgroundColor(palette.surfaceElevated);
+                stopCard.setStrokeColor(palette.stroke);
+            }
+            container.addView(node);
+        }
+    }
+
+    private void openExternalNavigation(@NonNull TourAgentModels.AgentStopItem spot) {
+        try {
+            String query = spot.hasCoordinates()
+                    ? String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(%s)",
+                    spot.latitude, spot.longitude, spot.latitude, spot.longitude, Uri.encode(spot.name))
+                    : "geo:0,0?q=" + Uri.encode(spot.name + (spot.address.isEmpty() ? "" : " " + spot.address));
+            Intent mapIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(query));
+            activity.startActivity(mapIntent);
+        } catch (Exception e) {
+            Toast.makeText(activity, "未找到可用的地图导航应用", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startThinkingIndicator(@NonNull String stageLabel) {
+        if (layoutThinkingPill == null || tvThinkingStage == null) return;
+        tvThinkingStage.setText(stageLabel);
+        layoutThinkingPill.setVisibility(View.VISIBLE);
+        if (ivThinkingSparkle != null && sparkleAnimator == null && ValueAnimator.areAnimatorsEnabled()) {
+            sparkleAnimator = ObjectAnimator.ofFloat(ivThinkingSparkle, View.ROTATION, 0f, 360f);
+            sparkleAnimator.setDuration(2200L);
+            sparkleAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            sparkleAnimator.setInterpolator(new LinearInterpolator());
+            sparkleAnimator.start();
+        }
+    }
+
+    private void stopThinkingIndicator() {
+        if (sparkleAnimator != null) {
+            sparkleAnimator.cancel();
+            sparkleAnimator = null;
+        }
+        if (ivThinkingSparkle != null) {
+            ivThinkingSparkle.setRotation(0f);
+        }
+        if (layoutThinkingPill != null) {
+            layoutThinkingPill.setVisibility(View.GONE);
+        }
+    }
+
+    private void updateSendButtonState() {
+        btnSend.setAlpha(isRequestRunning ? 0.72f : 1.0f);
+        btnSend.setContentDescription(isRequestRunning ? "停止生成" : "发送给巡礼助手");
+    }
+
+    private void notifyPendingCount() {
+        int pending = 0;
+        for (TourAgentModels.AgentCard p : activeProposals) {
+            if ("pending_confirmation".equals(p.status)) pending++;
+        }
+        hostCallbacks.onPendingCountChanged(pending);
+    }
+
+    private void scrollToBottom() {
+        if (scrollMessages == null) return;
+        scrollMessages.post(() -> scrollMessages.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void handleAppTakeoverAction(@NonNull AppAgentBridge.TakeoverAction action) {
+        appendTakeoverReceiptCard(action);
+        if ("preference".equals(action.actionKind)) {
+            if ("color_theme".equalsIgnoreCase(action.target) || "theme".equalsIgnoreCase(action.target)) {
+                View activityRoot = activity.findViewById(R.id.mainAgentAssistant);
+                if (activityRoot != null) {
+                    AppThemeStyler.applyToSecondaryScreen(activity, activityRoot);
+                }
+            }
+            refreshModelControls();
+            refreshLiveAppChannel(false);
+            Toast.makeText(activity, action.detail, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if ("diary_note".equals(action.actionKind)) {
+            refreshLiveAppChannel(false);
+            Toast.makeText(activity, "已写入巡礼手帐：" + action.detail, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if ("navigate".equals(action.actionKind) && action.autoExecute) {
+            mainHandler.postDelayed(() -> {
+                if (!destroyed) {
+                    AppAgentBridge.executeNavigationTakeover(activity, action.target, action.params);
+                }
+            }, 520L);
+        }
+    }
+
+    private void appendTakeoverReceiptCard(@NonNull AppAgentBridge.TakeoverAction action) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        MaterialCardView card = new MaterialCardView(activity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        lp.bottomMargin = dp(6);
+        card.setLayoutParams(lp);
+        card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
+        card.setCardBackgroundColor(palette.surface);
+        card.setRadius(dp(18));
+        card.setCardElevation(0f);
+        card.setStrokeColor(Color.parseColor("#18B797"));
+        card.setStrokeWidth(dp(1));
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText("✦ APP 接管 · " + action.title);
+        tvTitle.setTextColor(Color.parseColor("#0F7B58"));
+        tvTitle.setTextSize(13f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(tvTitle);
+
+        TextView tvState = new TextView(activity);
+        tvState.setText(action.autoExecute ? "已执行" : "已就绪");
+        tvState.setTextSize(10.5f);
+        tvState.setTypeface(null, Typeface.BOLD);
+        tvState.setTextColor(Color.parseColor("#0F7B58"));
+        tvState.setBackgroundResource(R.drawable.bg_agent_badge_done);
+        tvState.setPadding(dp(8), dp(3), dp(8), dp(3));
+        head.addView(tvState);
+        inner.addView(head);
+
+        if (!action.detail.isEmpty()) {
+            TextView tvDetail = new TextView(activity);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = dp(4);
+            tvDetail.setLayoutParams(dlp);
+            tvDetail.setText(action.detail);
+            tvDetail.setTextColor(palette.textSecondary);
+            tvDetail.setTextSize(12.5f);
+            inner.addView(tvDetail);
+        }
+
+        if ("navigate".equals(action.actionKind) || "diary_note".equals(action.actionKind)) {
+            MaterialButton btnGo = new MaterialButton(activity);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.topMargin = dp(8);
+            btnGo.setLayoutParams(blp);
+            btnGo.setText("diary_note".equals(action.actionKind) ? "打开巡礼手帐查看" : "立即前往");
+            btnGo.setAllCaps(false);
+            btnGo.setTextSize(12f);
+            btnGo.setCornerRadius(dp(14));
+            btnGo.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btnGo.setTextColor(palette.primary);
+            UiMotionHelper.attachSpringPress(btnGo);
+            btnGo.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                AppAgentBridge.executeNavigationTakeover(activity, action.target, action.params);
+            });
+            inner.addView(btnGo);
+        }
+
+        card.addView(inner);
+        layoutFeed.addView(card);
+        UiMotionHelper.staggerFadeSlideIn(20L, card);
+        scrollToBottom();
+    }
+
+    private void appendCompactionSummaryCard(
+            @NonNull AgentContextCompactor.CompactionOutcome outcome,
+            boolean manualTrigger
+    ) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        MaterialCardView card = new MaterialCardView(activity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        lp.bottomMargin = dp(6);
+        card.setLayoutParams(lp);
+        card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
+        card.setCardBackgroundColor(palette.surfaceElevated);
+        card.setRadius(dp(18));
+        card.setCardElevation(0f);
+        card.setStrokeColor(palette.stroke);
+        card.setStrokeWidth(dp(1));
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(14), dp(11), dp(14), dp(11));
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText(manualTrigger ? "✦ 已手动压缩上下文" : "✦ 已自动压缩上下文");
+        tvTitle.setTextColor(palette.primary);
+        tvTitle.setTextSize(12.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(tvTitle);
+
+        TextView tvSaved = new TextView(activity);
+        tvSaved.setText("节省 " + AgentContextCompactor.formatTokenCount(outcome.savedTokens()));
+        tvSaved.setTextSize(10.5f);
+        tvSaved.setTypeface(null, Typeface.BOLD);
+        tvSaved.setTextColor(palette.primary);
+        tvSaved.setBackgroundResource(R.drawable.bg_agent_badge_draft);
+        tvSaved.setPadding(dp(8), dp(2), dp(8), dp(2));
+        head.addView(tvSaved);
+        inner.addView(head);
+
+        TextView tvMeta = new TextView(activity);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(4);
+        tvMeta.setLayoutParams(mlp);
+        tvMeta.setText("已折叠 " + outcome.foldedTurnCount + " 轮较早对话 · 保留最近 " + outcome.keptTurns.size()
+                + " 轮 · " + AgentContextCompactor.formatTokenCount(outcome.tokensBefore)
+                + " → " + AgentContextCompactor.formatTokenCount(outcome.tokensAfter)
+                + (outcome.usedLlm ? "（智能提炼）" : "（本地提炼）"));
+        tvMeta.setTextColor(palette.textSecondary);
+        tvMeta.setTextSize(11.5f);
+        inner.addView(tvMeta);
+
+        TextView tvBody = new TextView(activity);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(6);
+        tvBody.setLayoutParams(blp);
+        tvBody.setText(outcome.newSummary);
+        tvBody.setTextColor(palette.textBody);
+        tvBody.setTextSize(12f);
+        tvBody.setMaxLines(3);
+        tvBody.setEllipsize(TextUtils.TruncateAt.END);
+        inner.addView(tvBody);
+
+        inner.setOnClickListener(v -> tvBody.setMaxLines(tvBody.getMaxLines() <= 4 ? Integer.MAX_VALUE : 3));
+
+        card.addView(inner);
+        layoutFeed.addView(card);
+        UiMotionHelper.staggerFadeSlideIn(0L, card);
+    }
+
+    private void showContextWindowInspectorSheet() {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        AgentContextCompactor.ContextUsageSnapshot usage = measureCurrentContextUsage();
+        BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_bottom_sheet_surface);
+        root.setPadding(dp(20), dp(16), dp(20), dp(22));
+
+        TextView title = new TextView(activity);
+        title.setText("实时上下文窗口与压缩管理");
+        title.setTextSize(17f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(palette.textPrimary);
+        root.addView(title);
+
+        TextView subtitle = new TextView(activity);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        subtitle.setLayoutParams(slp);
+        subtitle.setText(usage.buildInlineLabel()
+                + " · 自动压缩：" + (modelSettings.isAutoCompactEnabled()
+                ? ("开启（≥" + modelSettings.getAutoCompactThresholdPercent() + "%）")
+                : "关闭"));
+        subtitle.setTextSize(12.5f);
+        subtitle.setTextColor(palette.primary);
+        root.addView(subtitle);
+
+        String breakdown = "• 系统指令与 APP 实时通道：" + AgentContextCompactor.formatTokenCount(usage.systemAndAppTokens) + "\n"
+                + "• 已压缩历史工作记忆：" + AgentContextCompactor.formatTokenCount(usage.compressedMemoryTokens)
+                + "（已折叠 " + usage.foldedTurnCount + " 轮）\n"
+                + "• 当前活跃对话轮次：" + AgentContextCompactor.formatTokenCount(usage.historyTokens)
+                + "（" + usage.activeTurnCount + " 条消息）\n"
+                + "• 正在输入草稿：" + AgentContextCompactor.formatTokenCount(usage.draftInputTokens) + "\n"
+                + "• 模型上下文上限：" + AgentContextCompactor.formatTokenCount(usage.contextWindowTokens) + " tokens";
+        TextView tvBreakdown = new TextView(activity);
+        LinearLayout.LayoutParams bdlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bdlp.topMargin = dp(12);
+        tvBreakdown.setLayoutParams(bdlp);
+        tvBreakdown.setText(breakdown);
+        tvBreakdown.setTextSize(13f);
+        tvBreakdown.setLineSpacing(dp(4), 1f);
+        tvBreakdown.setTextColor(palette.textBody);
+        root.addView(tvBreakdown);
+
+        if (!compressedSummary.isEmpty()) {
+            TextView tvMem = new TextView(activity);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mlp.topMargin = dp(10);
+            tvMem.setLayoutParams(mlp);
+            tvMem.setText("当前压缩记忆预览：\n" + compressedSummary);
+            tvMem.setTextSize(12f);
+            tvMem.setMaxLines(6);
+            tvMem.setEllipsize(TextUtils.TruncateAt.END);
+            tvMem.setTextColor(palette.textSecondary);
+            root.addView(tvMem);
+        }
+
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = dp(16);
+        actions.setLayoutParams(alp);
+
+        MaterialButton btnCompactNow = new MaterialButton(activity);
+        btnCompactNow.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnCompactNow.setText("立即压缩上下文");
+        btnCompactNow.setAllCaps(false);
+        btnCompactNow.setCornerRadius(dp(16));
+        btnCompactNow.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
+        btnCompactNow.setTextColor(Color.WHITE);
+        btnCompactNow.setOnClickListener(v -> {
+            dialog.dismiss();
+            triggerContextCompaction(true, null);
+        });
+        actions.addView(btnCompactNow);
+
+        MaterialButton btnAdjust = new MaterialButton(activity);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rlp.setMarginStart(dp(10));
+        btnAdjust.setLayoutParams(rlp);
+        btnAdjust.setText("调整窗口上限");
+        btnAdjust.setAllCaps(false);
+        btnAdjust.setCornerRadius(dp(16));
+        btnAdjust.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnAdjust.setTextColor(palette.primary);
+        btnAdjust.setOnClickListener(v -> {
+            dialog.dismiss();
+            activity.startActivity(new Intent(activity, AgentSettingsActivity.class));
+        });
+        actions.addView(btnAdjust);
+        root.addView(actions);
+
+        AppThemeStyler.applyToBottomSheet(activity, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private void showAppChannelInspectorSheet() {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_bottom_sheet_surface);
+        root.setPadding(dp(20), dp(16), dp(20), dp(22));
+
+        TextView title = new TextView(activity);
+        title.setText("APP 实时信息通道与接管状态");
+        title.setTextSize(17f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(palette.textPrimary);
+        root.addView(title);
+
+        String statusText;
+        if (liveTelemetry != null) {
+            statusText = liveTelemetry.buildPromptSummary(currentContext);
+        } else {
+            statusText = "正在从本地巡礼手帐、应用偏好与云端行程同步实时状态…";
+        }
+        TextView tvInfo = new TextView(activity);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = dp(10);
+        tvInfo.setLayoutParams(ilp);
+        tvInfo.setText(statusText);
+        tvInfo.setTextSize(12.5f);
+        tvInfo.setLineSpacing(dp(4), 1f);
+        tvInfo.setTextColor(palette.textBody);
+        root.addView(tvInfo);
+
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = dp(14);
+        actions.setLayoutParams(alp);
+
+        MaterialButton btnRefresh = new MaterialButton(activity);
+        btnRefresh.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnRefresh.setText("立即同步");
+        btnRefresh.setAllCaps(false);
+        btnRefresh.setCornerRadius(dp(14));
+        btnRefresh.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
+        btnRefresh.setTextColor(Color.WHITE);
+        btnRefresh.setOnClickListener(v -> {
+            dialog.dismiss();
+            refreshLiveAppChannel(true);
+        });
+        actions.addView(btnRefresh);
+
+        MaterialButton btnOpenDiary = new MaterialButton(activity);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dlp.setMarginStart(dp(8));
+        btnOpenDiary.setLayoutParams(dlp);
+        btnOpenDiary.setText("巡礼手帐");
+        btnOpenDiary.setAllCaps(false);
+        btnOpenDiary.setCornerRadius(dp(14));
+        btnOpenDiary.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnOpenDiary.setTextColor(palette.primary);
+        btnOpenDiary.setOnClickListener(v -> {
+            dialog.dismiss();
+            AppAgentBridge.executeNavigationTakeover(activity, "pilgrim_diary", null);
+        });
+        actions.addView(btnOpenDiary);
+
+        MaterialButton btnOpenCamera = new MaterialButton(activity);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.setMarginStart(dp(8));
+        btnOpenCamera.setLayoutParams(clp);
+        btnOpenCamera.setText("拍照识图");
+        btnOpenCamera.setAllCaps(false);
+        btnOpenCamera.setCornerRadius(dp(14));
+        btnOpenCamera.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnOpenCamera.setTextColor(palette.primary);
+        btnOpenCamera.setOnClickListener(v -> {
+            dialog.dismiss();
+            AppAgentBridge.executeNavigationTakeover(activity, "home_camera", null);
+        });
+        actions.addView(btnOpenCamera);
+        root.addView(actions);
+
+        AppThemeStyler.applyToBottomSheet(activity, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+    }
+}

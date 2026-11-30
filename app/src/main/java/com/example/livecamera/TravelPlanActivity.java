@@ -227,10 +227,64 @@ public class TravelPlanActivity extends AppCompatActivity {
             addCurrentPlaceToSelectedPlan();
         });
 
+        MaterialButton btnTravelPlanAgent = findViewById(R.id.btnTravelPlanAgent);
+        if (btnTravelPlanAgent != null) {
+            UiMotionHelper.attachSpringPress(btnTravelPlanAgent);
+            btnTravelPlanAgent.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openAgentForCurrentPlan();
+            });
+        }
+
         UiMotionHelper.attachSpringPress(btnTravelEmptyAction);
         UiMotionHelper.attachSpringPress(btnTravelPlanAddPlace);
         updateHeaderBadge(authSession != null && authSession.isLoggedIn() ? "同步中" : "未登录");
         updateAddPlaceButton();
+    }
+
+    private void openAgentForCurrentPlan() {
+        String planTitle = "";
+        List<TourAgentModels.AgentStopItem> stops = new ArrayList<>();
+        if (currentOverview != null) {
+            if (currentOverview.getPlan() != null && currentOverview.getPlan().getPlanName() != null) {
+                planTitle = currentOverview.getPlan().getPlanName();
+            }
+            if (currentOverview.getAttractions() != null) {
+                for (TourTravelAttractionResult a : currentOverview.getAttractions()) {
+                    if (a == null || a.getAttractionName() == null || a.getAttractionName().trim().isEmpty()) {
+                        continue;
+                    }
+                    stops.add(new TourAgentModels.AgentStopItem(
+                            a.getAttractionName(),
+                            a.getAddress(),
+                            a.getDescription(),
+                            a.getLatitude(),
+                            a.getLongitude(),
+                            "",
+                            "",
+                            null,
+                            null,
+                            "existing"
+                    ));
+                }
+            }
+        }
+        TourAgentModels.AgentContextSnapshot ctx = new TourAgentModels.AgentContextSnapshot(
+                "travel_plan",
+                "",
+                0,
+                currentPlaceName,
+                currentPlaceAddress,
+                hasCurrentPlaceLatitude ? currentPlaceLatitude : null,
+                hasCurrentPlaceLongitude ? currentPlaceLongitude : null,
+                selectedPlanId,
+                planTitle,
+                stops,
+                null,
+                "帮我优化当前待出行计划的顺路顺序，并看看要不要补充周边机位",
+                "plan_route"
+        );
+        AgentAssistantSheet.show(this, ctx);
     }
 
     private void applyThemeStyling() {

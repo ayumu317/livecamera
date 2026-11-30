@@ -44,13 +44,31 @@ android {
             "DOUBAO_MODEL_ID",
             "doubao-seed-evolving"
         )
+        val opencodeGoBaseUrl = buildConfigString(
+            "OPENCODE_GO_BASE_URL",
+            "https://opencode.ai/zen/go/v1"
+        )
         buildConfigField("String", "SITES_BASE_URL", "\"$sitesBaseUrl\"")
         buildConfigField("String", "MANAGEMENT_BASE_URL", "\"$sitesBaseUrl\"")
         buildConfigField("String", "DOUBAO_MODEL_ID", "\"$doubaoModelId\"")
+        buildConfigField("String", "OPENCODE_GO_BASE_URL", "\"$opencodeGoBaseUrl\"")
+    }
+
+    val enableLocalOpenCodeDebugKey = (project.findProperty("ENABLE_LOCAL_OPENCODE_DEBUG_KEY") as String?)
+        ?.trim()
+        ?.equals("true", ignoreCase = true) == true
+    val debugOpenCodeGoApiKey = if (enableLocalOpenCodeDebugKey) {
+        buildConfigString("OPENCODE_GO_API_KEY", "")
+    } else {
+        ""
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "OPENCODE_GO_API_KEY", "\"$debugOpenCodeGoApiKey\"")
+        }
         release {
+            buildConfigField("String", "OPENCODE_GO_API_KEY", "\"\"")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
