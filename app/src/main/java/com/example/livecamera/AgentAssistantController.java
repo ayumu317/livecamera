@@ -36,10 +36,13 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.UUID;
 
 /**
@@ -64,6 +67,7 @@ public final class AgentAssistantController {
     private final TourAuthSession authSession;
     private final AgentModelSettings modelSettings;
     private final PilgrimAssistantStore pilgrimStore;
+    private final AgentSessionStore sessionStore;
 
     private final List<TourAgentModels.AgentChatMessage> messages = new ArrayList<>();
     private final List<TourAgentModels.AgentCard> activeProposals = new ArrayList<>();
@@ -78,6 +82,10 @@ public final class AgentAssistantController {
     private int compressionCount = 0;
     private boolean isCompacting = false;
     private String sessionId = "";
+    private String currentSessionTitle = "";
+    private String currentProjectId = "";
+    private String currentSessionCreatedAt = "";
+    private boolean currentSessionPinned = false;
     private boolean isRequestRunning = false;
     private boolean destroyed = false;
 
@@ -85,6 +93,8 @@ public final class AgentAssistantController {
     private final TextView tvContextText;
     private final View btnClearContext;
     @Nullable private final HorizontalScrollView layoutPilgrimV01Strip;
+    @Nullable private final TextView btnPilgrimHistory;
+    @Nullable private final TextView btnPilgrimNewChat;
     @Nullable private final TextView tvPilgrimVisionFallbackBadge;
     @Nullable private final TextView btnPilgrimWorkCandidates;
     @Nullable private final TextView btnPilgrimLayeredGuide;
@@ -143,11 +153,14 @@ public final class AgentAssistantController {
         this.authSession = new TourAuthSession(activity);
         this.modelSettings = new AgentModelSettings(activity);
         this.pilgrimStore = new PilgrimAssistantStore(activity);
+        this.sessionStore = new AgentSessionStore(activity);
 
         this.layoutContextBar = workspaceRoot.findViewById(R.id.layoutAgentContextBar);
         this.tvContextText = workspaceRoot.findViewById(R.id.tvAgentContextText);
         this.btnClearContext = workspaceRoot.findViewById(R.id.btnAgentClearContext);
         this.layoutPilgrimV01Strip = workspaceRoot.findViewById(R.id.layoutPilgrimV01Strip);
+        this.btnPilgrimHistory = workspaceRoot.findViewById(R.id.btnPilgrimHistory);
+        this.btnPilgrimNewChat = workspaceRoot.findViewById(R.id.btnPilgrimNewChat);
         this.tvPilgrimVisionFallbackBadge = workspaceRoot.findViewById(R.id.tvPilgrimVisionFallbackBadge);
         this.btnPilgrimWorkCandidates = workspaceRoot.findViewById(R.id.btnPilgrimWorkCandidates);
         this.btnPilgrimLayeredGuide = workspaceRoot.findViewById(R.id.btnPilgrimLayeredGuide);
@@ -220,6 +233,26 @@ public final class AgentAssistantController {
                 refreshContextPill();
                 refreshPilgrimV01Strip();
                 refreshContextMeter();
+                persistCurrentSessionIfNonEmpty();
+            });
+        }
+
+        if (btnPilgrimHistory != null) {
+            UiMotionHelper.attachSpringPress(btnPilgrimHistory);
+            btnPilgrimHistory.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                hideContextPopover();
+                openSessionHistorySheet();
+            });
+        }
+        if (btnPilgrimNewChat != null) {
+            UiMotionHelper.attachSpringPress(btnPilgrimNewChat);
+            btnPilgrimNewChat.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                hideContextPopover();
+                startFreshConversation(currentProjectId);
             });
         }
 
@@ -647,6 +680,7 @@ public final class AgentAssistantController {
                         messages.clear();
                         messages.addAll(outcome.keptTurns);
                         appendCompactionSummaryCard(outcome, manualTrigger);
+                        persistCurrentSessionIfNonEmpty();
                     }
                     refreshContextMeter();
                     scrollToBottom();
@@ -704,6 +738,7 @@ public final class AgentAssistantController {
         TourAgentModels.AgentChatMessage userMsg = new TourAgentModels.AgentChatMessage(true, clean, null, "");
         messages.add(userMsg);
         appendUserBubble(clean);
+        persistCurrentSessionIfNonEmpty();
         refreshContextMeter();
 
         isRequestRunning = true;
@@ -803,7 +838,10 @@ public final class AgentAssistantController {
                             stopThinkingIndicator();
                             updateSendButtonState();
 
-                            if (!result.sessionId.isEmpty()) {
+                            if (!result.sessionId.isEmpty() && !result.sessionId.equals(sessionId)) {
+                                if (!sessionId.isEmpty()) {
+                                    sessionStore.deleteSession(authSession.getCurrentAppUserId(), sessionId);
+                                }
                                 sessionId = result.sessionId;
                             }
                             String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
@@ -828,6 +866,7 @@ public final class AgentAssistantController {
                             streamingReplyView = null;
                             streamingReasoningView = null;
                             streamingReasoningBox = null;
+                            persistCurrentSessionIfNonEmpty();
                             notifyPendingCount();
                             refreshContextMeter();
                             scrollToBottom();
@@ -992,10 +1031,16 @@ public final class AgentAssistantController {
     }
 
     private void appendStructuredCard(@NonNull TourAgentModels.AgentCard card) {
+        appendStructuredCard(card, false);
+    }
+
+    private void appendStructuredCard(@NonNull TourAgentModels.AgentCard card, boolean isRestoring) {
         if ("spot_list".equals(card.type) && !card.spots.isEmpty()) {
             appendSpotListCard(card);
         } else if ("route_draft".equals(card.type) && !card.stops.isEmpty()) {
-            autoSaveRouteDraftCard(card);
+            if (!isRestoring) {
+                autoSaveRouteDraftCard(card);
+            }
             appendRouteDraftCard(card);
         } else if ("action_proposal".equals(card.type) && !card.items.isEmpty()) {
             activeProposals.add(card);
@@ -1052,6 +1097,37 @@ public final class AgentAssistantController {
         if (destroyed || layoutPilgrimV01Strip == null) return;
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         String appUserId = authSession.getCurrentAppUserId();
+
+        // 0. Session history & custom project chip + New chat chip
+        if (btnPilgrimHistory != null) {
+            AgentSessionStore.AgentProject activeProject = currentProjectId.isEmpty()
+                    ? null
+                    : sessionStore.findProject(appUserId, currentProjectId);
+            if (activeProject != null) {
+                btnPilgrimHistory.setText("历史 · " + activeProject.name);
+                styleStripChipSoftPrimary(btnPilgrimHistory, palette);
+            } else {
+                if (!currentProjectId.isEmpty()) {
+                    currentProjectId = "";
+                }
+                int totalCount = sessionStore.listSessions(appUserId).size();
+                if (totalCount > 0) {
+                    btnPilgrimHistory.setText("历史会话 (" + totalCount + ")");
+                    styleStripChipSoftPrimary(btnPilgrimHistory, palette);
+                } else {
+                    btnPilgrimHistory.setText("历史会话");
+                    styleStripChipNeutral(btnPilgrimHistory, palette);
+                }
+            }
+        }
+        if (btnPilgrimNewChat != null) {
+            btnPilgrimNewChat.setText("＋ 新对话");
+            if (!messages.isEmpty()) {
+                styleStripChipSoftPrimary(btnPilgrimNewChat, palette);
+            } else {
+                styleStripChipNeutral(btnPilgrimNewChat, palette);
+            }
+        }
 
         // 1. Transparent vision fallback / model badge
         if (tvPilgrimVisionFallbackBadge != null) {
@@ -1256,6 +1332,7 @@ public final class AgentAssistantController {
                         refreshContextMeter();
                         scrollToBottom();
                     }
+                    persistCurrentSessionIfNonEmpty();
                 }
         );
     }
@@ -1282,6 +1359,7 @@ public final class AgentAssistantController {
                         refreshContextPill();
                         refreshPilgrimV01Strip();
                         refreshContextMeter();
+                        persistCurrentSessionIfNonEmpty();
                         Toast.makeText(activity, "已确认当前取景机位，已解锁现场导览与导航入口", Toast.LENGTH_SHORT).show();
                     }
 
@@ -1353,6 +1431,7 @@ public final class AgentAssistantController {
                                 + updatedDraft.activeStops.size() + " 站，预计总耗时约 "
                                 + updatedDraft.estimateTotalMinutes() + " 分钟。如需写入正式行程，可在「路线草稿」中发起确认提案。";
                         appendLocalAssistantBubble("行程中重排", confirmSummary);
+                        persistCurrentSessionIfNonEmpty();
                         refreshPilgrimV01Strip();
                         refreshContextMeter();
                         scrollToBottom();
@@ -1427,6 +1506,7 @@ public final class AgentAssistantController {
                 Collections.singletonList(proposalCard),
                 "pilgrim_v01_draft"
         ));
+        persistCurrentSessionIfNonEmpty();
         notifyPendingCount();
         refreshContextMeter();
         scrollToBottom();
@@ -1799,6 +1879,24 @@ public final class AgentAssistantController {
         UiMotionHelper.attachSpringPress(btnConfirm);
         UiMotionHelper.attachSpringPress(btnOpenPlan);
 
+        if ("confirmed".equals(proposal.status)) {
+            tvBadge.setText("已写入行程");
+            tvBadge.setTextColor(Color.parseColor("#0F7B58"));
+            tvBadge.setBackgroundResource(R.drawable.bg_agent_badge_done);
+            card.setStrokeColor(Color.parseColor("#18B797"));
+            layoutActions.setVisibility(View.GONE);
+            btnOpenPlan.setVisibility(View.VISIBLE);
+        } else if ("cancelled".equals(proposal.status)) {
+            tvBadge.setText("已暂不写入");
+            tvBadge.setTextColor(palette.textSecondary);
+            GradientDrawable cancelledBg = new GradientDrawable();
+            cancelledBg.setCornerRadius(dp(99));
+            cancelledBg.setColor(palette.surfaceElevated);
+            tvBadge.setBackground(cancelledBg);
+            card.setStrokeColor(palette.stroke);
+            layoutActions.setVisibility(View.GONE);
+        }
+
         btnCancel.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             proposal.status = "cancelled";
@@ -1810,6 +1908,7 @@ public final class AgentAssistantController {
             tvBadge.setBackground(cancelledBg);
             card.setStrokeColor(palette.stroke);
             layoutActions.setVisibility(View.GONE);
+            persistCurrentSessionIfNonEmpty();
             notifyPendingCount();
         });
 
@@ -1970,6 +2069,7 @@ public final class AgentAssistantController {
                             btnOpenPlan.setVisibility(View.VISIBLE);
                             UiMotionHelper.confirm(card);
                             Toast.makeText(activity, result.message, Toast.LENGTH_SHORT).show();
+                            persistCurrentSessionIfNonEmpty();
                             notifyPendingCount();
                         });
                     }
@@ -2450,6 +2550,309 @@ public final class AgentAssistantController {
         row.addView(tvStatus);
 
         container.addView(row);
+    }
+
+    // =========================================================================
+    // Session Persistence, History Sheet & Custom Project Lifecycle
+    // =========================================================================
+
+    private void openSessionHistorySheet() {
+        persistCurrentSessionIfNonEmpty();
+        final String appUserId = authSession.getCurrentAppUserId();
+        AgentSessionHistorySheet.show(
+                activity,
+                sessionStore,
+                appUserId,
+                sessionId,
+                new AgentSessionHistorySheet.SessionCallbacks() {
+                    @Override
+                    public void onSelectSession(@NonNull AgentSessionStore.SavedSession session) {
+                        restoreSavedSession(session);
+                    }
+
+                    @Override
+                    public void onNewSession(@NonNull String initialProjectId) {
+                        startFreshConversation(initialProjectId);
+                    }
+
+                    @Override
+                    public void onActiveSessionChanged(@Nullable AgentSessionStore.SavedSession updatedOrNull) {
+                        if (destroyed) return;
+                        if (updatedOrNull == null) {
+                            if (isRequestRunning || isCompacting) {
+                                sessionId = "";
+                                currentSessionTitle = "";
+                                currentSessionCreatedAt = "";
+                                currentSessionPinned = false;
+                                refreshPilgrimV01Strip();
+                                return;
+                            }
+                            resetConversationWorkspace(currentProjectId, false);
+                        } else {
+                            currentSessionTitle = updatedOrNull.title;
+                            currentProjectId = updatedOrNull.projectId;
+                            currentSessionPinned = updatedOrNull.pinned;
+                            refreshPilgrimV01Strip();
+                        }
+                    }
+
+                    @Override
+                    public void onSheetDismissed() {
+                        if (!destroyed) {
+                            refreshPilgrimV01Strip();
+                        }
+                    }
+                }
+        );
+    }
+
+    public void startFreshConversation(@NonNull String initialProjectId) {
+        if (destroyed) return;
+        if (isRequestRunning || isCompacting) {
+            Toast.makeText(activity, "请等待当前回复完成后再切换对话", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        resetConversationWorkspace(initialProjectId, true);
+    }
+
+    private void resetConversationWorkspace(@NonNull String initialProjectId, boolean persistBeforeReset) {
+        if (persistBeforeReset) {
+            persistCurrentSessionIfNonEmpty();
+        }
+        hideReasoningPopover();
+        hideContextPopover();
+
+        String appUserId = authSession.getCurrentAppUserId();
+        String cleanProjectId = initialProjectId.trim();
+        if (!cleanProjectId.isEmpty() && sessionStore.findProject(appUserId, cleanProjectId) == null) {
+            cleanProjectId = "";
+        }
+
+        sessionId = "";
+        currentSessionTitle = "";
+        currentSessionCreatedAt = "";
+        currentSessionPinned = false;
+        currentProjectId = cleanProjectId;
+        messages.clear();
+        activeProposals.clear();
+        compressedSummary = "";
+        foldedTurnCount = 0;
+        compressionCount = 0;
+        streamingReplyView = null;
+        streamingReasoningView = null;
+        streamingReasoningBox = null;
+        layoutFeed.removeAllViews();
+
+        if (cardWelcome != null) {
+            cardWelcome.setVisibility(View.VISIBLE);
+        }
+        notifyPendingCount();
+        refreshContextMeter();
+        refreshPilgrimV01Strip();
+        if (scrollMessages != null) {
+            scrollMessages.post(() -> scrollMessages.fullScroll(View.FOCUS_UP));
+        }
+    }
+
+    public void restoreSavedSession(@NonNull AgentSessionStore.SavedSession saved) {
+        if (destroyed) return;
+        if (isRequestRunning || isCompacting) {
+            Toast.makeText(activity, "请等待当前回复完成后再切换对话", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!sessionId.equals(saved.sessionId)) {
+            persistCurrentSessionIfNonEmpty();
+        }
+        hideReasoningPopover();
+        hideContextPopover();
+
+        String appUserId = authSession.getCurrentAppUserId();
+        AgentSessionStore.SavedSession target = sessionStore.getSession(appUserId, saved.sessionId);
+        if (target == null) {
+            target = saved;
+        }
+
+        sessionId = target.sessionId;
+        currentSessionTitle = target.title;
+        currentProjectId = (!target.projectId.isEmpty() && sessionStore.findProject(appUserId, target.projectId) != null)
+                ? target.projectId
+                : "";
+        currentSessionCreatedAt = target.createdAtIso;
+        currentSessionPinned = target.pinned;
+        compressedSummary = target.compressedSummary;
+        foldedTurnCount = target.foldedTurnCount;
+        compressionCount = target.compressionCount;
+        currentContext = stripInitialPromptFromSnapshot(target.contextSnapshot, target.contextSnapshot.spotConfirmed);
+        spotConfirmed = currentContext.spotConfirmed;
+        anchorLocationKey = !currentContext.locationName.isEmpty()
+                ? currentContext.locationName
+                : currentContext.address;
+
+        messages.clear();
+        messages.addAll(target.messages);
+        activeProposals.clear();
+        streamingReplyView = null;
+        streamingReasoningView = null;
+        streamingReasoningBox = null;
+        layoutFeed.removeAllViews();
+
+        if (!compressedSummary.isEmpty() && foldedTurnCount > 0) {
+            appendRestoredCompactedSummaryBanner(compressedSummary, foldedTurnCount);
+        }
+
+        for (TourAgentModels.AgentChatMessage msg : messages) {
+            if (msg == null) continue;
+            if (msg.fromUser) {
+                appendUserBubble(msg.text);
+            } else {
+                if (!msg.text.trim().isEmpty()) {
+                    String badgeLabel = "pilgrim_v01".equals(msg.mode) ? "无剧透导览" : "已保存回复";
+                    appendRestoredAssistantBubble(badgeLabel, msg.text);
+                }
+                for (TourAgentModels.AgentCard card : msg.cards) {
+                    if (card != null) {
+                        appendStructuredCard(card, true);
+                    }
+                }
+            }
+        }
+
+        if (cardWelcome != null) {
+            cardWelcome.setVisibility(messages.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        refreshContextPill();
+        refreshContextMeter();
+        refreshPilgrimV01Strip();
+        notifyPendingCount();
+        scrollToBottom();
+    }
+
+    private void persistCurrentSessionIfNonEmpty() {
+        if (destroyed || messages.isEmpty()) {
+            return;
+        }
+        if (sessionId.trim().isEmpty()) {
+            sessionId = "pa_chat_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        }
+        if (currentSessionTitle.trim().isEmpty()) {
+            currentSessionTitle = AgentSessionStore.deriveAutoTitle(currentContext, messages);
+        }
+        String nowIso = formatNowIsoUtc();
+        if (currentSessionCreatedAt.trim().isEmpty()) {
+            currentSessionCreatedAt = nowIso;
+        }
+        String appUserId = authSession.getCurrentAppUserId();
+        if (!currentProjectId.isEmpty() && sessionStore.findProject(appUserId, currentProjectId) == null) {
+            currentProjectId = "";
+        }
+        TourAgentModels.AgentContextSnapshot cleanSnapshot = stripInitialPromptFromSnapshot(currentContext, spotConfirmed);
+        AgentSessionStore.SavedSession saved = new AgentSessionStore.SavedSession(
+                sessionId,
+                currentSessionTitle,
+                currentProjectId,
+                "",
+                currentSessionPinned,
+                currentSessionCreatedAt,
+                nowIso,
+                compressedSummary,
+                foldedTurnCount,
+                compressionCount,
+                cleanSnapshot,
+                new ArrayList<>(messages)
+        );
+        AgentSessionStore.SavedSession stored = sessionStore.saveOrUpdateSession(appUserId, saved);
+        currentSessionTitle = stored.title;
+        currentSessionCreatedAt = stored.createdAtIso;
+        refreshPilgrimV01Strip();
+    }
+
+    private void appendRestoredAssistantBubble(@NonNull String stateLabel, @NonNull String bodyText) {
+        View prevBox = streamingReasoningBox;
+        TextView prevReason = streamingReasoningView;
+        TextView tv = appendAssistantBubbleShell(stateLabel);
+        tv.setText(bodyText);
+        streamingReasoningBox = prevBox;
+        streamingReasoningView = prevReason;
+    }
+
+    private void appendRestoredCompactedSummaryBanner(@NonNull String summaryText, int foldedTurns) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        MaterialCardView card = new MaterialCardView(activity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(6);
+        card.setLayoutParams(lp);
+        card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
+        card.setCardBackgroundColor(palette.surfaceElevated);
+        card.setRadius(dp(18));
+        card.setCardElevation(0f);
+        card.setStrokeColor(palette.stroke);
+        card.setStrokeWidth(dp(1));
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(14), dp(11), dp(14), dp(11));
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText("✦ 较早对话记忆摘要（已折叠 " + foldedTurns + " 轮）");
+        tvTitle.setTextColor(palette.primary);
+        tvTitle.setTextSize(12.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        inner.addView(tvTitle);
+
+        TextView tvBody = new TextView(activity);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(5);
+        tvBody.setLayoutParams(blp);
+        tvBody.setText(summaryText);
+        tvBody.setTextColor(palette.textBody);
+        tvBody.setTextSize(12f);
+        tvBody.setMaxLines(3);
+        tvBody.setEllipsize(TextUtils.TruncateAt.END);
+        inner.addView(tvBody);
+
+        inner.setOnClickListener(v -> tvBody.setMaxLines(tvBody.getMaxLines() <= 4 ? Integer.MAX_VALUE : 3));
+        card.addView(inner);
+        layoutFeed.addView(card);
+    }
+
+    @NonNull
+    private static TourAgentModels.AgentContextSnapshot stripInitialPromptFromSnapshot(
+            @Nullable TourAgentModels.AgentContextSnapshot src,
+            boolean effectiveSpotConfirmed
+    ) {
+        if (src == null) {
+            return TourAgentModels.AgentContextSnapshot.empty();
+        }
+        return new TourAgentModels.AgentContextSnapshot(
+                src.sourceScreen,
+                src.animeName,
+                src.subjectId,
+                src.locationName,
+                src.address,
+                src.latitude,
+                src.longitude,
+                src.travelPlanId,
+                src.travelPlanTitle,
+                src.existingStops,
+                src.diaryEntries,
+                "",
+                "",
+                src.visionModelLabel,
+                src.visionFallbackUsed,
+                src.visionFallbackReason,
+                effectiveSpotConfirmed,
+                src.workCandidates
+        );
+    }
+
+    @NonNull
+    private static String formatNowIsoUtc() {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return fmt.format(new Date());
     }
 
     private int dp(int value) {

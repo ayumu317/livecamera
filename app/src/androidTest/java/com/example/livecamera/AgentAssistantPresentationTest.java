@@ -340,6 +340,150 @@ public class AgentAssistantPresentationTest {
         }
     }
 
+    @Test
+    public void sessionHistoryAndCustomProjects_rendersChipsOpensSheetAndRestoresSavedSession() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        AgentSessionStore store = new AgentSessionStore(appContext);
+        String appUserId = new TourAuthSession(appContext).getCurrentAppUserId();
+        String testProjectName = "东京秋叶原巡礼";
+        String testSessionId = "test_sess_akihabara_restore";
+
+        boolean projectExistedBefore = false;
+        for (AgentSessionStore.AgentProject existing : store.listProjects(appUserId)) {
+            if (existing.name.equalsIgnoreCase(testProjectName)) {
+                projectExistedBefore = true;
+                break;
+            }
+        }
+
+        String createdProjectId = null;
+        try {
+            AgentSessionStore.AgentProject project = store.createProject(appUserId, testProjectName, "#4666F6");
+            createdProjectId = project.id;
+
+            List<TourAgentModels.AgentChatMessage> savedMessages = Arrays.asList(
+                    new TourAgentModels.AgentChatMessage(
+                            true,
+                            "帮我规划秋叶原无线电会馆周边的巡礼路线",
+                            null,
+                            ""
+                    ),
+                    new TourAgentModels.AgentChatMessage(
+                            false,
+                            "建议从秋叶原电气街口出发，依次探访无线电会馆与芳林公园周边实景机位。",
+                            null,
+                            "cloud"
+                    )
+            );
+            TourAgentModels.AgentContextSnapshot savedCtx = new TourAgentModels.AgentContextSnapshot(
+                    "home_result",
+                    "命运石之门",
+                    3154,
+                    "秋叶原无线电会馆",
+                    "东京都千代田区外神田 1-15-16",
+                    35.6980,
+                    139.7719,
+                    0,
+                    "",
+                    null,
+                    null,
+                    "",
+                    ""
+            );
+            AgentSessionStore.SavedSession savedSession = new AgentSessionStore.SavedSession(
+                    testSessionId,
+                    "命运石之门秋叶原巡礼",
+                    project.id,
+                    "",
+                    true,
+                    null,
+                    null,
+                    "",
+                    0,
+                    0,
+                    savedCtx,
+                    savedMessages
+            );
+            store.saveOrUpdateSession(appUserId, savedSession);
+
+            Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+            try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+                scenario.onActivity(activity -> {
+                    TextView btnHistory = activity.findViewById(R.id.btnPilgrimHistory);
+                    TextView btnNewChat = activity.findViewById(R.id.btnPilgrimNewChat);
+
+                    assertNotNull(btnHistory);
+                    assertNotNull(btnNewChat);
+                    assertEquals(View.VISIBLE, btnHistory.getVisibility());
+                    assertEquals(View.VISIBLE, btnNewChat.getVisibility());
+                    assertTrue(btnHistory.isClickable());
+                    assertTrue(btnNewChat.isClickable());
+                    assertTrue("Expected btnPilgrimHistory to show 历史会话, got: " + btnHistory.getText(),
+                            btnHistory.getText().toString().contains("历史会话"));
+
+                    btnHistory.performClick();
+                });
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    scenario.onActivity(activity -> {
+                        View sheetHeading = findInGlobalWindows("历史会话与项目");
+                        View projectChip = findInGlobalWindows(testProjectName);
+                        View sessionTitleView = findInGlobalWindows("命运石之门秋叶原巡礼");
+                        assertNotNull("Session history sheet heading should be visible", sheetHeading);
+                        assertNotNull("Custom project chip should be visible", projectChip);
+                        assertNotNull("Saved session card should be visible", sessionTitleView);
+
+                        assertTrue("Clicking saved session card should succeed",
+                                performClickOnSelfOrClickableParent(sessionTitleView));
+                    });
+
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    scenario.onActivity(activity -> {
+                        View cardWelcome = activity.findViewById(R.id.cardAgentWelcome);
+                        ViewGroup layoutFeed = activity.findViewById(R.id.layoutAgentFeed);
+                        TextView btnHistory = activity.findViewById(R.id.btnPilgrimHistory);
+                        TextView btnNewChat = activity.findViewById(R.id.btnPilgrimNewChat);
+                        View contextBar = activity.findViewById(R.id.layoutAgentContextBar);
+                        TextView tvContext = activity.findViewById(R.id.tvAgentContextText);
+
+                        assertEquals(View.GONE, cardWelcome.getVisibility());
+                        assertTrue("Restored feed should contain user + assistant bubbles",
+                                layoutFeed.getChildCount() >= 2);
+                        assertEquals("历史 · " + testProjectName, btnHistory.getText().toString());
+                        assertEquals(View.VISIBLE, contextBar.getVisibility());
+                        assertTrue(tvContext.getText().toString().contains("秋叶原无线电会馆"));
+
+                        btnNewChat.performClick();
+                        assertEquals(View.VISIBLE, cardWelcome.getVisibility());
+                        assertEquals(0, layoutFeed.getChildCount());
+                    });
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                }
+            }
+        } finally {
+            store.deleteSession(appUserId, testSessionId);
+            if (!projectExistedBefore && createdProjectId != null) {
+                store.deleteProject(appUserId, createdProjectId);
+            }
+        }
+    }
+
+    private static boolean performClickOnSelfOrClickableParent(@Nullable View target) {
+        View cur = target;
+        while (cur != null) {
+            if (cur.hasOnClickListeners()) {
+                return cur.performClick();
+            }
+            if (cur.getParent() instanceof View) {
+                cur = (View) cur.getParent();
+            } else {
+                break;
+            }
+        }
+        return false;
+    }
+
     @Nullable
     private static View findInGlobalWindows(@NonNull String substring) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

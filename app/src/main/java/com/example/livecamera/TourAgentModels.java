@@ -471,7 +471,16 @@ public final class TourAgentModels {
             try {
                 JsonElement el = JsonParser.parseString(raw);
                 if (!el.isJsonObject()) return empty();
-                JsonObject obj = el.getAsJsonObject();
+                return fromJsonObject(el.getAsJsonObject());
+            } catch (Exception ignored) {
+                return empty();
+            }
+        }
+
+        @NonNull
+        public static AgentContextSnapshot fromJsonObject(@Nullable JsonObject obj) {
+            if (obj == null) return empty();
+            try {
                 List<AgentStopItem> stops = new ArrayList<>();
                 if (obj.has("existing_stops") && obj.get("existing_stops").isJsonArray()) {
                     for (JsonElement item : obj.getAsJsonArray("existing_stops")) {
@@ -586,6 +595,39 @@ public final class TourAgentModels {
             this.items = items == null ? Collections.emptyList() : Collections.unmodifiableList(new ArrayList<>(items));
             this.phase = safeText(phase);
             this.summary = safeText(summary);
+        }
+
+        @NonNull
+        public JsonObject toJsonObject() {
+            JsonObject obj = new JsonObject();
+            obj.addProperty("type", type);
+            if (!id.isEmpty()) obj.addProperty("id", id);
+            if (!proposalId.isEmpty()) obj.addProperty("proposal_id", proposalId);
+            if (!proposalHash.isEmpty()) obj.addProperty("proposal_hash", proposalHash);
+            if (!actionType.isEmpty()) obj.addProperty("action_type", actionType);
+            if (!title.isEmpty()) obj.addProperty("title", title);
+            if (!subtitle.isEmpty()) obj.addProperty("subtitle", subtitle);
+            if (!status.isEmpty()) obj.addProperty("status", status);
+            if (targetPlanId > 0) obj.addProperty("target_plan_id", targetPlanId);
+            if (!targetPlanTitle.isEmpty()) obj.addProperty("target_plan_title", targetPlanTitle);
+            if (requiresLogin) obj.addProperty("requires_login", true);
+            if (!confirmLabel.isEmpty()) obj.addProperty("confirm_label", confirmLabel);
+            if (!cancelLabel.isEmpty()) obj.addProperty("cancel_label", cancelLabel);
+            if (!spots.isEmpty()) obj.add("spots", toStopArray(spots));
+            if (!stops.isEmpty()) obj.add("stops", toStopArray(stops));
+            if (!items.isEmpty()) obj.add("items", toStopArray(items));
+            if (!phase.isEmpty()) obj.addProperty("phase", phase);
+            if (!summary.isEmpty()) obj.addProperty("summary", summary);
+            return obj;
+        }
+
+        @NonNull
+        private static JsonArray toStopArray(@NonNull List<AgentStopItem> list) {
+            JsonArray arr = new JsonArray();
+            for (AgentStopItem item : list) {
+                if (item != null) arr.add(item.toJsonObject());
+            }
+            return arr;
         }
 
         @Nullable
@@ -727,6 +769,41 @@ public final class TourAgentModels {
             this.text = safeText(text);
             this.cards = cards == null ? Collections.emptyList() : new ArrayList<>(cards);
             this.mode = safeText(mode);
+        }
+
+        @NonNull
+        public JsonObject toJsonObject() {
+            JsonObject obj = new JsonObject();
+            obj.addProperty("from_user", fromUser);
+            obj.addProperty("text", text);
+            if (!mode.isEmpty()) obj.addProperty("mode", mode);
+            if (!cards.isEmpty()) {
+                JsonArray arr = new JsonArray();
+                for (AgentCard card : cards) {
+                    if (card != null) arr.add(card.toJsonObject());
+                }
+                obj.add("cards", arr);
+            }
+            return obj;
+        }
+
+        @Nullable
+        public static AgentChatMessage fromJson(@Nullable JsonObject obj) {
+            if (obj == null) return null;
+            boolean fromUser = optBoolean(obj, "from_user");
+            String text = optString(obj, "text");
+            String mode = optString(obj, "mode");
+            List<AgentCard> cards = new ArrayList<>();
+            if (obj.has("cards") && obj.get("cards").isJsonArray()) {
+                for (JsonElement el : obj.getAsJsonArray("cards")) {
+                    if (el.isJsonObject()) {
+                        AgentCard card = AgentCard.fromJson(el.getAsJsonObject());
+                        if (card != null) cards.add(card);
+                    }
+                }
+            }
+            if (text.isEmpty() && cards.isEmpty()) return null;
+            return new AgentChatMessage(fromUser, text, cards, mode);
         }
     }
 
