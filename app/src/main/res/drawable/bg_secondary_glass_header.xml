@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Translucent light frosted glass vertical gradient -->
+    <item android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="#D8F5F7FF"
+                android:startColor="#EAFFFFFF" />
+        </shape>
+    </item>
+    <!-- Subtle luminous bottom hairline border -->
+    <item android:gravity="bottom">
+        <shape android:shape="rectangle">
+            <size android:height="1dp" />
+            <gradient
+                android:angle="0"
+                android:centerColor="#80DCE3FA"
+                android:endColor="#38FF6B9D"
+                android:startColor="#385B6CFF" />
+        </shape>
+    </item>
+</layer-list>

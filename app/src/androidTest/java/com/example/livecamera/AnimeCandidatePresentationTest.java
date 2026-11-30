@@ -79,6 +79,20 @@ public class AnimeCandidatePresentationTest {
                         LinearLayout personalCard = (LinearLayout) ((android.view.ViewGroup) candidates.getChildAt(1)).getChildAt(0);
                         assertEquals("虹咲学园学园偶像同好会", ((TextView) personalCard.getChildAt(0)).getText().toString());
                         assertEquals("来自你对这张照片的纠正", ((TextView) personalCard.getChildAt(1)).getText().toString());
+
+                        result.remove("personal_correction_work");
+                        result.addProperty("location_name", "镰仓高校前站");
+                        result.add("anime_names", new com.google.gson.JsonArray());
+                        com.google.gson.JsonArray sourced = com.google.gson.JsonParser.parseString(
+                                "[{\"name_cn\":\"灌篮高手\",\"bangumi_subject_id\":1608},"
+                                        + "{\"name_cn\":\"青春猪头少年不会梦到兔女郎学姐\",\"bangumi_subject_id\":240038}]"
+                        ).getAsJsonArray();
+                        result.add("anime_candidates", sourced);
+                        handle.invoke(activity, result.toString(), generation.invoke(activity), auto, null);
+                        assertEquals(3, candidates.getChildCount());
+                        assertEquals("作品候选", ((TextView) candidates.getChildAt(0)).getText().toString());
+                        LinearLayout sourcedCard = (LinearLayout) ((android.view.ViewGroup) candidates.getChildAt(1)).getChildAt(0);
+                        assertEquals("地标关联 · Bangumi 已校验", ((TextView) sourcedCard.getChildAt(1)).getText().toString());
                     } finally {
                         client.set(activity, savedClient);
                     }

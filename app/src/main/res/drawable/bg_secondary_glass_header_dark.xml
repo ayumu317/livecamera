@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Translucent deep night-indigo frosted glass gradient -->
+    <item android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:endColor="#D6101628"
+                android:startColor="#E6151B30" />
+        </shape>
+    </item>
+    <!-- Subtle cyan/indigo luminous bottom hairline -->
+    <item android:gravity="bottom">
+        <shape android:shape="rectangle">
+            <size android:height="1dp" />
+            <gradient
+                android:angle="0"
+                android:centerColor="#667C8CFF"
+                android:endColor="#33FF7AB6"
+                android:startColor="#4038BDF8" />
+        </shape>
+    </item>
+</layer-list>

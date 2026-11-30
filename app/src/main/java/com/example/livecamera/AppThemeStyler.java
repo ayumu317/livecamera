@@ -5,24 +5,30 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.core.widget.NestedScrollView;
 
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.materialswitch.MaterialSwitch;
 import com.google.android.material.textfield.TextInputLayout;
 
 /**
@@ -36,6 +42,13 @@ public final class AppThemeStyler {
     public static final String THEME_MINT = "mint";
     public static final String THEME_WARM = "warm";
     public static final String THEME_DARK = "dark";
+
+    public static final String TAG_KEEP_STYLE = "keep_style";
+    public static final String TAG_SURFACE_ELEVATED = "surface_elevated";
+    public static final String TAG_GROUPED_CARD = "grouped_card";
+    public static final String TAG_SURFACE_INSET = "surface_inset";
+    public static final String TAG_DIVIDER_HAIRLINE = "divider_hairline";
+    public static final String TAG_SECONDARY_GLASS_HEADER = "secondary_glass_header";
 
     public interface OnOptionSelectedListener {
         void onSelected(@NonNull String value);
@@ -112,6 +125,10 @@ public final class AppThemeStyler {
     public static boolean isSystemNightMode(@NonNull Context context) {
         int mode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return mode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    public static boolean isDarkTheme(@NonNull Context context) {
+        return resolvePalette(context).isDark;
     }
 
     @NonNull
@@ -230,21 +247,125 @@ public final class AppThemeStyler {
         tintViewHierarchy(sheetRoot, palette, dp(context, 16));
     }
 
+    public static void bindSecondaryHeader(
+            @NonNull AppCompatActivity activity,
+            @NonNull View headerRoot,
+            @NonNull String title,
+            @Nullable String subtitle,
+            @Nullable String badgeText
+    ) {
+        Palette palette = resolvePalette(activity);
+        if (TAG_SECONDARY_GLASS_HEADER.equals(headerRoot.getTag())) {
+            headerRoot.setBackgroundResource(palette.isDark
+                    ? R.drawable.bg_secondary_glass_header_dark
+                    : R.drawable.bg_secondary_glass_header);
+        }
+
+        View backBtn = headerRoot.findViewById(R.id.btnSecondaryBack);
+        if (backBtn != null) {
+            backBtn.setOnClickListener(v -> activity.finish());
+            UiMotionHelper.attachSpringPress(backBtn);
+            if (backBtn instanceof MaterialButton) {
+                styleSecondaryButton((MaterialButton) backBtn, palette);
+            }
+        }
+
+        View titleView = headerRoot.findViewById(R.id.tvSecondaryHeaderTitle);
+        if (titleView instanceof TextView) {
+            TextView tvTitle = (TextView) titleView;
+            tvTitle.setText(title);
+            tvTitle.setTextColor(palette.textPrimary);
+        }
+
+        View subtitleView = headerRoot.findViewById(R.id.tvSecondaryHeaderSubtitle);
+        if (subtitleView instanceof TextView) {
+            TextView tvSubtitle = (TextView) subtitleView;
+            String cleanedSubtitle = subtitle == null ? "" : subtitle.trim();
+            if (cleanedSubtitle.isEmpty()) {
+                tvSubtitle.setVisibility(View.GONE);
+            } else {
+                tvSubtitle.setText(cleanedSubtitle);
+                tvSubtitle.setTextColor(palette.textSecondary);
+                tvSubtitle.setVisibility(View.VISIBLE);
+            }
+        }
+
+        View badgeView = headerRoot.findViewById(R.id.tvSecondaryHeaderBadge);
+        if (badgeView instanceof TextView) {
+            TextView tvBadge = (TextView) badgeView;
+            String cleanedBadge = badgeText == null ? "" : badgeText.trim();
+            if (cleanedBadge.isEmpty()) {
+                tvBadge.setVisibility(View.GONE);
+            } else {
+                tvBadge.setText(cleanedBadge);
+                styleSecondaryHeaderBadge(tvBadge, palette);
+                tvBadge.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
     private static void tintViewHierarchy(@NonNull View view, @NonNull Palette palette, int fieldRadiusPx) {
         Object tag = view.getTag();
-        if ("keep_style".equals(tag)) {
+        if (TAG_KEEP_STYLE.equals(tag)) {
             return;
         }
+        if (TAG_SECONDARY_GLASS_HEADER.equals(tag)) {
+            view.setBackgroundResource(palette.isDark
+                    ? R.drawable.bg_secondary_glass_header_dark
+                    : R.drawable.bg_secondary_glass_header);
+        } else if (TAG_DIVIDER_HAIRLINE.equals(tag)) {
+            int dividerColor = withAlpha(palette.stroke, palette.isDark ? 115 : 140);
+            Drawable background = view.getBackground();
+            if (background == null || background instanceof ColorDrawable) {
+                view.setBackgroundColor(dividerColor);
+            } else {
+                view.setBackgroundTintList(ColorStateList.valueOf(dividerColor));
+            }
+            return;
+        }
+
         if (view instanceof MaterialCardView) {
             MaterialCardView card = (MaterialCardView) view;
-            card.setCardBackgroundColor(palette.surface);
-            card.setStrokeColor(palette.stroke);
+            int oneDp = Math.max(1, dp(card.getContext(), 1));
+            if (TAG_SURFACE_ELEVATED.equals(tag)) {
+                card.setCardBackgroundColor(palette.surface);
+                card.setStrokeColor(palette.stroke);
+                card.setStrokeWidth(oneDp);
+                card.setCardElevation(dp(card.getContext(), palette.isDark ? 3 : 4));
+            } else if (TAG_GROUPED_CARD.equals(tag)) {
+                card.setCardBackgroundColor(palette.surface);
+                card.setStrokeColor(withAlpha(palette.stroke, palette.isDark ? 200 : 215));
+                card.setStrokeWidth(oneDp);
+                card.setCardElevation(0f);
+            } else if (TAG_SURFACE_INSET.equals(tag)) {
+                card.setCardBackgroundColor(palette.surfaceElevated);
+                card.setStrokeColor(withAlpha(palette.stroke, palette.isDark ? 180 : 210));
+                card.setStrokeWidth(oneDp);
+                card.setCardElevation(0f);
+            } else {
+                card.setCardBackgroundColor(palette.surface);
+                card.setStrokeColor(palette.stroke);
+            }
+        } else if (TAG_SURFACE_INSET.equals(tag)) {
+            GradientDrawable insetBg = new GradientDrawable();
+            insetBg.setShape(GradientDrawable.RECTANGLE);
+            insetBg.setCornerRadius(dp(view.getContext(), 14));
+            insetBg.setColor(palette.surfaceElevated);
+            insetBg.setStroke(
+                    Math.max(1, dp(view.getContext(), 1)),
+                    withAlpha(palette.stroke, palette.isDark ? 180 : 210)
+            );
+            view.setBackground(insetBg);
+        } else if (view instanceof MaterialSwitch) {
+            styleMaterialSwitch((MaterialSwitch) view, palette);
+            return;
         } else if (view instanceof MaterialButton) {
             styleSecondaryButton((MaterialButton) view, palette);
             return;
         } else if (view instanceof TextInputLayout) {
             TextInputLayout inputLayout = (TextInputLayout) view;
             inputLayout.setEndIconTintList(ColorStateList.valueOf(palette.primary));
+            inputLayout.setStartIconTintList(ColorStateList.valueOf(palette.textSecondary));
         } else if (view instanceof EditText) {
             EditText editText = (EditText) view;
             editText.setTextColor(palette.textPrimary);
@@ -262,6 +383,18 @@ public final class AppThemeStyler {
         } else if (view instanceof TextView) {
             TextView tv = (TextView) view;
             int id = tv.getId();
+            if (id == R.id.tvSecondaryHeaderBadge) {
+                styleSecondaryHeaderBadge(tv, palette);
+                return;
+            }
+            if (id == R.id.tvSecondaryHeaderTitle) {
+                tv.setTextColor(palette.textPrimary);
+                return;
+            }
+            if (id == R.id.tvSecondaryHeaderSubtitle) {
+                tv.setTextColor(palette.textSecondary);
+                return;
+            }
             if (id == R.id.tvSettingValue || id == R.id.tvRecordTime || id == R.id.tvDetailLocation) {
                 tv.setTextColor(palette.primary);
             } else if ("›".equals(tv.getText().toString())) {
@@ -302,9 +435,57 @@ public final class AppThemeStyler {
         }
     }
 
+    private static void styleMaterialSwitch(@NonNull MaterialSwitch materialSwitch, @NonNull Palette palette) {
+        int[][] states = {
+                new int[] {-android.R.attr.state_enabled},
+                new int[] {android.R.attr.state_checked},
+                new int[] {}
+        };
+        int uncheckedTrack = palette.isDark ? palette.surfaceElevated : palette.disabledBg;
+        materialSwitch.setTrackTintList(new ColorStateList(
+                states,
+                new int[] {palette.disabledBg, palette.primary, uncheckedTrack}
+        ));
+        materialSwitch.setTrackDecorationTintList(new ColorStateList(
+                states,
+                new int[] {palette.disabledBg, Color.TRANSPARENT, palette.stroke}
+        ));
+        materialSwitch.setThumbTintList(new ColorStateList(
+                states,
+                new int[] {palette.disabledText, Color.WHITE, palette.textSecondary}
+        ));
+        materialSwitch.setTextColor(palette.textPrimary);
+    }
+
+    private static void styleSecondaryHeaderBadge(@NonNull TextView badgeView, @NonNull Palette palette) {
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setShape(GradientDrawable.RECTANGLE);
+        pillBg.setCornerRadius(dp(badgeView.getContext(), 999));
+        pillBg.setColor(palette.softPrimaryBg);
+        pillBg.setStroke(
+                Math.max(1, dp(badgeView.getContext(), 1)),
+                withAlpha(palette.primary, palette.isDark ? 96 : 64)
+        );
+        badgeView.setBackground(pillBg);
+        badgeView.setTextColor(palette.primary);
+    }
+
     private static void styleSecondaryButton(@NonNull MaterialButton button, @NonNull Palette palette) {
         int id = button.getId();
         if (id == R.id.btnDeleteRecord || id == R.id.btnDetailDelete) {
+            return;
+        }
+        if (id == R.id.btnSecondaryBack) {
+            int fill = palette.isDark
+                    ? withAlpha(palette.surfaceElevated, 215)
+                    : withAlpha(Color.WHITE, 218);
+            int border = withAlpha(palette.stroke, palette.isDark ? 230 : 210);
+            button.setBackgroundTintList(ColorStateList.valueOf(fill));
+            button.setTextColor(palette.primary);
+            button.setIconTint(ColorStateList.valueOf(palette.primary));
+            button.setStrokeWidth(Math.max(1, dp(button.getContext(), 1)));
+            button.setStrokeColor(ColorStateList.valueOf(border));
+            button.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 42)));
             return;
         }
         boolean isPrimaryFilled = id == R.id.btnAccountLogin
@@ -344,9 +525,13 @@ public final class AppThemeStyler {
             @NonNull String currentValue,
             @NonNull OnOptionSelectedListener listener
     ) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
         Palette palette = resolvePalette(activity);
         BottomSheetDialog dialog = new BottomSheetDialog(activity);
         LinearLayout root = createSheetRoot(activity, palette, title, subtitle);
+        LinearLayout optionsContainer = createSheetScrollContainer(activity, root);
 
         for (int i = 0; i < labels.length && i < values.length; i++) {
             final String value = values[i];
@@ -397,7 +582,7 @@ public final class AppThemeStyler {
                 dialog.dismiss();
                 listener.onSelected(value);
             });
-            root.addView(optionCard);
+            optionsContainer.addView(optionCard);
         }
 
         presentBottomSheet(dialog, root);
@@ -408,6 +593,9 @@ public final class AppThemeStyler {
             @NonNull String currentValue,
             @NonNull OnOptionSelectedListener listener
     ) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
         Palette active = resolvePalette(activity);
         BottomSheetDialog dialog = new BottomSheetDialog(activity);
         LinearLayout root = createSheetRoot(
@@ -416,6 +604,7 @@ public final class AppThemeStyler {
                 "选择次元主题配色",
                 "全局实时切换首页、手帐与全部二级页面风格"
         );
+        LinearLayout optionsContainer = createSheetScrollContainer(activity, root);
 
         String[][] themes = new String[][] {
                 {THEME_SYSTEM, "跟随系统（昼夜自适应）", "白天星穹蓝紫，夜间自动切夜巡星空", "#5B6CFF", "#171E35"},
@@ -501,10 +690,34 @@ public final class AppThemeStyler {
                 dialog.dismiss();
                 listener.onSelected(key);
             });
-            root.addView(card);
+            optionsContainer.addView(card);
         }
 
         presentBottomSheet(dialog, root);
+    }
+
+    @NonNull
+    public static LinearLayout createSheetScrollContainer(
+            @NonNull Context context,
+            @NonNull LinearLayout root
+    ) {
+        NestedScrollView scrollView = new NestedScrollView(context);
+        scrollView.setClipToPadding(false);
+        scrollView.setFillViewport(false);
+        scrollView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f
+        );
+        LinearLayout container = new LinearLayout(context);
+        container.setOrientation(LinearLayout.VERTICAL);
+        scrollView.addView(container, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        root.addView(scrollView, scrollLp);
+        return container;
     }
 
     private static LinearLayout createSheetRoot(
@@ -570,7 +783,7 @@ public final class AppThemeStyler {
         return card;
     }
 
-    private static void presentBottomSheet(@NonNull BottomSheetDialog dialog, @NonNull View content) {
+    public static void presentBottomSheet(@NonNull BottomSheetDialog dialog, @NonNull View content) {
         dialog.setContentView(content);
         dialog.setOnShowListener(d -> {
             View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
@@ -582,6 +795,11 @@ public final class AppThemeStyler {
             }
         });
         dialog.show();
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        int clamped = Math.max(0, Math.min(255, alpha));
+        return Color.argb(clamped, Color.red(color), Color.green(color), Color.blue(color));
     }
 
     private static int dp(@NonNull Context context, int value) {

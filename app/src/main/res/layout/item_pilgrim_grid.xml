@@ -5,9 +5,10 @@
     android:layout_width="0dp"
     android:layout_height="wrap_content"
     android:layout_weight="1"
+    android:tag="grouped_card"
     app:cardBackgroundColor="@color/surface_primary"
     app:cardCornerRadius="20dp"
-    app:cardElevation="1dp"
+    app:cardElevation="0dp"
     app:strokeColor="@color/card_stroke"
     app:strokeWidth="1dp">
 
@@ -17,14 +18,36 @@
         android:orientation="vertical"
         android:padding="10dp">
 
-        <com.google.android.material.imageview.ShapeableImageView
-            android:id="@+id/ivGridPhoto"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="126dp"
-            android:background="@color/image_placeholder"
-            android:contentDescription="@string/diary_record_image"
-            android:scaleType="centerCrop"
-            app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.MediumComponent" />
+            android:layout_height="wrap_content">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/ivGridPhoto"
+                android:layout_width="match_parent"
+                android:layout_height="126dp"
+                android:background="@color/image_placeholder"
+                android:contentDescription="@string/diary_record_image"
+                android:scaleType="centerCrop"
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.MediumComponent" />
+
+            <TextView
+                android:id="@+id/tvGridModeBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|start"
+                android:layout_margin="6dp"
+                android:background="@drawable/bg_diary_badge_anime"
+                android:includeFontPadding="false"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                android:tag="keep_style"
+                android:text="✦ 动漫"
+                android:textColor="@android:color/white"
+                android:textSize="9.5sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/tvGridTitle"

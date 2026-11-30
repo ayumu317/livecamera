@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Vibrant anime PILGRIM PASS base: indigo -> violet -> soft sakura sheen -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:angle="135"
+                android:centerColor="#7355F2"
+                android:endColor="#B55BD9"
+                android:startColor="#4856F5"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- Soft sakura top-right atmospheric bloom -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:centerX="0.90"
+                android:centerY="0.16"
+                android:endColor="#00FF9AD0"
+                android:gradientRadius="165dp"
+                android:startColor="#38FF9AD0"
+                android:type="radial" />
+        </shape>
+    </item>
+
+    <!-- Subtle sky-cyan bottom-left prism sheen -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:centerX="0.10"
+                android:centerY="0.92"
+                android:endColor="#0038BDF8"
+                android:gradientRadius="140dp"
+                android:startColor="#2C38BDF8"
+                android:type="radial" />
+        </shape>
+    </item>
+
+    <!-- Crisp specular rim -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <solid android:color="@android:color/transparent" />
+            <stroke
+                android:width="1.2dp"
+                android:color="#66FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

@@ -51,6 +51,20 @@ public class AnimeCandidateGroupsTest {
         assertTrue(groups.get(0).aliases.contains("甲"));
         assertEquals(Collections.singletonList("作品乙"), groups.get(1).displayNames());
     }
+    @Test public void landmarkSubjectIdSurvivesMergingAndInvalidIdsAreIgnored() {
+        JsonObject matched = work("摇曳百合", "ゆるゆり");
+        matched.addProperty("bangumi_subject_id", 14588);
+        JsonObject otherEdition = work("摇曳百合", "ゆるゆり♪♪");
+        otherEdition.addProperty("bangumi_subject_id", 28900);
+        JsonObject invalid = work("模型线索", "");
+        invalid.addProperty("bangumi_subject_id", 321.5);
+        List<AnimeCandidateGroups.Work> groups = AnimeCandidateGroups.parse(result(
+                work("摇曳百合", "ゆるゆり", "YuruYuri"), matched, otherEdition, invalid));
+        assertEquals(3, groups.size());
+        assertEquals(14588, groups.get(0).bangumiSubjectId);
+        assertEquals(28900, AnimeCandidateGroups.find(groups, "ゆるゆり♪♪").bangumiSubjectId);
+        assertEquals(0, groups.get(2).bangumiSubjectId);
+    }
     @Test public void oldResponseTitlesAndKnownTranslationsRemainCompatible() {
         List<AnimeCandidateGroups.Work> groups = AnimeCandidateGroups.withLegacyNames(null,
                 Arrays.asList("你的名字", "君の名は。", "Your Name.", "天气之子", "天気の子", "Weathering With You"));

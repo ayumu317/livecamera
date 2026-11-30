@@ -8,75 +8,21 @@
     android:background="@drawable/bg_journey_page"
     tools:context=".PilgrimDiaryActivity">
 
-    <LinearLayout
+    <include
         android:id="@+id/layoutDiaryHeader"
+        layout="@layout/view_secondary_glass_header"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="20dp"
-        android:layout_marginTop="14dp"
-        android:layout_marginEnd="20dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnDiaryBack"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minHeight="44dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="16dp"
-            android:text="@string/action_back"
-            android:textAllCaps="false"
-            android:textColor="@color/brand_primary"
-            android:textStyle="bold"
-            app:backgroundTint="@color/chip_brand_background"
-            app:cornerRadius="22dp"
-            app:icon="@drawable/ic_arrow_back"
-            app:iconPadding="4dp"
-            app:iconSize="18dp"
-            app:iconTint="@color/brand_primary"
-            app:rippleColor="@color/glass_button_ripple"
-            app:strokeColor="@color/card_stroke"
-            app:strokeWidth="1dp" />
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="14dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/tvDiaryTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:text="@string/diary_title"
-                android:textColor="@color/text_primary"
-                android:textSize="22sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvDiarySubtitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:includeFontPadding="false"
-                android:text="@string/diary_subtitle"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
-    </LinearLayout>
+        app:layout_constraintTop_toTopOf="parent" />
 
     <LinearLayout
         android:id="@+id/layoutDiaryTools"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="20dp"
-        android:layout_marginTop="16dp"
+        android:layout_marginTop="14dp"
         android:orientation="vertical"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -94,13 +40,30 @@
             android:imeOptions="actionDone"
             android:importantForAutofill="no"
             android:inputType="text"
-            android:minHeight="50dp"
+            android:minHeight="48dp"
             android:paddingHorizontal="16dp"
             android:singleLine="true"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_secondary"
             android:textSize="15sp"
             tools:ignore="HardcodedText" />
+
+        <HorizontalScrollView
+            android:id="@+id/hsvDiaryFilterChips"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/layoutDiaryFilterChips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -234,12 +197,13 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="20dp"
-        android:layout_marginTop="18dp"
+        android:layout_marginTop="16dp"
         android:layout_marginEnd="20dp"
+        android:tag="grouped_card"
         android:visibility="gone"
         app:cardBackgroundColor="@color/surface_primary"
-        app:cardCornerRadius="26dp"
-        app:cardElevation="2dp"
+        app:cardCornerRadius="24dp"
+        app:cardElevation="0dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/layoutDiaryTools"
@@ -252,12 +216,13 @@
             android:layout_height="wrap_content"
             android:gravity="center_horizontal"
             android:orientation="vertical"
-            android:padding="24dp">
+            android:padding="22dp">
 
             <TextView
+                android:id="@+id/tvDiaryEmptyBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_overseas_badge"
+                android:background="@drawable/bg_diary_badge_anime"
                 android:includeFontPadding="false"
                 android:paddingHorizontal="12dp"
                 android:paddingVertical="4dp"
@@ -269,8 +234,9 @@
                 tools:ignore="HardcodedText" />
 
             <ImageView
-                android:layout_width="210dp"
-                android:layout_height="118dp"
+                android:id="@+id/ivDiaryEmptyIllustration"
+                android:layout_width="200dp"
+                android:layout_height="112dp"
                 android:layout_marginTop="14dp"
                 android:layout_marginBottom="12dp"
                 android:importantForAccessibility="no"
@@ -305,7 +271,7 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minHeight="48dp"
-                android:text="去识别图片"
+                android:text="去首页识图"
                 android:textAllCaps="false"
                 android:textColor="@android:color/white"
                 android:textStyle="bold"
@@ -326,7 +292,7 @@
         android:layout_height="0dp"
         android:clipToPadding="false"
         android:fillViewport="true"
-        android:paddingTop="14dp"
+        android:paddingTop="12dp"
         android:paddingBottom="28dp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"

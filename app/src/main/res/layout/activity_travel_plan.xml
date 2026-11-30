@@ -8,78 +8,24 @@
     android:background="@drawable/bg_journey_page"
     tools:context=".TravelPlanActivity">
 
-    <LinearLayout
+    <include
         android:id="@+id/layoutTravelPlanHeader"
+        layout="@layout/view_secondary_glass_header"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="20dp"
-        android:layout_marginTop="14dp"
-        android:layout_marginEnd="20dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnTravelPlanBack"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minHeight="44dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="16dp"
-            android:text="@string/action_back"
-            android:textAllCaps="false"
-            android:textColor="@color/brand_primary"
-            android:textStyle="bold"
-            app:backgroundTint="@color/chip_brand_background"
-            app:cornerRadius="22dp"
-            app:icon="@drawable/ic_arrow_back"
-            app:iconPadding="4dp"
-            app:iconSize="18dp"
-            app:iconTint="@color/brand_primary"
-            app:rippleColor="@color/glass_button_ripple"
-            app:strokeColor="@color/card_stroke"
-            app:strokeWidth="1dp" />
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="14dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/tvTravelPlanTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:text="待出行计划"
-                android:textColor="@color/text_primary"
-                android:textSize="22sp"
-                android:textStyle="bold"
-                tools:ignore="HardcodedText" />
-
-            <TextView
-                android:id="@+id/tvTravelPlanSubtitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:includeFontPadding="false"
-                android:text="同步后台路线，可一键收录当前识别点位"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp"
-                tools:ignore="HardcodedText" />
-        </LinearLayout>
-    </LinearLayout>
+        app:layout_constraintTop_toTopOf="parent" />
 
     <androidx.core.widget.NestedScrollView
+        android:id="@+id/scrollTravelPlanContent"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:clipToPadding="false"
-        android:paddingStart="20dp"
+        android:fillViewport="true"
+        android:paddingStart="18dp"
         android:paddingTop="16dp"
-        android:paddingEnd="20dp"
+        android:paddingEnd="18dp"
         android:paddingBottom="32dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
@@ -91,15 +37,201 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- Sync Status Banner Card -->
+            <!-- Compact Sync Status Banner (hidden when rich empty card is shown) -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardTravelPlanStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="22dp"
-                app:cardElevation="1dp"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="14dp">
+
+                    <ProgressBar
+                        android:id="@+id/pbTravelSync"
+                        style="?android:attr/progressBarStyleSmall"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:layout_marginEnd="10dp"
+                        android:visibility="gone"
+                        tools:visibility="visible" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_overseas_badge"
+                            android:includeFontPadding="false"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:tag="keep_style"
+                            android:text="✦ ROUTE SYNC"
+                            android:textColor="@android:color/white"
+                            android:textSize="10sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/tvTravelPlanStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:lineSpacingExtra="3dp"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14.5sp"
+                            android:textStyle="bold"
+                            tools:text="正在同步待出行计划..." />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Rich Empty / Logged-Out / Sync-Paused Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardTravelEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:tag="grouped_card"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/surface_primary"
+                app:cardCornerRadius="26dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp"
+                tools:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:padding="24dp">
+
+                    <TextView
+                        android:id="@+id/tvTravelEmptyBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_overseas_badge"
+                        android:includeFontPadding="false"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="4dp"
+                        android:tag="keep_style"
+                        android:text="✦ ROUTE PASS"
+                        android:textColor="@android:color/white"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+
+                    <ImageView
+                        android:id="@+id/ivTravelEmptyIllustration"
+                        android:layout_width="210dp"
+                        android:layout_height="118dp"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginBottom="12dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/illustration_journey_anime" />
+
+                    <TextView
+                        android:id="@+id/tvTravelEmptyTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:text="登录后同步云端待出行计划"
+                        android:textColor="@color/text_primary"
+                        android:textSize="18sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+
+                    <TextView
+                        android:id="@+id/tvTravelEmptyMessage"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center"
+                        android:lineSpacingExtra="4dp"
+                        android:text="登录后即可同步你的待出行路线，并将识别到的地点一键收录进清单。未登录时，拍照识图、地图导航与本地手帐仍可完整使用。"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13.5sp"
+                        tools:ignore="HardcodedText" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnTravelEmptyAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="18dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minHeight="48dp"
+                        android:tag="keep_style"
+                        android:text="前往账号中心登录"
+                        android:textAllCaps="false"
+                        android:textColor="@android:color/white"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/brand_primary"
+                        app:cornerRadius="18dp"
+                        app:icon="@drawable/ic_account_user"
+                        app:iconGravity="textStart"
+                        app:iconPadding="6dp"
+                        app:iconSize="17dp"
+                        app:iconTint="@android:color/white"
+                        tools:ignore="HardcodedText" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Route Selector Section Label -->
+            <TextView
+                android:id="@+id/tvTravelPlanListHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="8dp"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.04"
+                android:text="选择路线"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:ignore="HardcodedText"
+                tools:visibility="visible" />
+
+            <LinearLayout
+                android:id="@+id/layoutTravelPlanList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone"
+                tools:visibility="visible" />
+
+            <!-- Vertical Timeline Plan Detail Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardTravelPlanDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:tag="grouped_card"
+                android:visibility="gone"
+                app:cardBackgroundColor="@color/surface_primary"
+                app:cardCornerRadius="24dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp"
+                tools:visibility="visible">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -107,83 +239,305 @@
                     android:orientation="vertical"
                     android:padding="18dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_overseas_badge"
-                        android:includeFontPadding="false"
-                        android:paddingHorizontal="10dp"
-                        android:paddingVertical="4dp"
-                        android:tag="keep_style"
-                        android:text="✦ ROUTE SYNC"
-                        android:textColor="@android:color/white"
-                        android:textSize="10.5sp"
-                        android:textStyle="bold"
-                        tools:ignore="HardcodedText" />
-
-                    <TextView
-                        android:id="@+id/tvTravelPlanStatus"
+                    <!-- Card Eyebrow + Status Pill -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:lineSpacingExtra="4dp"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold"
-                        tools:text="加载中" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-            <LinearLayout
-                android:id="@+id/layoutTravelPlanList"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:orientation="vertical" />
+                        <TextView
+                            android:id="@+id/tvDetailEyebrow"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:includeFontPadding="false"
+                            android:text="✦ 行程清单详情"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
 
-            <!-- Plan Detail Card -->
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="24dp"
-                app:cardElevation="1dp"
-                app:strokeColor="@color/card_stroke"
-                app:strokeWidth="1dp">
+                        <TextView
+                            android:id="@+id/tvDetailPlanStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:includeFontPadding="false"
+                            android:paddingHorizontal="10dp"
+                            android:paddingVertical="4dp"
+                            android:tag="keep_style"
+                            android:textColor="@color/brand_primary"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            android:visibility="gone"
+                            tools:text="待出发"
+                            tools:visibility="visible" />
+                    </LinearLayout>
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="20dp">
-
-                    <TextView
+                    <!-- Structured Overview Header -->
+                    <LinearLayout
+                        android:id="@+id/layoutDetailOverviewHeader"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:includeFontPadding="false"
-                        android:text="✦ 行程清单详情"
-                        android:textColor="@color/text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold"
-                        tools:ignore="HardcodedText" />
+                        android:layout_marginTop="12dp"
+                        android:orientation="vertical"
+                        android:visibility="gone"
+                        tools:visibility="visible">
+
+                        <TextView
+                            android:id="@+id/tvDetailPlanTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:includeFontPadding="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="19sp"
+                            android:textStyle="bold"
+                            tools:text="关东圣地巡礼五日行" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="7dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivDetailDestPin"
+                                android:layout_width="14dp"
+                                android:layout_height="14dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_map_pin"
+                                app:tint="@color/brand_primary" />
+
+                            <TextView
+                                android:id="@+id/tvDetailPlanDestination"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="5dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="13sp"
+                                tools:text="镰仓 · 日本" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="5dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivDetailRouteIcon"
+                                android:layout_width="14dp"
+                                android:layout_height="14dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_route_plan"
+                                app:tint="@color/text_secondary" />
+
+                            <TextView
+                                android:id="@+id/tvDetailPlanDates"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="5dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:includeFontPadding="false"
+                                android:maxLines="1"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12.5sp"
+                                tools:text="2026-05-01 ~ 2026-05-05 · 共 5 天" />
+                        </LinearLayout>
+
+                        <!-- 3 Compact Metric Pills -->
+                        <LinearLayout
+                            android:id="@+id/layoutDetailMetrics"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvMetricAttractions"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="8dp"
+                                android:tag="keep_style"
+                                android:textColor="@color/brand_primary"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold"
+                                tools:text="4 景点" />
+
+                            <TextView
+                                android:id="@+id/tvMetricRoutes"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="8dp"
+                                android:tag="keep_style"
+                                android:textColor="@color/brand_primary"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold"
+                                tools:text="2 路线" />
+
+                            <TextView
+                                android:id="@+id/tvMetricHotels"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="8dp"
+                                android:tag="keep_style"
+                                android:textColor="@color/brand_primary"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold"
+                                tools:text="1 酒店" />
+                        </LinearLayout>
+
+                        <!-- Optional Destination Summary Inset Block -->
+                        <LinearLayout
+                            android:id="@+id/layoutDetailSummaryBlock"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:orientation="vertical"
+                            android:padding="12dp"
+                            android:tag="surface_inset"
+                            android:visibility="gone"
+                            tools:visibility="visible">
+
+                            <TextView
+                                android:id="@+id/tvDetailSummaryLabel"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:tag="keep_style"
+                                android:text="行程简介"
+                                android:textColor="@color/brand_primary"
+                                android:textSize="11.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:id="@+id/tvDetailSummaryText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="5dp"
+                                android:lineSpacingExtra="4dp"
+                                android:textColor="@color/text_body"
+                                android:textSize="13sp"
+                                tools:text="沿着湘南海岸线走访江之电与湘南单轨经典巡礼机位。" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <View
+                        android:id="@+id/viewDetailTicketDivider"
                         android:layout_width="match_parent"
                         android:layout_height="2dp"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="14dp"
                         android:background="@drawable/bg_ticket_divider"
                         android:layerType="software" />
 
+                    <!-- Loading / Fallback / Summary Text -->
                     <TextView
                         android:id="@+id/tvTravelPlanDetail"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:lineSpacingExtra="6dp"
+                        android:lineSpacingExtra="5dp"
                         android:textColor="@color/text_body"
-                        android:textSize="14.5sp"
-                        tools:text="选择一个待出行计划查看详情" />
+                        android:textSize="14sp"
+                        tools:text="正在加载计划详情..." />
+
+                    <!-- Timeline Section Header -->
+                    <LinearLayout
+                        android:id="@+id/layoutTimelineHeader"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:layout_marginBottom="10dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone"
+                        tools:visibility="visible">
+
+                        <TextView
+                            android:id="@+id/tvTimelineTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:includeFontPadding="false"
+                            android:text="行程站点时间线"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14.5sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/tvTimelineStopCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:includeFontPadding="false"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            tools:text="共 4 站" />
+                    </LinearLayout>
+
+                    <!-- Vertical Stop Timeline -->
+                    <LinearLayout
+                        android:id="@+id/layoutTravelTimeline"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone"
+                        tools:visibility="visible" />
+
+                    <!-- Zero-Attractions Inset Hint -->
+                    <LinearLayout
+                        android:id="@+id/layoutTravelTimelineEmpty"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="14dp"
+                        android:tag="surface_inset"
+                        android:visibility="gone"
+                        tools:visibility="gone">
+
+                        <ImageView
+                            android:id="@+id/ivTimelineEmptyPin"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:importantForAccessibility="no"
+                            android:src="@drawable/ic_map_pin"
+                            app:tint="@color/brand_primary" />
+
+                        <TextView
+                            android:id="@+id/tvTravelTimelineEmpty"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:layout_weight="1"
+                            android:lineSpacingExtra="3dp"
+                            android:text="该路线暂未添加景点，可在首页识图后一键加入。"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 

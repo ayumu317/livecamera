@@ -8,70 +8,14 @@
     android:background="@drawable/bg_journey_page"
     tools:context=".FeatureGuideActivity">
 
-    <LinearLayout
+    <include
         android:id="@+id/layoutFeatureGuideHeader"
+        layout="@layout/view_secondary_glass_header"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="20dp"
-        android:layout_marginTop="14dp"
-        android:layout_marginEnd="20dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnFeatureGuideBack"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minHeight="44dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="16dp"
-            android:text="@string/action_back"
-            android:textAllCaps="false"
-            android:textColor="@color/brand_primary"
-            android:textStyle="bold"
-            app:backgroundTint="@color/chip_brand_background"
-            app:cornerRadius="22dp"
-            app:icon="@drawable/ic_arrow_back"
-            app:iconPadding="4dp"
-            app:iconSize="18dp"
-            app:iconTint="@color/brand_primary"
-            app:rippleColor="@color/glass_button_ripple"
-            app:strokeColor="@color/card_stroke"
-            app:strokeWidth="1dp" />
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="14dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/tvFeatureGuideTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:includeFontPadding="false"
-                android:text="巡礼指南"
-                android:textColor="@color/text_primary"
-                android:textSize="22sp"
-                android:textStyle="bold"
-                tools:ignore="HardcodedText" />
-
-            <TextView
-                android:id="@+id/tvFeatureGuideSubtitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:includeFontPadding="false"
-                android:text="实景识图、三种模式与打卡手帐全览"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp"
-                tools:ignore="HardcodedText" />
-        </LinearLayout>
-    </LinearLayout>
+        app:layout_constraintTop_toTopOf="parent" />
 
     <androidx.core.widget.NestedScrollView
         android:id="@+id/scrollFeatureGuideContent"
@@ -79,9 +23,9 @@
         android:layout_height="0dp"
         android:clipToPadding="false"
         android:fillViewport="true"
-        android:paddingStart="20dp"
+        android:paddingStart="18dp"
         android:paddingTop="16dp"
-        android:paddingEnd="20dp"
+        android:paddingEnd="18dp"
         android:paddingBottom="32dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
@@ -95,11 +39,13 @@
 
             <!-- Hero Intro Card -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardGuideHero"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
                 app:cardCornerRadius="24dp"
-                app:cardElevation="2dp"
+                app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
 
@@ -163,14 +109,16 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- 4-Step Flow Card -->
+            <!-- Visual 4-Step Pilgrimage Axis Card -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardGuideSteps"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
+                android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
                 app:cardCornerRadius="24dp"
-                app:cardElevation="1dp"
+                app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
 
@@ -189,26 +137,279 @@
                         android:textStyle="bold"
                         tools:ignore="HardcodedText" />
 
-                    <TextView
+                    <!-- Step 01 -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:lineSpacingExtra="6dp"
-                        android:text="01 · 载入实景：在首页取景框点击「拍照」或「相册」选择一张清晰场景图。\n02 · 智能识图：点击「开始识别」，AI 自动分析建筑轮廓、站牌与环境线索。\n03 · 确认点位：动漫巡礼可挑选候选作品或手动输入作品名重匹配，并在分镜台同框比对原片。\n04 · 打卡留念：点击「记录打卡」写入本地巡礼手帐，支持搜索、查看票根与导出 JSON/TXT。"
-                        android:textColor="@color/text_body"
-                        android:textSize="14sp"
-                        tools:ignore="HardcodedText" />
+                        android:layout_marginTop="16dp"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="32dp"
+                            android:layout_height="match_parent"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_guide_step_badge"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:tag="keep_style"
+                                android:text="01"
+                                android:textColor="@android:color/white"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <View
+                                android:id="@+id/viewGuideStepLine1"
+                                android:layout_width="2dp"
+                                android:layout_height="0dp"
+                                android:layout_marginTop="4dp"
+                                android:layout_marginBottom="4dp"
+                                android:layout_weight="1"
+                                android:background="@color/card_stroke"
+                                android:minHeight="18dp"
+                                android:tag="keep_style" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical"
+                            android:paddingTop="3dp"
+                            android:paddingBottom="16dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="载入实景"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:lineSpacingExtra="4dp"
+                                android:text="在首页取景框点击「拍照」或「相册」，载入一张清晰的现实场景图。"
+                                android:textColor="@color/text_body"
+                                android:textSize="13.8sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Step 02 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="32dp"
+                            android:layout_height="match_parent"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_guide_step_badge"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:tag="keep_style"
+                                android:text="02"
+                                android:textColor="@android:color/white"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <View
+                                android:id="@+id/viewGuideStepLine2"
+                                android:layout_width="2dp"
+                                android:layout_height="0dp"
+                                android:layout_marginTop="4dp"
+                                android:layout_marginBottom="4dp"
+                                android:layout_weight="1"
+                                android:background="@color/card_stroke"
+                                android:minHeight="18dp"
+                                android:tag="keep_style" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical"
+                            android:paddingTop="3dp"
+                            android:paddingBottom="16dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="智能识图"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:lineSpacingExtra="4dp"
+                                android:text="点击「开始识别」，系统自动分析建筑轮廓、站牌文字与周边环境线索。"
+                                android:textColor="@color/text_body"
+                                android:textSize="13.8sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Step 03 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="32dp"
+                            android:layout_height="match_parent"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_guide_step_badge"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:tag="keep_style"
+                                android:text="03"
+                                android:textColor="@android:color/white"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <View
+                                android:id="@+id/viewGuideStepLine3"
+                                android:layout_width="2dp"
+                                android:layout_height="0dp"
+                                android:layout_marginTop="4dp"
+                                android:layout_marginBottom="4dp"
+                                android:layout_weight="1"
+                                android:background="@color/card_stroke"
+                                android:minHeight="18dp"
+                                android:tag="keep_style" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical"
+                            android:paddingTop="3dp"
+                            android:paddingBottom="16dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="确认点位"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:lineSpacingExtra="4dp"
+                                android:text="动漫巡礼支持挑选候选作品或手动输入作品名后「重新识别作品」，并在分镜台同框比对原片。"
+                                android:textColor="@color/text_body"
+                                android:textSize="13.8sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Step 04 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="32dp"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="30dp"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_guide_step_badge"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:tag="keep_style"
+                                android:text="04"
+                                android:textColor="@android:color/white"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical"
+                            android:paddingTop="3dp">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="打卡留念"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:lineSpacingExtra="4dp"
+                                android:text="点击「记录打卡」写入本地巡礼手帐，支持随时搜索、查看票根与导出 JSON/TXT。"
+                                android:textColor="@color/text_body"
+                                android:textSize="13.8sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Three Modes Card -->
+            <!-- Tinted Mode Sub-Cards -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardGuideModes"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
+                android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
                 app:cardCornerRadius="24dp"
-                app:cardElevation="1dp"
+                app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
 
@@ -227,88 +428,213 @@
                         android:textStyle="bold"
                         tools:ignore="HardcodedText" />
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:drawableStart="@drawable/ic_sparkles_auto"
-                        android:drawablePadding="8dp"
-                        android:drawableTint="@color/brand_primary"
-                        android:gravity="center_vertical"
-                        android:text="自动判断（默认）"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14.5sp"
-                        android:textStyle="bold"
-                        tools:ignore="HardcodedText" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:lineSpacingExtra="4dp"
-                        android:text="直接上传图片，由 AI 自动决定进入动漫圣地巡礼还是国内旅行导览。"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13.5sp"
-                        tools:ignore="HardcodedText" />
-
-                    <TextView
+                    <!-- Auto Mode Sub-Card -->
+                    <LinearLayout
+                        android:id="@+id/cardGuideModeAuto"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="14dp"
-                        android:drawableStart="@drawable/ic_anime_aperture"
-                        android:drawablePadding="8dp"
-                        android:drawableTint="@color/brand_primary"
-                        android:gravity="center_vertical"
-                        android:text="动漫巡礼"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14.5sp"
-                        android:textStyle="bold"
-                        tools:ignore="HardcodedText" />
+                        android:background="@drawable/bg_guide_mode_auto"
+                        android:orientation="vertical"
+                        android:padding="14dp"
+                        android:tag="keep_style">
 
-                    <TextView
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivGuideModeAutoIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:importantForAccessibility="no"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_sparkles_auto"
+                                app:tint="#5B6BFF" />
+
+                            <TextView
+                                android:id="@+id/tvGuideModeAutoTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:includeFontPadding="false"
+                                android:text="自动判断（默认）"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:id="@+id/tvGuideModeAutoTag"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:paddingHorizontal="9dp"
+                                android:paddingVertical="3dp"
+                                android:text="推荐"
+                                android:textColor="#4B5BF0"
+                                android:textSize="11sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvGuideModeAutoDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="9dp"
+                            android:lineSpacingExtra="4dp"
+                            android:text="直接上传图片，由系统自动判断进入动漫圣地巡礼还是国内旅行导览。"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13.5sp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+
+                    <!-- Anime Mode Sub-Card -->
+                    <LinearLayout
+                        android:id="@+id/cardGuideModeAnime"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:lineSpacingExtra="4dp"
-                        android:text="优先锁定番剧取景链路，适合车站、学校、桥梁、海岸线与商业街巡礼图，支持手动纠正作品名并带着图片二次匹配。"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13.5sp"
-                        tools:ignore="HardcodedText" />
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_guide_mode_anime"
+                        android:orientation="vertical"
+                        android:padding="14dp"
+                        android:tag="keep_style">
 
-                    <TextView
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivGuideModeAnimeIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:importantForAccessibility="no"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_anime_aperture"
+                                app:tint="#EC4899" />
+
+                            <TextView
+                                android:id="@+id/tvGuideModeAnimeTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:includeFontPadding="false"
+                                android:text="动漫巡礼"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:id="@+id/tvGuideModeAnimeTag"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:paddingHorizontal="9dp"
+                                android:paddingVertical="3dp"
+                                android:text="番剧取景"
+                                android:textColor="#DB2777"
+                                android:textSize="11sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvGuideModeAnimeDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="9dp"
+                            android:lineSpacingExtra="4dp"
+                            android:text="优先锁定番剧取景链路，适合车站、学校、桥梁、海岸线与商业街巡礼图，支持手动纠正作品名并带着图片重新识别作品。"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13.5sp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+
+                    <!-- Domestic Mode Sub-Card -->
+                    <LinearLayout
+                        android:id="@+id/cardGuideModeDomestic"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
-                        android:drawableStart="@drawable/ic_compass_domestic"
-                        android:drawablePadding="8dp"
-                        android:drawableTint="@color/brand_primary"
-                        android:gravity="center_vertical"
-                        android:text="国内旅行"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14.5sp"
-                        android:textStyle="bold"
-                        tools:ignore="HardcodedText" />
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_guide_mode_domestic"
+                        android:orientation="vertical"
+                        android:padding="14dp"
+                        android:tag="keep_style">
 
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:lineSpacingExtra="4dp"
-                        android:text="专注国内景点、建筑与自然风光的明信片式科普导览和地图寻路。"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13.5sp"
-                        tools:ignore="HardcodedText" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/ivGuideModeDomesticIcon"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:importantForAccessibility="no"
+                                android:padding="7dp"
+                                android:src="@drawable/ic_compass_domestic"
+                                app:tint="#10B981" />
+
+                            <TextView
+                                android:id="@+id/tvGuideModeDomesticTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:includeFontPadding="false"
+                                android:text="国内旅行"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:id="@+id/tvGuideModeDomesticTag"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:paddingHorizontal="9dp"
+                                android:paddingVertical="3dp"
+                                android:text="风光导览"
+                                android:textColor="#059669"
+                                android:textSize="11sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvGuideModeDomesticDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="9dp"
+                            android:lineSpacingExtra="4dp"
+                            android:text="专注国内景点、建筑与自然风光的明信片式科普导览和地图寻路。"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13.5sp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Tips & Attribution Card -->
+            <!-- Iconified Tips & Attribution Card -->
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardGuideTips"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
+                android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
                 app:cardCornerRadius="24dp"
-                app:cardElevation="1dp"
+                app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
 
@@ -327,15 +653,163 @@
                         android:textStyle="bold"
                         tools:ignore="HardcodedText" />
 
-                    <TextView
-                        android:id="@+id/tvFeatureGuideBody"
+                    <!-- Tip 1: Framing -->
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:lineSpacingExtra="6dp"
-                        android:textColor="@color/text_body"
-                        android:textSize="14sp"
-                        tools:text="功能介绍与定位说明" />
+                        android:orientation="horizontal"
+                        android:paddingTop="14dp"
+                        android:paddingBottom="14dp">
+
+                        <ImageView
+                            android:id="@+id/ivGuideTipCamera"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:layout_marginTop="2dp"
+                            android:importantForAccessibility="no"
+                            android:padding="8dp"
+                            android:src="@drawable/ic_camera_shutter"
+                            android:tag="keep_style"
+                            app:tint="@color/brand_primary" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="拍照取景建议"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:lineSpacingExtra="4dp"
+                                android:text="尽量保留建筑轮廓、桥梁、站牌、海岸线或校门等完整特征；画面过局部时建议退后两步再拍。"
+                                android:textColor="@color/text_body"
+                                android:textSize="13.8sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="48dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <!-- Tip 2: Correction -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingTop="14dp"
+                        android:paddingBottom="14dp">
+
+                        <ImageView
+                            android:id="@+id/ivGuideTipRematch"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:layout_marginTop="2dp"
+                            android:importantForAccessibility="no"
+                            android:padding="8dp"
+                            android:src="@drawable/ic_sparkles_auto"
+                            android:tag="keep_style"
+                            app:tint="@color/brand_primary" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="作品纠正技巧"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:lineSpacingExtra="4dp"
+                                android:text="若初判作品不准，可在结果卡片底部输入正确作品名再点「重新识别作品」，系统会结合当前实拍图二次推理具体机位。"
+                                android:textColor="@color/text_body"
+                                android:textSize="13.8sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="48dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <!-- Tip 3: Location & Attribution -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingTop="14dp"
+                        android:paddingBottom="2dp">
+
+                        <ImageView
+                            android:id="@+id/ivGuideTipLocation"
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:layout_marginTop="2dp"
+                            android:importantForAccessibility="no"
+                            android:padding="8dp"
+                            android:src="@drawable/ic_map_pin"
+                            android:tag="keep_style"
+                            app:tint="@color/brand_primary" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:includeFontPadding="false"
+                                android:text="定位与地图声明"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:lineSpacingExtra="4dp"
+                                android:text="设备定位使用 Android 原生系统定位；即使拒绝定位或室内信号弱，仍可正常识图、写手帐与按名称打开地图。地点候选数据来源于 OpenStreetMap contributors，由 Photon / komoot 提供查询服务。"
+                                android:textColor="@color/text_body"
+                                android:textSize="13.8sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>

@@ -14,11 +14,17 @@ final class AnimeCandidateGroups {
         final String nameCn;
         final String nameJa;
         final List<String> aliases;
+        final int bangumiSubjectId;
 
         Work(String nameCn, String nameJa, List<String> aliases) {
+            this(nameCn, nameJa, aliases, 0);
+        }
+
+        Work(String nameCn, String nameJa, List<String> aliases, int bangumiSubjectId) {
             this.nameCn = clean(nameCn);
             this.nameJa = clean(nameJa);
             this.aliases = Collections.unmodifiableList(unique(aliases));
+            this.bangumiSubjectId = bangumiSubjectId;
         }
 
         String preferredName() { return nameCn.isEmpty() ? nameJa : nameCn; }
@@ -47,7 +53,8 @@ final class AnimeCandidateGroups {
                 if (++count > 40) break;
                 if (!item.isJsonObject()) continue;
                 JsonObject object = item.getAsJsonObject();
-                Work work = new Work(text(object.get("name_cn")), text(object.get("name_ja")), strings(object.get("aliases")));
+                Work work = new Work(text(object.get("name_cn")), text(object.get("name_ja")),
+                        strings(object.get("aliases")), subjectId(object.get("bangumi_subject_id")));
                 if (work.preferredName().isEmpty()) continue;
                 int duplicate = -1;
                 for (int i = 0; i < groups.size(); i++) if (sameWork(groups.get(i), work)) { duplicate = i; break; }
@@ -57,7 +64,8 @@ final class AnimeCandidateGroups {
                     List<String> aliases = old.searchNames();
                     aliases.addAll(work.searchNames());
                     groups.set(duplicate, new Work(old.nameCn.isEmpty() ? work.nameCn : old.nameCn,
-                            old.nameJa.isEmpty() ? work.nameJa : old.nameJa, aliases));
+                            old.nameJa.isEmpty() ? work.nameJa : old.nameJa, aliases,
+                            Math.max(old.bangumiSubjectId, work.bangumiSubjectId)));
                 }
             }
         }
@@ -127,6 +135,7 @@ final class AnimeCandidateGroups {
     }
 
     private static boolean sameWork(Work a, Work b) {
+        if (a.bangumiSubjectId > 0 && b.bangumiSubjectId > 0) return a.bangumiSubjectId == b.bangumiSubjectId;
         if (!a.nameCn.isEmpty() && !b.nameCn.isEmpty() && !key(a.nameCn).equals(key(b.nameCn))) return false;
         if (!a.nameJa.isEmpty() && !b.nameJa.isEmpty() && !key(a.nameJa).equals(key(b.nameJa))) return false;
         for (String name : a.displayNames()) if (contains(b.displayNames(), name)) return true;
@@ -140,6 +149,15 @@ final class AnimeCandidateGroups {
     private static String text(JsonElement value) {
         return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
                 ? clean(value.getAsString()) : "";
+    }
+
+    private static int subjectId(JsonElement value) {
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) return 0;
+        try {
+            return Math.max(0, Integer.parseInt(value.getAsString()));
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
     }
     private static List<String> strings(JsonElement value) {
         List<String> names = new ArrayList<>();

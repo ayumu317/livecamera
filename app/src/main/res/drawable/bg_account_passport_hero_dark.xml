@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Night pilgrimage PILGRIM PASS: deep midnight indigo -> electric violet glow -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:angle="135"
+                android:centerColor="#282362"
+                android:endColor="#48297A"
+                android:startColor="#171E45"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- Electric violet nebula bloom -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:centerX="0.88"
+                android:centerY="0.18"
+                android:endColor="#00A855F7"
+                android:gradientRadius="165dp"
+                android:startColor="#40A855F7"
+                android:type="radial" />
+        </shape>
+    </item>
+
+    <!-- Subtle midnight sky shimmer -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:centerX="0.12"
+                android:centerY="0.90"
+                android:endColor="#0038BDF8"
+                android:gradientRadius="130dp"
+                android:startColor="#2638BDF8"
+                android:type="radial" />
+        </shape>
+    </item>
+
+    <!-- Luminous night specular rim -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <solid android:color="@android:color/transparent" />
+            <stroke
+                android:width="1.2dp"
+                android:color="#5295A7FF" />
+        </shape>
+    </item>
+</layer-list>

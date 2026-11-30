@@ -2503,27 +2503,190 @@ public class MainActivity extends AppCompatActivity {
         }
         List<LocationSearchClient.LocationResult> choices = locationResult.getCandidates();
         if (!choices.isEmpty()) {
-            final int dialogSearchGeneration = activeSearchGeneration;
-            String[] labels = new String[choices.size() + 1];
-            for (int i = 0; i < choices.size(); i++) {
-                labels[i] = choices.get(i).getName() + "\n" + choices.get(i).getAddress();
-            }
-            labels[choices.size()] = "都不符合，使用地图名称搜索";
-            new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle("请确认目的地\n" + locationResult.getAttribution())
-                    .setItems(labels, (dialog, which) -> {
-                        if (isStaleSearch(dialogSearchGeneration)) return;
-                        if (which < choices.size()) {
-                            LocationSearchClient.LocationResult chosen = choices.get(which);
-                            currentNavigationTarget = new LocationNavigationTarget(chosen.getName(),
-                                    chosen.getAddress(), chosen.getLatitude(), chosen.getLongitude());
-                            showToast("已确认目的地：" + chosen.getName());
-                            if (parsedResult.isDomestic) renderDomesticTravelResult(parsedResult, true);
-                        }
-                    })
-                    .setNegativeButton("暂不选择", null)
-                    .show();
+            showLocationCandidateBottomSheet(parsedResult, locationResult, displayName, choices);
         }
+    }
+
+    private void showLocationCandidateBottomSheet(
+            @NonNull ParsedResult parsedResult,
+            @NonNull LocationSearchClient.LocationResult locationResult,
+            @NonNull String displayName,
+            @NonNull List<LocationSearchClient.LocationResult> choices
+    ) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        final int dialogSearchGeneration = activeSearchGeneration;
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        com.google.android.material.bottomsheet.BottomSheetDialog sheetDialog =
+                new com.google.android.material.bottomsheet.BottomSheetDialog(this);
+        View sheetView = getLayoutInflater().inflate(
+                R.layout.dialog_location_candidate_sheet,
+                null,
+                false
+        );
+        AppThemeStyler.applyToBottomSheet(this, sheetView);
+
+        View handleView = sheetView.findViewById(R.id.viewLocationSheetHandle);
+        if (handleView != null) {
+            handleView.setBackgroundTintList(ColorStateList.valueOf(palette.stroke));
+        }
+
+        TextView tvBadge = sheetView.findViewById(R.id.tvLocationSheetBadge);
+        if (tvBadge != null) {
+            tvBadge.setBackgroundResource(parsedResult.isDomestic
+                    ? R.drawable.bg_diary_badge_domestic
+                    : R.drawable.bg_overseas_badge);
+        }
+
+        TextView tvTitle = sheetView.findViewById(R.id.tvLocationSheetTitle);
+        if (tvTitle != null) {
+            tvTitle.setTextColor(palette.textPrimary);
+        }
+
+        TextView tvSubtitle = sheetView.findViewById(R.id.tvLocationSheetSubtitle);
+        if (tvSubtitle != null) {
+            tvSubtitle.setText("已识别为「" + displayName + "」，请核对下方候选坐标；若均不符可直接按名称搜索。");
+            tvSubtitle.setTextColor(palette.textSecondary);
+        }
+
+        TextView tvAttribution = sheetView.findViewById(R.id.tvLocationSheetAttribution);
+        if (tvAttribution != null) {
+            String attribution = locationResult.getAttribution() == null
+                    ? ""
+                    : locationResult.getAttribution().trim();
+            if (isBlank(attribution)) {
+                tvAttribution.setVisibility(View.GONE);
+            } else {
+                tvAttribution.setVisibility(View.VISIBLE);
+                tvAttribution.setText("数据来源：" + attribution);
+                tvAttribution.setTextColor(palette.textSecondary);
+                android.graphics.drawable.GradientDrawable attributionBg =
+                        new android.graphics.drawable.GradientDrawable();
+                attributionBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+                attributionBg.setCornerRadius(dp(12));
+                attributionBg.setColor(palette.surfaceElevated);
+                attributionBg.setStroke(
+                        Math.max(1, dp(1)),
+                        withAlpha(palette.stroke, palette.isDark ? 190 : 215)
+                );
+                tvAttribution.setBackground(attributionBg);
+            }
+        }
+
+        LinearLayout layoutCandidates = sheetView.findViewById(R.id.layoutLocationCandidates);
+        if (layoutCandidates != null) {
+            int oneDp = Math.max(1, dp(1));
+            for (int i = 0; i < choices.size(); i++) {
+                final LocationSearchClient.LocationResult chosen = choices.get(i);
+                View rowView = getLayoutInflater().inflate(
+                        R.layout.item_location_candidate_row,
+                        layoutCandidates,
+                        false
+                );
+                MaterialCardView card = rowView.findViewById(R.id.cardLocationCandidate);
+                View pinBadge = rowView.findViewById(R.id.layoutCandidatePinBadge);
+                ImageView ivPin = rowView.findViewById(R.id.ivCandidatePin);
+                TextView tvName = rowView.findViewById(R.id.tvCandidateName);
+                TextView tvAddress = rowView.findViewById(R.id.tvCandidateAddress);
+                ImageView ivChevron = rowView.findViewById(R.id.ivCandidateChevron);
+
+                if (card != null) {
+                    if (i == choices.size() - 1
+                            && card.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                        ((ViewGroup.MarginLayoutParams) card.getLayoutParams()).bottomMargin = 0;
+                    }
+                    card.setCardBackgroundColor(palette.surfaceElevated);
+                    card.setStrokeColor(palette.stroke);
+                    card.setStrokeWidth(oneDp);
+                    card.setCardElevation(0f);
+                    card.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+                    UiMotionHelper.attachSpringPress(card);
+                    card.setOnClickListener(view -> {
+                        UiMotionHelper.confirm(view);
+                        sheetDialog.dismiss();
+                        if (isStaleSearch(dialogSearchGeneration)) {
+                            return;
+                        }
+                        currentNavigationTarget = new LocationNavigationTarget(
+                                chosen.getName(),
+                                chosen.getAddress(),
+                                chosen.getLatitude(),
+                                chosen.getLongitude()
+                        );
+                        showToast("已确认目的地：" + chosen.getName());
+                        if (parsedResult.isDomestic) {
+                            renderDomesticTravelResult(parsedResult, true);
+                        }
+                    });
+                }
+
+                if (pinBadge != null) {
+                    android.graphics.drawable.GradientDrawable pinBg =
+                            new android.graphics.drawable.GradientDrawable();
+                    pinBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                    pinBg.setColor(palette.softPrimaryBg);
+                    pinBadge.setBackground(pinBg);
+                }
+                if (ivPin != null) {
+                    ivPin.setImageTintList(ColorStateList.valueOf(palette.primary));
+                }
+                if (tvName != null) {
+                    tvName.setText(chosen.getName());
+                    tvName.setTextColor(palette.textPrimary);
+                }
+                if (tvAddress != null) {
+                    String address = chosen.getAddress() == null ? "" : chosen.getAddress().trim();
+                    if (isBlank(address)) {
+                        tvAddress.setVisibility(View.GONE);
+                    } else {
+                        tvAddress.setVisibility(View.VISIBLE);
+                        tvAddress.setText(address);
+                        tvAddress.setTextColor(palette.textSecondary);
+                    }
+                }
+                if (ivChevron != null) {
+                    ivChevron.setImageTintList(ColorStateList.valueOf(palette.textSecondary));
+                }
+
+                layoutCandidates.addView(rowView);
+            }
+        }
+
+        MaterialButton btnUseNameSearch = sheetView.findViewById(R.id.btnLocationUseNameSearch);
+        if (btnUseNameSearch != null) {
+            btnUseNameSearch.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btnUseNameSearch.setTextColor(palette.primary);
+            btnUseNameSearch.setIconTint(ColorStateList.valueOf(palette.primary));
+            btnUseNameSearch.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+            UiMotionHelper.attachSpringPress(btnUseNameSearch);
+            btnUseNameSearch.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                sheetDialog.dismiss();
+                if (isStaleSearch(dialogSearchGeneration)) {
+                    return;
+                }
+                showToast("将按「" + displayName + "」直接进行地图名称搜索");
+            });
+        }
+
+        MaterialButton btnCancel = sheetView.findViewById(R.id.btnLocationSheetCancel);
+        if (btnCancel != null) {
+            btnCancel.setBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
+            btnCancel.setTextColor(palette.textSecondary);
+            btnCancel.setStrokeWidth(Math.max(1, dp(1)));
+            btnCancel.setStrokeColor(ColorStateList.valueOf(
+                    withAlpha(palette.stroke, palette.isDark ? 185 : 210)
+            ));
+            btnCancel.setRippleColor(ColorStateList.valueOf(withAlpha(palette.textSecondary, 28)));
+            UiMotionHelper.attachSpringPress(btnCancel);
+            btnCancel.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                sheetDialog.dismiss();
+            });
+        }
+
+        AppThemeStyler.presentBottomSheet(sheetDialog, sheetView);
     }
 
     private void continueCandidateFlow(ParsedResult parsedResult, int searchGeneration) {
@@ -2648,12 +2811,14 @@ public class MainActivity extends AppCompatActivity {
         List<String> visibleNames = removeGenericSeriesCandidatesWhenSpecificExists(
                 AnimeCandidateGroups.preferredNames(parsedResult.animeCandidates));
         boolean hasPersonalCorrection = !isBlank(parsedResult.personalCorrectionWork);
-        layoutAnimeCandidateList.addView(createCandidateText(hasPersonalCorrection ? "作品候选" : "AI 作品候选", 15, true));
+        boolean hasLandmarkWorks = parsedResult.animeCandidates.stream().anyMatch(work -> work.bangumiSubjectId > 0);
+        layoutAnimeCandidateList.addView(createCandidateText(
+                hasPersonalCorrection || hasLandmarkWorks ? "作品候选" : "AI 作品候选", 15, true));
         boolean canConfirmDirectly = canDirectConfirmAnimeResult(parsedResult);
         int cardIndex = 1;
         for (AnimeCandidateGroups.Work work : parsedResult.animeCandidates) {
             boolean personal = hasPersonalCorrection && work.preferredName().equals(parsedResult.personalCorrectionWork);
-            if (personal || visibleNames.contains(work.preferredName())) {
+            if (personal || work.bangumiSubjectId > 0 || visibleNames.contains(work.preferredName())) {
                 addAnimeCandidateCard(work, parsedResult, canConfirmDirectly, true, true, cardIndex++);
             }
         }
@@ -2703,6 +2868,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (animeName.equals(parsedResult.personalCorrectionWork)) {
             content.addView(createCandidateText("来自你对这张照片的纠正", 13, false));
+        }
+        if (work.bangumiSubjectId > 0) {
+            content.addView(createCandidateText("地标关联 · Bangumi 已校验", 13, false));
         }
         if (showConfirm) {
             MaterialButton button = createCandidateActionButton("选定此作品", true);
@@ -3141,7 +3309,17 @@ public class MainActivity extends AppCompatActivity {
         requestManagementThemeInfoForWork(animeName, searchGeneration);
         requestManagementAssistWorkInfoForWork(animeName, searchGeneration);
         scheduleWorkInfoFallback(animeName, searchGeneration);
-        requestWorkInfoBySearchNames(animeName, searchNames, 0, searchGeneration);
+        AnimeCandidateGroups.Work work = AnimeCandidateGroups.find(
+                lastParsedResult != null ? lastParsedResult.animeCandidates : null, animeName);
+        if (work.bangumiSubjectId > 0) {
+            AnitabiApiClient.BangumiLiteResponse subject = new AnitabiApiClient.BangumiLiteResponse();
+            subject.setId(String.valueOf(work.bangumiSubjectId));
+            subject.setTitle(work.nameJa);
+            subject.setCn(work.nameCn);
+            requestWorkSubjectInfoForCurrentResult(animeName, subject, work.bangumiSubjectId, searchGeneration);
+        } else {
+            requestWorkInfoBySearchNames(animeName, searchNames, 0, searchGeneration);
+        }
     }
 
     private List<String> limitWorkInfoSearchNames(List<String> searchNames) {

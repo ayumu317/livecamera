@@ -1,11 +1,20 @@
 package com.example.livecamera;
 
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -17,6 +26,7 @@ import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.TextViewCompat;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
@@ -35,22 +45,52 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class PilgrimDiaryActivity extends AppCompatActivity {
 
     private static final String PRIVATE_DIARY_DIR_NAME = "livecamera_diary";
+    private static final String FILTER_ALL = "全部";
+    private static final String FILTER_ANIME = "动漫巡礼";
+    private static final String FILTER_DOMESTIC = "国内旅行";
+    private static final int MAX_WORK_CHIPS = 3;
+
+    private static final String[] OVERSEAS_ANIME_KEYWORDS = {
+            "日本", "东京", "京都", "大阪", "镰仓", "神奈川", "北海道", "秋叶原", "江之岛", "新宿", "涩谷"
+    };
+
+    private static final String[] DOMESTIC_LOCATION_KEYWORDS = {
+            "中国", "浙江", "杭州", "西湖", "北京", "上海", "苏州", "成都", "西安",
+            "南京", "广州", "深圳", "重庆", "武汉", "厦门", "青岛", "大理", "丽江",
+            "桂林", "黄山", "故宫", "长城", "西藏", "拉萨", "新疆", "三亚", "长沙",
+            "天津", "哈尔滨", "张家界", "九寨沟", "敦煌", "泰山", "峨眉山", "乌镇",
+            "鼓浪屿", "外滩", "颐和园", "天坛", "兵马俑", "洪崖洞", "省", "市"
+    };
+
+    private static final String[] DOMESTIC_DESC_KEYWORDS = {
+            "国内", "景点", "导览", "景区", "古镇", "博物院", "博物馆"
+    };
+
+    private static final String[] ANIME_DESC_KEYWORDS = {
+            "动漫", "动画", "番剧", "圣地", "巡礼", "分镜", "剧集", "原作", "二次元", "角色", "anime"
+    };
 
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final List<PilgrimRecord> currentRecords = new ArrayList<>();
 
+    private View layoutDiaryHeader;
+    private View layoutDiaryTools;
     private android.widget.EditText etDiarySearch;
-    private MaterialButton btnDiaryBack;
+    private HorizontalScrollView hsvDiaryFilterChips;
+    private LinearLayout layoutDiaryFilterChips;
     private MaterialButton btnExportDiary;
     private MaterialButton btnDiaryLayoutToggle;
     private MaterialButton btnDiaryClearSearch;
@@ -59,9 +99,12 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private TextView tvDiaryWorkStats;
     private boolean isGridMode;
     private boolean diaryLoadFailed;
+    private String activeFilter = FILTER_ALL;
     private ProgressBar pbDiaryLoading;
     private TextView tvDiaryLoading;
     private MaterialCardView cardDiaryEmpty;
+    private TextView tvDiaryEmptyBadge;
+    private ImageView ivDiaryEmptyIllustration;
     private TextView tvDiaryEmptyTitle;
     private TextView tvDiaryEmptyMessage;
     private View scrollDiaryContent;
@@ -72,10 +115,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_pilgrim_diary);
-        applyWindowInsets();
         bindViews();
+        applyWindowInsets();
         initListeners();
+        rebuildFilterChips();
         AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainDiary));
+        styleDiarySearchIcon();
+        ViewCompat.requestApplyInsets(findViewById(R.id.mainDiary));
         loadRecords();
     }
 
@@ -86,18 +132,77 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void applyWindowInsets() {
+        final int headerStart = layoutDiaryHeader.getPaddingStart();
+        final int headerTop = layoutDiaryHeader.getPaddingTop();
+        final int headerEnd = layoutDiaryHeader.getPaddingEnd();
+        final int headerBottom = layoutDiaryHeader.getPaddingBottom();
+
+        final int toolsStart = layoutDiaryTools.getPaddingStart();
+        final int toolsTop = layoutDiaryTools.getPaddingTop();
+        final int toolsEnd = layoutDiaryTools.getPaddingEnd();
+        final int toolsBottom = layoutDiaryTools.getPaddingBottom();
+
+        final int scrollStart = scrollDiaryContent.getPaddingStart();
+        final int scrollTop = scrollDiaryContent.getPaddingTop();
+        final int scrollEnd = scrollDiaryContent.getPaddingEnd();
+        final int scrollBottom = scrollDiaryContent.getPaddingBottom();
+
+        int initialEmptyStart = 0;
+        int initialEmptyEnd = 0;
+        int initialEmptyBottom = 0;
+        ViewGroup.LayoutParams initialEmptyLp = cardDiaryEmpty.getLayoutParams();
+        if (initialEmptyLp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams marginLp = (ViewGroup.MarginLayoutParams) initialEmptyLp;
+            initialEmptyStart = marginLp.getMarginStart();
+            initialEmptyEnd = marginLp.getMarginEnd();
+            initialEmptyBottom = marginLp.bottomMargin;
+        }
+        final int emptyMarginStart = initialEmptyStart;
+        final int emptyMarginEnd = initialEmptyEnd;
+        final int emptyMarginBottom = initialEmptyBottom;
+
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.mainDiary), (view, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
-            view.setPadding(systemBars.left, systemBars.top, systemBars.right,
-                    Math.max(systemBars.bottom, keyboard.bottom));
+            int bottomInset = Math.max(systemBars.bottom, keyboard.bottom);
+
+            layoutDiaryHeader.setPaddingRelative(
+                    headerStart + systemBars.left,
+                    headerTop + systemBars.top,
+                    headerEnd + systemBars.right,
+                    headerBottom
+            );
+            layoutDiaryTools.setPaddingRelative(
+                    toolsStart + systemBars.left,
+                    toolsTop,
+                    toolsEnd + systemBars.right,
+                    toolsBottom
+            );
+            scrollDiaryContent.setPaddingRelative(
+                    scrollStart + systemBars.left,
+                    scrollTop,
+                    scrollEnd + systemBars.right,
+                    scrollBottom + bottomInset
+            );
+
+            ViewGroup.LayoutParams rawLp = cardDiaryEmpty.getLayoutParams();
+            if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams emptyLp = (ViewGroup.MarginLayoutParams) rawLp;
+                emptyLp.setMarginStart(emptyMarginStart + systemBars.left);
+                emptyLp.setMarginEnd(emptyMarginEnd + systemBars.right);
+                emptyLp.bottomMargin = emptyMarginBottom + bottomInset;
+                cardDiaryEmpty.setLayoutParams(emptyLp);
+            }
             return insets;
         });
     }
 
     private void bindViews() {
+        layoutDiaryHeader = findViewById(R.id.layoutDiaryHeader);
+        layoutDiaryTools = findViewById(R.id.layoutDiaryTools);
         etDiarySearch = findViewById(R.id.etDiarySearch);
-        btnDiaryBack = findViewById(R.id.btnDiaryBack);
+        hsvDiaryFilterChips = findViewById(R.id.hsvDiaryFilterChips);
+        layoutDiaryFilterChips = findViewById(R.id.layoutDiaryFilterChips);
         btnExportDiary = findViewById(R.id.btnExportDiary);
         btnDiaryLayoutToggle = findViewById(R.id.btnDiaryLayoutToggle);
         btnDiaryClearSearch = findViewById(R.id.btnDiaryClearSearch);
@@ -107,10 +212,40 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         pbDiaryLoading = findViewById(R.id.pbDiaryLoading);
         tvDiaryLoading = findViewById(R.id.tvDiaryLoading);
         cardDiaryEmpty = findViewById(R.id.cardDiaryEmpty);
+        tvDiaryEmptyBadge = findViewById(R.id.tvDiaryEmptyBadge);
+        ivDiaryEmptyIllustration = findViewById(R.id.ivDiaryEmptyIllustration);
         tvDiaryEmptyTitle = findViewById(R.id.tvDiaryEmptyTitle);
         tvDiaryEmptyMessage = findViewById(R.id.tvDiaryEmptyMessage);
         scrollDiaryContent = findViewById(R.id.scrollDiaryContent);
         layoutDiaryRecords = findViewById(R.id.layoutDiaryRecords);
+        updateHeaderBadge();
+    }
+
+    private void updateHeaderBadge() {
+        if (layoutDiaryHeader == null) {
+            return;
+        }
+        String badgeText = currentRecords.isEmpty()
+                ? "手帐档案"
+                : "共 " + currentRecords.size() + " 篇";
+        AppThemeStyler.bindSecondaryHeader(
+                this,
+                layoutDiaryHeader,
+                getString(R.string.diary_title),
+                getString(R.string.diary_subtitle),
+                badgeText
+        );
+    }
+
+    private void styleDiarySearchIcon() {
+        if (etDiarySearch == null) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        TextViewCompat.setCompoundDrawableTintList(
+                etDiarySearch,
+                ColorStateList.valueOf(palette.primary)
+        );
     }
 
     private void initListeners() {
@@ -121,7 +256,11 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             }
             public void afterTextChanged(android.text.Editable s) { }
         });
-        btnDiaryClearSearch.setOnClickListener(view -> clearDiarySearch());
+        UiMotionHelper.attachSpringPress(btnDiaryClearSearch);
+        btnDiaryClearSearch.setOnClickListener(view -> {
+            UiMotionHelper.tick(view);
+            clearDiarySearch();
+        });
         if (btnDiaryLayoutToggle != null) {
             UiMotionHelper.attachSpringPress(btnDiaryLayoutToggle);
             btnDiaryLayoutToggle.setOnClickListener(view -> {
@@ -132,8 +271,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             });
         }
         UiMotionHelper.attachSpringPress(btnExportDiary);
-        UiMotionHelper.attachSpringPress(btnDiaryBack);
+        UiMotionHelper.attachSpringPress(btnDiaryEmptyAction);
         btnDiaryEmptyAction.setOnClickListener(view -> {
+            UiMotionHelper.tick(view);
             if (diaryLoadFailed) {
                 loadRecords();
             } else if (!currentRecords.isEmpty()) {
@@ -145,16 +285,24 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 finish();
             }
         });
-        btnDiaryBack.setOnClickListener(view -> finish());
         btnExportDiary.setOnClickListener(view -> showExportFormatDialog());
     }
 
     private void clearDiarySearch() {
-        etDiarySearch.setText("");
+        boolean hadQuery = !etDiarySearch.getText().toString().isEmpty();
+        activeFilter = FILTER_ALL;
+        rebuildFilterChips();
+        if (hadQuery) {
+            etDiarySearch.setText("");
+        } else {
+            renderFilteredRecords();
+        }
         etDiarySearch.clearFocus();
         android.view.inputmethod.InputMethodManager keyboard =
                 (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (keyboard != null) keyboard.hideSoftInputFromWindow(etDiarySearch.getWindowToken(), 0);
+        if (keyboard != null) {
+            keyboard.hideSoftInputFromWindow(etDiarySearch.getWindowToken(), 0);
+        }
     }
 
     private void loadRecords() {
@@ -170,10 +318,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 runSafelyOnUiThread(() -> {
                     diaryLoadFailed = true;
                     showLoading(false);
+                    updateHeaderBadge();
                     tvDiaryCount.setText("日记暂时未加载");
                     renderEmptyState(
+                            "✦ LOAD NOTICE",
                             getString(R.string.diary_load_failed),
-                            getString(R.string.diary_empty_message)
+                            "本地手帐暂时未能读取，可点击下方按钮重新加载。",
+                            "重新加载"
                     );
                     Toast.makeText(
                             PilgrimDiaryActivity.this,
@@ -193,23 +344,190 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         if (records != null) {
             currentRecords.addAll(records);
         }
+        updateHeaderBadge();
         updateExportButtonState();
+        rebuildFilterChips();
         renderFilteredRecords();
+    }
+
+    private List<String> buildFilterChipLabels() {
+        List<String> labels = new ArrayList<>();
+        labels.add(FILTER_ALL);
+        labels.add(FILTER_ANIME);
+        labels.add(FILTER_DOMESTIC);
+
+        Map<String, Integer> workCounts = new LinkedHashMap<>();
+        for (PilgrimRecord record : currentRecords) {
+            String workName = chooseFirstNonBlank(record.animeName, "");
+            if (workName.isEmpty()
+                    || FILTER_ALL.equals(workName)
+                    || FILTER_ANIME.equals(workName)
+                    || FILTER_DOMESTIC.equals(workName)) {
+                continue;
+            }
+            Integer existing = workCounts.get(workName);
+            workCounts.put(workName, existing == null ? 1 : existing + 1);
+        }
+
+        List<Map.Entry<String, Integer>> rankedWorks = new ArrayList<>(workCounts.entrySet());
+        Collections.sort(rankedWorks, (left, right) -> Integer.compare(right.getValue(), left.getValue()));
+
+        int added = 0;
+        for (Map.Entry<String, Integer> entry : rankedWorks) {
+            if (added >= MAX_WORK_CHIPS) {
+                break;
+            }
+            labels.add(entry.getKey());
+            added++;
+        }
+
+        if (!labels.contains(activeFilter)) {
+            activeFilter = FILTER_ALL;
+        }
+        return labels;
+    }
+
+    private void rebuildFilterChips() {
+        if (layoutDiaryFilterChips == null) {
+            return;
+        }
+        List<String> labels = buildFilterChipLabels();
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        layoutDiaryFilterChips.removeAllViews();
+
+        int horizontalPad = dp(14);
+        int verticalPad = dp(7);
+        int chipGap = dp(8);
+        int minHeight = dp(36);
+        int maxChipWidth = dp(168);
+        int strokeWidth = Math.max(1, dp(1));
+
+        for (int i = 0; i < labels.size(); i++) {
+            final String label = labels.get(i);
+            boolean selected = label.equals(activeFilter);
+
+            TextView chip = new TextView(this);
+            chip.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            chip.setText(label);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setMaxWidth(maxChipWidth);
+            chip.setGravity(Gravity.CENTER);
+            chip.setIncludeFontPadding(false);
+            chip.setMinHeight(minHeight);
+            chip.setPadding(horizontalPad, verticalPad, horizontalPad, verticalPad);
+            chip.setTextSize(12.5f);
+            chip.setTypeface(chip.getTypeface(), Typeface.BOLD);
+
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setShape(GradientDrawable.RECTANGLE);
+            pillBg.setCornerRadius(dp(999));
+            if (selected) {
+                pillBg.setColor(palette.primary);
+                chip.setTextColor(Color.WHITE);
+            } else {
+                pillBg.setColor(palette.isDark ? palette.surfaceElevated : palette.surface);
+                pillBg.setStroke(strokeWidth, palette.stroke);
+                chip.setTextColor(palette.textSecondary);
+            }
+            chip.setBackground(pillBg);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            if (i < labels.size() - 1) {
+                lp.setMarginEnd(chipGap);
+            }
+            chip.setLayoutParams(lp);
+
+            UiMotionHelper.attachSpringPress(chip);
+            chip.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                if (!label.equals(activeFilter)) {
+                    activeFilter = label;
+                    rebuildFilterChips();
+                    renderFilteredRecords();
+                }
+            });
+            layoutDiaryFilterChips.addView(chip);
+        }
+    }
+
+    private boolean isDomesticRecord(PilgrimRecord record) {
+        if (record == null) {
+            return false;
+        }
+        if (!isBlank(record.referenceImageUrl)) {
+            return false;
+        }
+        String titleAndLocation = (chooseFirstNonBlank(record.animeName, "") + " "
+                + chooseFirstNonBlank(record.locationName, "")).trim();
+        String description = chooseFirstNonBlank(record.description, "");
+
+        if (containsAnyKeyword(titleAndLocation, OVERSEAS_ANIME_KEYWORDS)) {
+            return false;
+        }
+        if (containsAnyKeyword(titleAndLocation, DOMESTIC_LOCATION_KEYWORDS)) {
+            return true;
+        }
+        String combinedLower = (titleAndLocation + " " + description).toLowerCase(Locale.ROOT);
+        if (!containsAnyKeyword(combinedLower, ANIME_DESC_KEYWORDS)
+                && containsAnyKeyword(description, DOMESTIC_DESC_KEYWORDS)) {
+            return true;
+        }
+        return false;
+    }
+
+    private boolean containsAnyKeyword(String text, String[] keywords) {
+        if (isBlank(text) || keywords == null) {
+            return false;
+        }
+        for (String keyword : keywords) {
+            if (text.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesActiveFilter(PilgrimRecord record) {
+        if (FILTER_ALL.equals(activeFilter)) {
+            return true;
+        }
+        if (FILTER_ANIME.equals(activeFilter)) {
+            return !isDomesticRecord(record);
+        }
+        if (FILTER_DOMESTIC.equals(activeFilter)) {
+            return isDomesticRecord(record);
+        }
+        return activeFilter.equals(chooseFirstNonBlank(record.animeName, ""));
     }
 
     private void renderFilteredRecords() {
         layoutDiaryRecords.removeAllViews();
         String query = etDiarySearch.getText().toString().trim().toLowerCase(Locale.ROOT);
-        btnDiaryClearSearch.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+        boolean hasFilter = !FILTER_ALL.equals(activeFilter);
+        boolean hasActiveConstraint = !query.isEmpty() || hasFilter;
+        btnDiaryClearSearch.setVisibility(hasActiveConstraint ? View.VISIBLE : View.GONE);
+        if (!query.isEmpty() && hasFilter) {
+            btnDiaryClearSearch.setText("清空搜索与筛选");
+        } else if (hasFilter) {
+            btnDiaryClearSearch.setText("清空筛选");
+        } else {
+            btnDiaryClearSearch.setText("清空搜索");
+        }
+
         List<PilgrimRecord> records = new ArrayList<>();
         for (PilgrimRecord record : currentRecords) {
             String searchable = (chooseFirstNonBlank(record.animeName, "") + " "
                     + chooseFirstNonBlank(record.locationName, "")).toLowerCase(Locale.ROOT);
-            if (query.isEmpty() || searchable.contains(query)) {
+            boolean matchesQuery = query.isEmpty() || searchable.contains(query);
+            if (matchesQuery && matchesActiveFilter(record)) {
                 records.add(record);
             }
         }
-        tvDiaryCount.setText(query.isEmpty()
+        tvDiaryCount.setText(!hasActiveConstraint
                 ? "共 " + currentRecords.size() + " 篇日记"
                 : "找到 " + records.size() + " / " + currentRecords.size() + " 篇");
         if (tvDiaryWorkStats != null) {
@@ -226,13 +544,20 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             }
         }
         if (!currentRecords.isEmpty() && records.isEmpty()) {
-            renderEmptyState("没有匹配的日记", "");
+            renderEmptyState(
+                    "✦ NO MATCHES",
+                    "没有找到匹配的日记",
+                    "可以换个关键词试试，或一键清空当前搜索与筛选条件。",
+                    "清空筛选并查看全部"
+            );
             return;
         }
         if (records.isEmpty()) {
             renderEmptyState(
-                    getString(R.string.diary_empty_title),
-                    getString(R.string.diary_empty_message)
+                    "✦ PILGRIMAGE ALBUM",
+                    "还没有巡礼记录",
+                    "去首页拍摄或选择一张风景图，保存你的第一张圣地巡礼票根吧。",
+                    "去首页识图"
             );
             return;
         }
@@ -241,7 +566,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         scrollDiaryContent.setVisibility(View.VISIBLE);
         LayoutInflater inflater = LayoutInflater.from(this);
         if (isGridMode) {
-            int gap = Math.round(10 * getResources().getDisplayMetrics().density);
+            int gap = dp(10);
             for (int i = 0; i < records.size(); i += 2) {
                 LinearLayout row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -278,20 +603,29 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             }
         }
         AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainDiary));
+        styleDiarySearchIcon();
     }
 
     private View createGridRecordCard(LayoutInflater inflater, LinearLayout parent, PilgrimRecord record) {
         View card = inflater.inflate(R.layout.item_pilgrim_grid, parent, false);
         ShapeableImageView ivPhoto = card.findViewById(R.id.ivGridPhoto);
+        TextView tvModeBadge = card.findViewById(R.id.tvGridModeBadge);
         TextView tvTitle = card.findViewById(R.id.tvGridTitle);
         TextView tvLocation = card.findViewById(R.id.tvGridLocation);
+        boolean domestic = isDomesticRecord(record);
+        if (tvModeBadge != null) {
+            tvModeBadge.setText(domestic ? "✦ 国内" : "✦ 动漫");
+            tvModeBadge.setBackgroundResource(domestic
+                    ? R.drawable.bg_diary_badge_domestic
+                    : R.drawable.bg_diary_badge_anime);
+        }
         tvTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
         bindRecordImage(ivPhoto, record);
         if (ivPhoto.getVisibility() != View.VISIBLE) {
             ivPhoto.setVisibility(View.VISIBLE);
             ivPhoto.setImageResource(R.drawable.illustration_journey_anime);
-            ivPhoto.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            ivPhoto.setScaleType(ImageView.ScaleType.FIT_CENTER);
         }
         UiMotionHelper.attachSpringPress(card);
         card.setOnClickListener(v -> showRecordDetail(record));
@@ -299,15 +633,40 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void bindRecordView(View itemView, PilgrimRecord record) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        View layoutRecordCover = itemView.findViewById(R.id.layoutRecordCover);
         ShapeableImageView ivRecordPhoto = itemView.findViewById(R.id.ivRecordPhoto);
+        TextView tvRecordCoverModeBadge = itemView.findViewById(R.id.tvRecordCoverModeBadge);
+        TextView tvRecordCoverDate = itemView.findViewById(R.id.tvRecordCoverDate);
+        TextView tvRecordCoverLocation = itemView.findViewById(R.id.tvRecordCoverLocation);
+        View layoutRecordInlineHeader = itemView.findViewById(R.id.layoutRecordInlineHeader);
+        TextView tvRecordInlineModeBadge = itemView.findViewById(R.id.tvRecordInlineModeBadge);
+        TextView tvRecordInlineDate = itemView.findViewById(R.id.tvRecordInlineDate);
+        View viewRecordTicketDivider = itemView.findViewById(R.id.viewRecordTicketDivider);
+        View viewRecordNotchLeft = itemView.findViewById(R.id.viewRecordNotchLeft);
+        View viewRecordNotchRight = itemView.findViewById(R.id.viewRecordNotchRight);
         TextView tvRecordAnimeTitle = itemView.findViewById(R.id.tvRecordAnimeTitle);
         TextView tvRecordLocation = itemView.findViewById(R.id.tvRecordLocation);
         TextView tvRecordTime = itemView.findViewById(R.id.tvRecordTime);
         TextView tvRecordDescription = itemView.findViewById(R.id.tvRecordDescription);
+        MaterialButton btnRecordDetail = itemView.findViewById(R.id.btnRecordDetail);
+        MaterialButton btnRecordQuickShare = itemView.findViewById(R.id.btnRecordQuickShare);
         MaterialButton btnDeleteRecord = itemView.findViewById(R.id.btnDeleteRecord);
 
+        boolean domestic = isDomesticRecord(record);
+        String modeLabel = domestic ? "✦ 国内旅行" : "✦ 动漫巡礼";
+        int modeBadgeRes = domestic
+                ? R.drawable.bg_diary_badge_domestic
+                : R.drawable.bg_diary_badge_anime;
+        String locationText = chooseFirstNonBlank(record.locationName, "地点待补充");
+        String shortDate = formatShortDate(record.timestamp);
+
         tvRecordAnimeTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
-        tvRecordLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
+        tvRecordLocation.setText(locationText);
+        TextViewCompat.setCompoundDrawableTintList(
+                tvRecordLocation,
+                ColorStateList.valueOf(palette.primary)
+        );
         tvRecordTime.setText(formatTimestamp(record.timestamp));
         tvRecordDescription.setText(chooseFirstNonBlank(
                 record.description,
@@ -315,8 +674,42 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         ));
 
         bindRecordImage(ivRecordPhoto, record);
+        boolean hasImage = ivRecordPhoto.getVisibility() == View.VISIBLE;
+        if (hasImage) {
+            layoutRecordCover.setVisibility(View.VISIBLE);
+            layoutRecordInlineHeader.setVisibility(View.GONE);
+            tvRecordCoverModeBadge.setText(modeLabel);
+            tvRecordCoverModeBadge.setBackgroundResource(modeBadgeRes);
+            tvRecordCoverDate.setText(shortDate);
+            tvRecordCoverLocation.setText(locationText);
+        } else {
+            layoutRecordCover.setVisibility(View.GONE);
+            layoutRecordInlineHeader.setVisibility(View.VISIBLE);
+            tvRecordInlineModeBadge.setText(modeLabel);
+            tvRecordInlineModeBadge.setBackgroundResource(modeBadgeRes);
+            tvRecordInlineDate.setText(shortDate);
+        }
+
+        int notchColor = palette.isDark
+                ? Color.parseColor("#0E1324")
+                : palette.placeholderBg;
+        ColorStateList notchTint = ColorStateList.valueOf(notchColor);
+        ViewCompat.setBackgroundTintList(viewRecordNotchLeft, notchTint);
+        ViewCompat.setBackgroundTintList(viewRecordNotchRight, notchTint);
+        if (viewRecordTicketDivider != null) {
+            viewRecordTicketDivider.setAlpha(palette.isDark ? 0.35f : 0.9f);
+        }
+
         itemView.setOnClickListener(view -> showRecordDetail(record));
-        itemView.findViewById(R.id.btnRecordDetail).setOnClickListener(view -> showRecordDetail(record));
+        UiMotionHelper.attachSpringPress(btnRecordDetail);
+        btnRecordDetail.setOnClickListener(view -> showRecordDetail(record));
+        if (btnRecordQuickShare != null) {
+            UiMotionHelper.attachSpringPress(btnRecordQuickShare);
+            btnRecordQuickShare.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                shareCommemorativePostcard(record);
+            });
+        }
         btnDeleteRecord.setOnClickListener(view -> confirmDeleteRecord(record));
     }
 
@@ -359,7 +752,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         sheetDialog.setOnShowListener(dialogInterface -> {
             View bottomSheet = sheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (bottomSheet != null) {
-                bottomSheet.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+                bottomSheet.setBackgroundColor(Color.TRANSPARENT);
                 BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(bottomSheet);
                 behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
                 behavior.setSkipCollapsed(true);
@@ -586,19 +979,29 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         requestBuilder.into(imageView);
     }
 
-    private void renderEmptyState(String title, String message) {
+    private void renderEmptyState(String badgeText, String title, String message, String ctaLabel) {
         scrollDiaryContent.setVisibility(View.GONE);
         cardDiaryEmpty.setVisibility(View.VISIBLE);
+        if (tvDiaryEmptyBadge != null) {
+            tvDiaryEmptyBadge.setText(badgeText);
+        }
+        if (ivDiaryEmptyIllustration != null) {
+            ivDiaryEmptyIllustration.setVisibility(View.VISIBLE);
+        }
         tvDiaryEmptyTitle.setText(title);
         tvDiaryEmptyMessage.setText(message);
-        btnDiaryEmptyAction.setText(diaryLoadFailed ? "重新加载"
-                : currentRecords.isEmpty() ? "去识别图片" : "查看全部日记");
+        btnDiaryEmptyAction.setText(ctaLabel);
     }
 
     private void showLoading(boolean loading) {
         etDiarySearch.setEnabled(!loading);
         btnDiaryClearSearch.setEnabled(!loading);
-        if (loading) tvDiaryCount.setText("正在加载日记…");
+        if (hsvDiaryFilterChips != null) {
+            hsvDiaryFilterChips.setEnabled(!loading);
+        }
+        if (loading) {
+            tvDiaryCount.setText("正在加载日记…");
+        }
         pbDiaryLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
         tvDiaryLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
         if (btnExportDiary != null) {
@@ -619,6 +1022,14 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
 
     private String formatTimestamp(long timestamp) {
         return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(timestamp);
+    }
+
+    private String formatShortDate(long timestamp) {
+        return new SimpleDateFormat("yyyy.MM.dd", Locale.getDefault()).format(timestamp);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private String chooseFirstNonBlank(String... values) {

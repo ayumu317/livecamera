@@ -314,3 +314,117 @@
 - `AnimeCandidatePresentationTest`：每张候选 `MaterialCardView` 的 `getChildAt(0)` 必须保持为内容 `LinearLayout`（其 `getChildAt(0)` 为多别名 `RadioGroup`，末尾按钮保持 `"使用此作品匹配"`）；`01`/`02` 序号徽章必须作为 `MaterialCardView` 的第二个子视图叠加。
 - `SceneReferencePresentationTest`：严禁使用作品封面替代点位分镜；`dialog_scene_compare.xml` 保留全部既有视图 ID 与 `"参考图透明度"` 滑块标签文案。
 - 密钥扫描兼容性：Java/XML 代码中避免声明字面量名为 `token` 的局部变量，防止触发 `scripts/scan-secrets.ps1` 误报。
+
+---
+
+## 九、2026-11-27 持续视觉富化（Phase 3：分层主题引擎、共享毛玻璃顶栏、分组设置与巡礼通行证升级）
+
+基于里程碑提交 `44c7938` 干净基线，在不改动 `VisionSettings` / `TourInfoApiClient` / 后端 API 与 Room 结构的前提下，完成了 **Phase 3** 二级核心页面与主题体系重构。
+
+### 1. 文件变更清单（Phase 3）
+
+**新增文件（9 个）：**
+- `app/src/main/res/layout/view_secondary_glass_header.xml`（共享二级页毛玻璃顶栏，含 `btnSecondaryBack`、`tvSecondaryHeaderTitle`、`tvSecondaryHeaderSubtitle`、`tvSecondaryHeaderBadge` 与底部发丝分隔线）
+- `app/src/main/res/layout/item_settings_switch_row.xml`（扁平化 `MaterialSwitch` 设置行）
+- `app/src/main/res/drawable/bg_secondary_glass_header.xml` / `bg_secondary_glass_header_dark.xml`（浅色/夜巡深色毛玻璃顶栏渐变背景）
+- `app/src/main/res/drawable/bg_settings_divider.xml`（`16dp` 内缩发丝分隔线）
+- `app/src/main/res/drawable/bg_account_passport_hero.xml` / `bg_account_passport_hero_dark.xml`（浅色/夜巡深色 `PILGRIM PASS` 渐变通行证卡面）
+- `app/src/main/res/drawable/bg_avatar_initial_circle.xml`（首字头像圆形渐变徽章）
+- `app/src/main/res/drawable/ic_verified_pass.xml`（已登录通行证认证角标）
+
+**修改文件（6 个）：**
+- `app/src/main/java/com/example/livecamera/AppThemeStyler.java`
+- `app/src/main/res/layout/activity_settings.xml`
+- `app/src/main/res/layout/item_settings_row.xml`
+- `app/src/main/java/com/example/livecamera/SettingsActivity.java`
+- `app/src/main/res/layout/activity_account.xml`
+- `app/src/main/java/com/example/livecamera/AccountActivity.java`
+
+### 2. 核心设计与行为改动
+
+1. **主题引擎表面分层与共享二级顶栏（Part A）**：
+   - `AppThemeStyler.java` 新增 `isDarkTheme(Context)` 与 `bindSecondaryHeader(activity, headerRoot, title, subtitle, badgeText)`，统一管理返回按钮弹性微交互、状态胶囊与亮暗顶栏切换；
+   - `tintViewHierarchy(...)` 扩展支持 `surface_elevated`、`grouped_card`（不透明 `palette.surface` + `0dp` elevation + `1dp` 柔边，避免半透阴影渗色）、`surface_inset`、`divider_hairline`、`secondary_glass_header` 标签，并自动为 `MaterialSwitch` 轨道/滑块与 `TextInputLayout` 前后图标着色。
+2. **分组设置卡片、原生开关与 Codex 识图设置对齐（Part B）**：
+   - `activity_settings.xml` 接入 `view_secondary_glass_header`（保留状态栏 `WindowInsets` 顶部内边距），将全部 9 项设置归整为 3 组 `grouped_card`（**识别策略**：默认识别模式 / 识图模型 / 识图解析深度；**画面与手帐**：图片预览方式 / 保存后动作；**外观与高级**：颜色主题 / 识别调试信息开关 / 功能介绍 / 调试态后台连接）；
+   - `item_settings_row.xml` 改为无双层框的扁平可点击行，新增 `tvSettingBadge`（`"新"` / `"推荐"`）与异步加载 `pbSettingLoading`；`rowRecognitionDebug` 升级为 `item_settings_switch_row.xml`（`MaterialSwitch` 防重复触发同步）；
+   - 在不改动 `VisionSettings.java` 键值的条件下，润色 `rowVisionModel`（`"智能推荐（默认）"`、`pbSettingLoading` + `"获取中…"`、`"识图方案"` 抽屉，保留 `"当前默认：..."` 断言文案）与 `rowVisionThinking`（`"识图解析深度"`：`"自动推荐"` / `"快速识图"` / `"深度解析"`），统一保存后提示 `"设置已更新"`，清理冗余旧弹窗代码。
+3. **巡礼通行证头卡、真实头像与分组表单（Part C）**：
+   - `activity_account.xml` / `AccountActivity.java` 接入 `view_secondary_glass_header`（右上角动态展示 `"已同步"` / `"本地模式"` 状态胶囊）；
+   - 顶部身份卡升级为 `PILGRIM PASS` 渐变通行证卡面（`tag="keep_style"` 保护，明暗主题自动切换），内置 `60dp` 圆形 `ShapeableImageView`（`ivAccountAvatar`）+ 首字回退徽章（`tvAccountAvatarInitial`）+ 登录态认证角标（`ivAvatarVerifiedBadge`），通过 Glide `RequestListener` 实现真实头像加载与失败/登出清理回退；
+   - 个人资料卡新增 `surface_inset` 实时头像预览条（`ivProfileAvatarPreview` + `350ms` 防抖 `Handler` + `onDestroy` 清理），登录/资料/安全三张表单统一采用 `grouped_card`、前导图标与弹性按钮按压。
+
+### 3. 验证与真机视觉 QA 结果
+
+1. **密钥扫描**：`scripts\scan-secrets.ps1 -Mode WorkingTree` -> `[secret-scan] OK: no obvious secrets found in WorkingTree.`
+2. **构建与单元测试**：`.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest --console=plain` -> **`BUILD SUCCESSFUL`**
+3. **真机全量仪器化 UI 回归（物理真机 `PJZ110` / `3B158T00KSY00000`，`adb install -r -t` 保留本地数据）**：
+   - 全部 7 组 10 项测试（含 `AccountSettingsPresentationTest` 2 项）-> **`OK (10 tests)`**（耗时 `26.954s`，0 失败）。
+4. **真机截图发现并即时闭环的问题**：
+   - 首轮检查 `settings-overview.png` / `settings-backend.png` 时，发现 `AppThemeStyler` 对 `grouped_card` 同时使用半透明底色（`alpha=238`）与 `1dp` 阴影导致 Android HWUI 阴影渗色形成约 `12dp` 内圈灰边；已由 `@theme-chrome` 切换为不透明 `palette.surface` + `0dp` elevation，复测后分组卡片清晰通透、零阴影渗色。
+   - 注：`PJZ110` 复测期间开启了系统屏幕共享，ColorOS 对含密码输入框的 `AccountActivity` 自动启用防截屏黑屏提示，因此 `account-feedback.png` 由系统保护遮蔽；账号页全部断言已在 `AccountSettingsPresentationTest` 真机实跑通过，并完成布局/绘制代码全量核查。
+
+### 4. Phase 3 新增保护的测试与协作契约
+
+- `AccountSettingsPresentationTest`（账号页）：保持 `etAccountCredential`、`layoutAccountCredential`（`endIconMode="password_toggle"`）、`layoutAccountLoading`、`btnAccountLogin`、`layoutCredentialEditor`、`tvAccountFeedback` ID 不变；保持 `getCredentialInput()` 不做 `trim()`、`setLoading(boolean, String)`、`formatBackendError(Exception)`（安全网关保留 `"VPN"`，超时不含 `"密码"`）与 `showAccountFeedback(String)` 反射签名与语义。
+- `AccountSettingsPresentationTest`（设置页）：保持 `scrollSettingsContent` 为 `NestedScrollView`；`rowManagementBackend` 内 `tvSettingValue` 必须保持 `layout_height="wrap_content"` 且不可使用单行裁切，确保长域名不超宽且不垂直裁切。
+- `VisionProfileComparisonIntegrationTest`：`rowVisionModel` 底部抽屉默认项说明保留 `"当前默认：..."` 前缀，不修改 `VisionSettings` 持久化键名与常量值。
+
+---
+
+## 十、Phase 4 改造总结：巡礼手帐票根升级、行程路线轴与功能指南视觉重塑
+
+在 Phase 3 共享毛玻璃顶栏与分层主题引擎基础之上，完成了其余全部三个二级页面（**巡礼日记**、**待出行计划**、**功能介绍 / 巡礼指南**）的视觉与体验收官升级，未修改 Room 数据库结构、后端 API 契约及任何测试文件。
+
+### 1. 文件变更清单（Phase 4）
+
+**新增文件（14 个）：**
+- 巡礼日记：`bg_diary_badge_anime.xml`、`bg_diary_badge_domestic.xml`、`bg_diary_cover_pill.xml`、`bg_diary_notch_left.xml`、`bg_diary_notch_right.xml`
+- 待出行计划：`item_travel_plan_card.xml`、`item_travel_stop_node.xml`、`bg_travel_badge_empty.xml`、`bg_travel_badge_paused.xml`、`bg_travel_step_circle.xml`
+- 巡礼指南：`bg_guide_step_badge.xml`、`bg_guide_mode_auto.xml`、`bg_guide_mode_anime.xml`、`bg_guide_mode_domestic.xml`
+
+**修改文件（8 个）：**
+- `app/src/main/res/layout/activity_pilgrim_diary.xml`
+- `app/src/main/res/layout/item_pilgrim_record.xml`
+- `app/src/main/res/layout/item_pilgrim_grid.xml`
+- `app/src/main/java/com/example/livecamera/PilgrimDiaryActivity.java`
+- `app/src/main/res/layout/activity_travel_plan.xml`
+- `app/src/main/java/com/example/livecamera/TravelPlanActivity.java`
+- `app/src/main/res/layout/activity_feature_guide.xml`
+- `app/src/main/java/com/example/livecamera/FeatureGuideActivity.java`
+
+### 2. 核心视觉与交互升级
+
+1. **巡礼日记（`PilgrimDiaryActivity`）**：
+   - 接入 `view_secondary_glass_header`（动态状态胶囊 `"共 N 篇"` / `"手帐档案"`）与统一 `WindowInsets` 适配；
+   - 搜索框下方新增横向快捷筛选胶囊条（`全部` / `动漫巡礼` / `国内旅行` + 按频次提取的 Top 3 作品名），无需改动 Room 表结构即可自动区分动漫巡礼与国内旅行记录；
+   - 列表卡片采用 `grouped_card`（`0dp` elevation，零 HWUI 灰边）并升级为真票根构图：有图时在封面上叠加动态渐变模式角标（紫粉 `✦ 动漫巡礼` / 青绿 `✦ 国内旅行`）、磨砂日期胶囊与底部地点胶囊；无图时收起封面并展示紧凑内联头行；中部引入全宽双侧半圆缺口（暗色模式自适应）+ 票根虚线，底部提供 `查看巡礼详情` 与一键纪念卡分享按钮（`btnRecordQuickShare`）；双列相册网格（`item_pilgrim_grid.xml`）同步升级模式角标与无灰边卡片；空状态区分 `PILGRIMAGE ALBUM` / `NO MATCHES` / `LOAD NOTICE`。
+2. **待出行计划（`TravelPlanActivity`）**：
+   - 接入 `view_secondary_glass_header`（动态状态胶囊 `"未登录"` / `"同步中"` / `"已同步 N 个"` / `"同步受限"`）与统一 `WindowInsets`，`onResume()` 自动响应账号登录态与主题变化；
+   - 清除全部内部技术词（如 `android-local`、`后台系统`），为未登录 / 无路线 / 同步受限三种状态提供图文空态卡片（`ROUTE PASS` / `EMPTY ROUTE` / `SYNC PAUSED`）及弹性主按钮（前往登录 / 返回首页 / 重新同步）；
+   - 路线选择器升级为结构化 `item_travel_plan_card.xml`（选中态高亮描边 + `当前查看` 胶囊），详情卡引入 `N 景点 / N 路线 / N 酒店` 指标胶囊及纵向数字步骤时间轴（`item_travel_stop_node.xml`：`01`/`02`... 节点、首尾连线显隐、`surface_inset` 站点卡与 `含坐标`/`待前往` 状态胶囊），保留既有 `btnTravelPlanAddPlace` 写回契约。
+3. **巡礼指南（`FeatureGuideActivity`）**：
+   - 接入 `view_secondary_glass_header`（`"巡礼指南"` / `"实景识图、三种模式与打卡手帐全览"` / `"使用说明"`）与统一 `WindowInsets`，全部顶层卡片统一为无灰边 `grouped_card`；
+   - 将四步流程重构为 `01`→`04` 纵向步骤轴（渐变圆形编号徽章 + 竖向连接线）；三种识别模式拆分为独立色系子卡（星穹靛蓝 / 樱粉紫 / 翡翠青，明暗主题动态适配文字与底色）；小贴士升级为 3 条带矢量图标与发丝分隔线的结构化条目，完整保留 `OpenStreetMap contributors` 与 `Photon / komoot` 致谢声明。
+
+### 3. 验证与真机视觉 QA 结果
+
+1. **密钥扫描**：`scripts\scan-secrets.ps1 -Mode WorkingTree` -> `[secret-scan] OK: no obvious secrets found in WorkingTree.`
+2. **构建与单元测试**：`.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest --console=plain` -> **`BUILD SUCCESSFUL`**
+3. **真机全量仪器化 UI 回归（物理真机 `PJZ110` / `3B158T00KSY00000`，`adb install -r -t` 保留本地数据）**：
+   - 全部 7 组 10 项测试（`PreviewPresentationTest`、`GlassScanPresentationTest`、`ResultPresentationTest`、`AnimeCandidatePresentationTest`、`SceneReferencePresentationTest`、`DiaryPresentationTest`、`AccountSettingsPresentationTest`）-> **`OK (10 tests)`**（耗时 `28.761s`，0 失败）。
+4. **真机 5 屏视觉 QA 复核**：
+   - `diary-list.png` / `diary-detail.png`：共享毛玻璃顶栏、横向筛选胶囊、双侧半圆票根缺口、动/国动态模式角标、快速分享按钮与详情抽屉均清晰无裁切、零内阴影灰边；
+   - `travel-plan.png`：毛玻璃顶栏 + `同步受限` 状态胶囊 + 友好无术语 `SYNC PAUSED` 空态卡片排布均衡；
+   - `feature-guide-top.png` / `feature-guide-bottom.png`：头图欢迎卡、`01`–`04` 步骤时间轴、三色模式子卡及图标化小贴士（含 OSM / Photon 声明）全部对齐清晰。
+
+### 4. 补丁升级（2026-11-30）：目的地候选确认 `BottomSheetDialog` 与可滚动选择抽屉
+
+- **新增布局（2 个）**：`app/src/main/res/layout/dialog_location_candidate_sheet.xml`、`app/src/main/res/layout/item_location_candidate_row.xml`。
+- **替换旧版直角 `AlertDialog`（`MainActivity.java`：`applyGatewayLocationResult` -> `showLocationCandidateBottomSheet`）**：
+  - 使用统一二次元灵动主题 `BottomSheetDialog`（顶部拖拽手柄 + 动漫/国内模式徽章 `✦ 目的地确认` + 标题与引导副文案）；
+  - 完整展示无截断的数据来源声明胶囊（`tvLocationSheetAttribution`，`maxLines="2"` 不做省略，空值自动隐藏）；
+  - 候选列表放入 `NestedScrollView`，每张候选卡（`18dp` 圆角、`0dp` elevation 零灰边）展示圆形定位徽标、候选名称与完整多行地址，底部保留「都不符合，直接按名称搜索」与「暂不选择」按钮；完整保留 `dialogSearchGeneration` / `isStaleSearch`、`LocationNavigationTarget` 更新、国内旅行回刷与生命周期保护（`isFinishing() || isDestroyed()`）。
+- **可滚动通用选择抽屉（`AppThemeStyler.java`）**：
+  - 新增 `createSheetScrollContainer(...)` 将 `showChoiceBottomSheet` 与 `showColorThemeBottomSheet` 选项卡片包裹进 `NestedScrollView`（保持公开方法签名不变），解决 6 个以上选项（如在线识图模型列表）在小屏或大字号下可能裁切的问题，并开放 `presentBottomSheet(...)` 为 `public`。
+- **补丁验证**：`scripts\scan-secrets.ps1 -Mode WorkingTree`、`.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest` 全部 **`BUILD SUCCESSFUL`**；全量静态与布局代码核查通过（本轮 `adb devices` 未检测到 `PJZ110` 连接，待下次连接真机后执行 `adb install -r -t` 同步安装）。
