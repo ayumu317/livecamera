@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -785,13 +786,28 @@ public final class AppThemeStyler {
 
     public static void presentBottomSheet(@NonNull BottomSheetDialog dialog, @NonNull View content) {
         dialog.setContentView(content);
+        int fullHeight = content.getResources().getDisplayMetrics().heightPixels;
+        BottomSheetBehavior<?> preBehavior = dialog.getBehavior();
+        preBehavior.setSkipCollapsed(true);
+        preBehavior.setPeekHeight(fullHeight);
+        preBehavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+        View preSheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (preSheet != null) {
+            preSheet.setBackgroundColor(Color.TRANSPARENT);
+        }
+        Window window = dialog.getWindow();
+        if (window != null) {
+            // Avoid a 20%p window slide-in transform shifting touch coordinates under immediate taps.
+            window.setWindowAnimations(0);
+        }
         dialog.setOnShowListener(d -> {
             View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (sheet != null) {
                 sheet.setBackgroundColor(Color.TRANSPARENT);
                 BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
-                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
                 behavior.setSkipCollapsed(true);
+                behavior.setPeekHeight(fullHeight);
+                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
             }
         });
         dialog.show();

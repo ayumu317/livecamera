@@ -2604,20 +2604,19 @@ public class MainActivity extends AppCompatActivity {
                     UiMotionHelper.attachSpringPress(card);
                     card.setOnClickListener(view -> {
                         UiMotionHelper.confirm(view);
+                        if (!isStaleSearch(dialogSearchGeneration)) {
+                            currentNavigationTarget = new LocationNavigationTarget(
+                                    chosen.getName(),
+                                    chosen.getAddress(),
+                                    chosen.getLatitude(),
+                                    chosen.getLongitude()
+                            );
+                            showToast("已确认目的地：" + chosen.getName());
+                            if (parsedResult.isDomestic) {
+                                renderDomesticTravelResult(parsedResult, true);
+                            }
+                        }
                         sheetDialog.dismiss();
-                        if (isStaleSearch(dialogSearchGeneration)) {
-                            return;
-                        }
-                        currentNavigationTarget = new LocationNavigationTarget(
-                                chosen.getName(),
-                                chosen.getAddress(),
-                                chosen.getLatitude(),
-                                chosen.getLongitude()
-                        );
-                        showToast("已确认目的地：" + chosen.getName());
-                        if (parsedResult.isDomestic) {
-                            renderDomesticTravelResult(parsedResult, true);
-                        }
                     });
                 }
 
