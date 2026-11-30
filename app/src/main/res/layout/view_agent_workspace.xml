@@ -461,6 +461,113 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
+    <!-- Codex-Style Dark Floating Context Window Popover (toggled from circular ring) -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardAgentContextPopover"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end"
+        android:layout_marginHorizontal="14dp"
+        android:layout_marginBottom="8dp"
+        android:minWidth="226dp"
+        android:tag="keep_style"
+        android:visibility="gone"
+        app:cardBackgroundColor="#18191C"
+        app:cardCornerRadius="18dp"
+        app:cardElevation="8dp"
+        app:strokeColor="#2E323B"
+        app:strokeWidth="1dp"
+        tools:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:minWidth="226dp"
+            android:orientation="vertical"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="13dp"
+            android:paddingBottom="13dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="上下文窗口："
+                android:textColor="#9CA3AF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/tvContextPopoverPercent"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:includeFontPadding="false"
+                android:text="0% 已用"
+                android:textColor="#D1D5DB"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/tvContextPopoverDetail"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:includeFontPadding="false"
+                android:text="已用 0 标记，共 300K"
+                android:textColor="#F9FAFB"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="11dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnContextPopoverCompact"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_agent_badge_draft"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:includeFontPadding="false"
+                    android:paddingHorizontal="11dp"
+                    android:paddingVertical="5dp"
+                    android:tag="keep_style"
+                    android:text="压缩上下文"
+                    android:textColor="#93C5FD"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <TextView
+                    android:id="@+id/btnContextPopoverLimit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:includeFontPadding="false"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="5dp"
+                    android:tag="keep_style"
+                    android:text="调整上限 ›"
+                    android:textColor="#9CA3AF"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
     <!-- Bottom Codex-Inspired Floating Glass Composer -->
     <LinearLayout
         android:id="@+id/layoutAgentComposer"
@@ -474,7 +581,7 @@
         android:paddingBottom="12dp"
         android:tag="secondary_glass_header">
 
-        <!-- Live APP Channel & Real-Time Context Window Telemetry Strip -->
+        <!-- Slim PA Connectivity Pill + Codex Circular Context Ring Strip -->
         <LinearLayout
             android:id="@+id/layoutAgentContextMeter"
             android:layout_width="match_parent"
@@ -489,55 +596,54 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_agent_badge_done"
                 android:clickable="true"
-                android:ellipsize="end"
                 android:focusable="true"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:maxWidth="138dp"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="3dp"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="4dp"
                 android:tag="keep_style"
-                android:text="● APP 通道同步中"
+                android:text="● PA 已联通"
                 android:textColor="#0F7B58"
-                android:textSize="10.5sp"
+                android:textSize="11sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
 
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
             <LinearLayout
                 android:id="@+id/layoutAgentContextStats"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
+                android:layout_marginEnd="8dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
+                android:contentDescription="查看上下文窗口详情"
                 android:focusable="true"
                 android:gravity="center_vertical"
-                android:orientation="vertical">
+                android:orientation="horizontal"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="3dp">
+
+                <com.example.livecamera.ContextRingView
+                    android:id="@+id/viewAgentContextRing"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp" />
 
                 <TextView
                     android:id="@+id/tvAgentContextMeterText"
-                    android:layout_width="match_parent"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:ellipsize="end"
+                    android:layout_marginStart="5dp"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:text="上下文 0 / 300K (0%)"
+                    android:text="0%"
                     android:textColor="@color/text_secondary"
-                    android:textSize="10.5sp"
+                    android:textSize="11sp"
                     android:textStyle="bold"
                     tools:ignore="HardcodedText" />
-
-                <ProgressBar
-                    android:id="@+id/pbAgentContextProgress"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="match_parent"
-                    android:layout_height="4dp"
-                    android:layout_marginTop="3dp"
-                    android:max="100"
-                    android:progress="1"
-                    android:progressTint="@color/brand_primary" />
             </LinearLayout>
 
             <TextView

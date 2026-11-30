@@ -794,6 +794,8 @@ public class MainActivity extends AppCompatActivity {
                     setIdentifyMode(IdentifyMode.DOMESTIC);
                 } else if (itemId == R.id.nav_agent) {
                     openAgentAssistant(false, "", "");
+                } else if (itemId == R.id.nav_my_pa) {
+                    AgentAssistantActivity.launchMyPa(this);
                 } else if (itemId == R.id.nav_diary) {
                     openPilgrimDiary();
                 } else if (itemId == R.id.nav_pick_image) {

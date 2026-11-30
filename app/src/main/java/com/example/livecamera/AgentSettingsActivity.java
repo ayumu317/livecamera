@@ -41,10 +41,17 @@ public class AgentSettingsActivity extends AppCompatActivity {
 
     private AgentModelSettings agentSettings;
     private VisionSettings visionSettings;
+    private TourAuthSession authSession;
+    private PaDeviceKeyStore paKeyStore;
+    private PaMobileBridgeClient paBridgeClient;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private View layoutHeader;
     private View scrollContent;
+    private View rowMyPaBridge;
+    private View rowMyPaDevices;
+    private View rowAdvancedDirect;
+    private MaterialSwitch swAdvancedDirect;
     private View rowActiveModel;
     private ReasoningEffortSliderView sliderEffort;
     private TextView tvEffortValue;
@@ -74,6 +81,9 @@ public class AgentSettingsActivity extends AppCompatActivity {
 
         agentSettings = new AgentModelSettings(this);
         visionSettings = new VisionSettings(this);
+        authSession = new TourAuthSession(this);
+        paKeyStore = new PaDeviceKeyStore(this);
+        paBridgeClient = new PaMobileBridgeClient(this);
 
         bindViews();
         applyWindowInsets();
@@ -92,6 +102,10 @@ public class AgentSettingsActivity extends AppCompatActivity {
     private void bindViews() {
         layoutHeader = findViewById(R.id.layoutAgentSettingsHeader);
         scrollContent = findViewById(R.id.scrollAgentSettings);
+        rowMyPaBridge = findViewById(R.id.rowAgentMyPaBridge);
+        rowMyPaDevices = findViewById(R.id.rowAgentMyPaDevices);
+        rowAdvancedDirect = findViewById(R.id.rowAgentAdvancedDirect);
+        swAdvancedDirect = rowAdvancedDirect.findViewById(R.id.swSettingToggle);
         rowActiveModel = findViewById(R.id.rowAgentActiveModel);
         sliderEffort = findViewById(R.id.sliderAgentSettingsEffort);
         tvEffortValue = findViewById(R.id.tvAgentSettingsEffortValue);
@@ -132,6 +146,35 @@ public class AgentSettingsActivity extends AppCompatActivity {
     }
 
     private void initListeners() {
+        rowMyPaBridge.setOnClickListener(v -> AgentAssistantActivity.launchMyPa(this));
+        rowMyPaDevices.setOnClickListener(v -> {
+            if (!authSession.isLoggedIn()) {
+                Toast.makeText(this, "请先登录巡礼账号后再管理设备", Toast.LENGTH_SHORT).show();
+                startActivity(new android.content.Intent(this, AccountActivity.class));
+                return;
+            }
+            MyPaWorkspaceController.showDeviceManagementSheet(
+                    this, paKeyStore, paBridgeClient, authSession, this::refreshAllRows
+            );
+        });
+
+        if (swAdvancedDirect != null) {
+            swAdvancedDirect.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingSwitches) return;
+                UiMotionHelper.tick(buttonView);
+                agentSettings.setAdvancedDirectModelEnabled(isChecked);
+                refreshAllRows();
+                Toast.makeText(
+                        this,
+                        isChecked ? "已开启高级自配模型直连" : "已恢复默认走巡礼服务端",
+                        Toast.LENGTH_SHORT
+                ).show();
+            });
+        }
+        rowAdvancedDirect.setOnClickListener(v -> {
+            if (swAdvancedDirect != null) swAdvancedDirect.setChecked(!swAdvancedDirect.isChecked());
+        });
+
         rowActiveModel.setOnClickListener(v ->
                 AgentModelPickerSheet.show(this, agentSettings, this::refreshAllRows));
 
@@ -218,19 +261,53 @@ public class AgentSettingsActivity extends AppCompatActivity {
         AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
         String providerTag = AgentModelSettings.PROVIDER_CUSTOM.equals(ep.providerType) ? "第三方" : "OpenCode Go";
 
+        PaDeviceKeyStore.DeviceBinding paBinding = authSession.isLoggedIn()
+                ? paKeyStore.getBinding(authSession.getCurrentAppUserId())
+                : null;
+        String paStatusVal = !authSession.isLoggedIn()
+                ? "未登录账号"
+                : (paBinding != null ? "已配对 · " + (paBinding.label.isEmpty() ? "本机" : paBinding.label) : "未配对（去绑定）");
+        bindRow(
+                rowMyPaBridge,
+                R.drawable.ic_pa_desktop,
+                "我的 PA 桌面联机",
+                "配对本人桌面 Personal Agent，查看任务进度与已确认交付的正文",
+                paStatusVal,
+                paBinding != null ? "已配对" : null,
+                palette
+        );
+        bindRow(
+                rowMyPaDevices,
+                R.drawable.ic_settings_tune,
+                "已配对设备与撤销管理",
+                "查看当前账号已绑定的手机设备，支持随时一键撤销访问权限",
+                paBinding != null ? "查看 / 撤销" : "管理设备",
+                null,
+                palette
+        );
+
         bindRow(
                 rowActiveModel,
                 R.drawable.ic_agent_compass,
-                "当前对话模型",
-                "切换 OpenCode Go 推荐模型或自定义第三方模型",
+                "自配对话模型",
+                "开启上方高级自配直连后生效；关闭时默认走巡礼服务端模型",
                 ep.displayLabel + "（" + providerTag + "）",
-                "推荐",
+                agentSettings.isAdvancedDirectModelEnabled() ? "直连中" : "服务端默认",
                 palette
         );
 
         refreshSliderOnly();
 
         updatingSwitches = true;
+        bindSwitchRow(
+                rowAdvancedDirect,
+                swAdvancedDirect,
+                R.drawable.ic_tune_model,
+                "启用高级自配直连模型",
+                "默认关闭（巡礼助手走服务端）；开启后使用下方自配 OpenCode Go 或第三方模型",
+                agentSettings.isAdvancedDirectModelEnabled(),
+                palette
+        );
         bindSwitchRow(
                 rowUltraFast,
                 swUltraFast,

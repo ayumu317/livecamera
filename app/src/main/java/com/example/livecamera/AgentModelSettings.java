@@ -76,6 +76,7 @@ public final class AgentModelSettings {
     private static final String KEY_AUTO_COMPACT_THRESHOLD = "agent_auto_compact_threshold";
     private static final String KEY_APP_TAKEOVER_ENABLED = "agent_app_takeover_enabled";
     private static final String KEY_SHOW_REASONING_CHAIN = "agent_show_reasoning_chain";
+    private static final String KEY_ADVANCED_DIRECT_ENABLED = "agent_advanced_direct_enabled";
     private static final String KEY_OPENCODE_BASE_OVERRIDE = "agent_opencode_base_url";
     private static final String KEY_OPENCODE_CRED_OVERRIDE = "agent_opencode_credential";
     private static final String KEY_OPENCODE_CACHED_MODELS = "agent_opencode_cached_models";
@@ -382,6 +383,27 @@ public final class AgentModelSettings {
 
     public void setAppTakeoverEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_APP_TAKEOVER_ENABLED, enabled).apply();
+    }
+
+    /**
+     * Defaults to false so Pilgrimage Assistant routes through the Xunli server by default.
+     * Users can explicitly enable advanced self-configured direct models in AgentSettingsActivity.
+     */
+    public boolean isAdvancedDirectModelEnabled() {
+        return prefs.getBoolean(KEY_ADVANCED_DIRECT_ENABLED, false);
+    }
+
+    public void setAdvancedDirectModelEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_ADVANCED_DIRECT_ENABLED, enabled).apply();
+    }
+
+    @Nullable
+    public ResolvedEndpoint resolveEffectiveDirectEndpoint() {
+        if (!isAdvancedDirectModelEnabled()) {
+            return null;
+        }
+        ResolvedEndpoint ep = resolveActiveEndpoint();
+        return ep.isReady() ? ep : null;
     }
 
     public static int effortAccentColorForIndex(int index) {

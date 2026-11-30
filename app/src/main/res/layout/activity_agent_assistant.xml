@@ -51,6 +51,51 @@
             app:strokeWidth="1dp" />
     </FrameLayout>
 
+    <!-- Dual Entry Segmented Switcher: 巡礼助手 / 我的 PA -->
+    <LinearLayout
+        android:id="@+id/layoutAgentModeTabs"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_account_field"
+        android:orientation="horizontal"
+        android:padding="4dp"
+        android:tag="surface_inset"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutAgentHeaderWrap">
+
+        <TextView
+            android:id="@+id/tabModePilgrim"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="✦ 巡礼助手"
+            android:textColor="@color/brand_primary"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            tools:ignore="HardcodedText" />
+
+        <TextView
+            android:id="@+id/tabModeMyPa"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="◈ 我的 PA"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            tools:ignore="HardcodedText" />
+    </LinearLayout>
+
     <include
         android:id="@+id/layoutAgentWorkspace"
         layout="@layout/view_agent_workspace"
@@ -59,6 +104,17 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/layoutAgentHeaderWrap" />
+        app:layout_constraintTop_toBottomOf="@id/layoutAgentModeTabs" />
+
+    <include
+        android:id="@+id/layoutMyPaWorkspace"
+        layout="@layout/view_my_pa_workspace"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutAgentModeTabs" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

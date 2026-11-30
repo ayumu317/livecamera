@@ -23,7 +23,6 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -81,9 +80,14 @@ public final class AgentAssistantController {
     private final View btnClearContext;
     @Nullable private final TextView tvBridgeChip;
     @Nullable private final View layoutContextStats;
+    @Nullable private final ContextRingView viewContextRing;
     @Nullable private final TextView tvContextMeterText;
-    @Nullable private final ProgressBar pbContextProgress;
     @Nullable private final TextView btnCompactContext;
+    @Nullable private final View cardContextPopover;
+    @Nullable private final TextView tvContextPopoverPercent;
+    @Nullable private final TextView tvContextPopoverDetail;
+    @Nullable private final View btnContextPopoverCompact;
+    @Nullable private final View btnContextPopoverLimit;
     private final NestedScrollView scrollMessages;
     private final View cardWelcome;
     private final LinearLayout layoutFeed;
@@ -128,9 +132,14 @@ public final class AgentAssistantController {
         this.btnClearContext = workspaceRoot.findViewById(R.id.btnAgentClearContext);
         this.tvBridgeChip = workspaceRoot.findViewById(R.id.tvAgentBridgeChip);
         this.layoutContextStats = workspaceRoot.findViewById(R.id.layoutAgentContextStats);
+        this.viewContextRing = workspaceRoot.findViewById(R.id.viewAgentContextRing);
         this.tvContextMeterText = workspaceRoot.findViewById(R.id.tvAgentContextMeterText);
-        this.pbContextProgress = workspaceRoot.findViewById(R.id.pbAgentContextProgress);
         this.btnCompactContext = workspaceRoot.findViewById(R.id.btnAgentCompact);
+        this.cardContextPopover = workspaceRoot.findViewById(R.id.cardAgentContextPopover);
+        this.tvContextPopoverPercent = workspaceRoot.findViewById(R.id.tvContextPopoverPercent);
+        this.tvContextPopoverDetail = workspaceRoot.findViewById(R.id.tvContextPopoverDetail);
+        this.btnContextPopoverCompact = workspaceRoot.findViewById(R.id.btnContextPopoverCompact);
+        this.btnContextPopoverLimit = workspaceRoot.findViewById(R.id.btnContextPopoverLimit);
         this.scrollMessages = workspaceRoot.findViewById(R.id.scrollAgentMessages);
         this.cardWelcome = workspaceRoot.findViewById(R.id.cardAgentWelcome);
         this.layoutFeed = workspaceRoot.findViewById(R.id.layoutAgentFeed);
@@ -282,20 +291,38 @@ public final class AgentAssistantController {
             UiMotionHelper.attachSpringPress(tvBridgeChip);
             tvBridgeChip.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
-                showAppChannelInspectorSheet();
+                hideContextPopover();
+                hideReasoningPopover();
+                showPaConnectivitySheet();
             });
         }
         if (layoutContextStats != null) {
+            UiMotionHelper.attachSpringPress(layoutContextStats);
             layoutContextStats.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
-                showContextWindowInspectorSheet();
+                toggleContextPopover();
             });
         }
         if (btnCompactContext != null) {
             UiMotionHelper.attachSpringPress(btnCompactContext);
             btnCompactContext.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
+                hideContextPopover();
                 triggerContextCompaction(true, null);
+            });
+        }
+        if (btnContextPopoverCompact != null) {
+            btnContextPopoverCompact.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideContextPopover();
+                triggerContextCompaction(true, null);
+            });
+        }
+        if (btnContextPopoverLimit != null) {
+            btnContextPopoverLimit.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideContextPopover();
+                activity.startActivity(new Intent(activity, AgentSettingsActivity.class));
             });
         }
         etInput.addTextChangedListener(new TextWatcher() {
@@ -319,6 +346,7 @@ public final class AgentAssistantController {
         if (cardReasoningPopover.getVisibility() == View.VISIBLE) {
             hideReasoningPopover();
         } else {
+            hideContextPopover();
             refreshModelControls();
             cardReasoningPopover.setVisibility(View.VISIBLE);
             UiMotionHelper.staggerFadeSlideIn(0L, cardReasoningPopover);
@@ -328,6 +356,24 @@ public final class AgentAssistantController {
     private void hideReasoningPopover() {
         if (cardReasoningPopover != null && cardReasoningPopover.getVisibility() == View.VISIBLE) {
             cardReasoningPopover.setVisibility(View.GONE);
+        }
+    }
+
+    private void toggleContextPopover() {
+        if (cardContextPopover == null) return;
+        if (cardContextPopover.getVisibility() == View.VISIBLE) {
+            hideContextPopover();
+        } else {
+            hideReasoningPopover();
+            refreshContextMeter();
+            cardContextPopover.setVisibility(View.VISIBLE);
+            UiMotionHelper.staggerFadeSlideIn(0L, cardContextPopover);
+        }
+    }
+
+    private void hideContextPopover() {
+        if (cardContextPopover != null && cardContextPopover.getVisibility() == View.VISIBLE) {
+            cardContextPopover.setVisibility(View.GONE);
         }
     }
 
@@ -392,16 +438,14 @@ public final class AgentAssistantController {
 
     private void refreshLiveAppChannel(boolean showToast) {
         if (destroyed) return;
-        if (tvBridgeChip != null && liveTelemetry == null) {
-            tvBridgeChip.setText(modelSettings.isAppTakeoverEnabled() ? "● APP 通道同步中" : "○ APP 接管已暂停");
-        }
+        refreshBridgeChip();
         AppAgentBridge.collectLiveTelemetryAsync(activity, true, telemetry -> mainHandler.post(() -> {
             if (destroyed) return;
             liveTelemetry = telemetry;
             refreshBridgeChip();
             refreshContextMeter();
             if (showToast) {
-                Toast.makeText(activity, "已刷新 APP 实时通道（" + telemetry.buildShortBadgeText() + "）", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, modelSettings.isAppTakeoverEnabled() ? "PA 联通状态正常" : "PA 通道已暂停", Toast.LENGTH_SHORT).show();
             }
         }));
     }
@@ -410,18 +454,14 @@ public final class AgentAssistantController {
         if (tvBridgeChip == null) return;
         boolean enabled = modelSettings.isAppTakeoverEnabled();
         if (!enabled) {
-            tvBridgeChip.setText("○ APP 接管已暂停");
+            tvBridgeChip.setText("○ PA 已暂停");
             tvBridgeChip.setTextColor(AppThemeStyler.resolvePalette(activity).textSecondary);
             tvBridgeChip.setBackgroundResource(R.drawable.bg_agent_badge_draft);
             return;
         }
         tvBridgeChip.setBackgroundResource(R.drawable.bg_agent_badge_done);
         tvBridgeChip.setTextColor(Color.parseColor("#0F7B58"));
-        if (liveTelemetry != null) {
-            tvBridgeChip.setText("● " + liveTelemetry.buildShortBadgeText());
-        } else {
-            tvBridgeChip.setText("● APP 通道同步中");
-        }
+        tvBridgeChip.setText("● PA 已联通");
     }
 
     @NonNull
@@ -448,24 +488,34 @@ public final class AgentAssistantController {
         if (destroyed) return;
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         AgentContextCompactor.ContextUsageSnapshot usage = measureCurrentContextUsage();
-        if (tvContextMeterText != null) {
-            String suffix = usage.compressionCount > 0 ? (" · 压缩×" + usage.compressionCount) : "";
-            tvContextMeterText.setText(usage.buildInlineLabel() + suffix);
-            if (usage.usagePercent >= 85) {
-                tvContextMeterText.setTextColor(Color.parseColor("#DC2626"));
-            } else if (usage.usagePercent >= 60) {
-                tvContextMeterText.setTextColor(Color.parseColor("#D97706"));
-            } else {
-                tvContextMeterText.setTextColor(palette.textSecondary);
-            }
+        int accentColor = usage.usagePercent >= 85
+                ? Color.parseColor("#DC2626")
+                : (usage.usagePercent >= 60 ? Color.parseColor("#D97706") : (palette.isDark ? Color.parseColor("#94A3B8") : Color.parseColor("#64748B")));
+        int trackColor = palette.isDark ? Color.parseColor("#33FFFFFF") : Color.parseColor("#22000000");
+
+        if (viewContextRing != null) {
+            viewContextRing.setRingColors(trackColor, accentColor);
+            float fraction = usage.contextWindowTokens > 0
+                    ? (usage.totalUsedTokens / (float) usage.contextWindowTokens)
+                    : 0f;
+            viewContextRing.setProgressFraction(fraction, usage.totalUsedTokens > 0);
         }
-        if (pbContextProgress != null) {
-            int visualProgress = usage.totalUsedTokens > 0 ? Math.max(2, usage.usagePercent) : 0;
-            pbContextProgress.setProgress(visualProgress);
-            int barColor = usage.usagePercent >= 85
-                    ? Color.parseColor("#DC2626")
-                    : (usage.usagePercent >= 60 ? Color.parseColor("#D97706") : palette.primary);
-            pbContextProgress.setProgressTintList(ColorStateList.valueOf(barColor));
+        if (tvContextMeterText != null) {
+            tvContextMeterText.setText(usage.usagePercent + "%");
+            tvContextMeterText.setTextColor(usage.usagePercent >= 60 ? accentColor : palette.textSecondary);
+        }
+        if (tvContextPopoverPercent != null) {
+            String compactNote = usage.compressionCount > 0 ? (" · 已压缩×" + usage.compressionCount) : "";
+            tvContextPopoverPercent.setText(usage.usagePercent + "% 已用" + compactNote);
+            tvContextPopoverPercent.setTextColor(usage.usagePercent >= 85
+                    ? Color.parseColor("#FCA5A5")
+                    : (usage.usagePercent >= 60 ? Color.parseColor("#FCD34D") : Color.parseColor("#D1D5DB")));
+        }
+        if (tvContextPopoverDetail != null) {
+            tvContextPopoverDetail.setText("已用 "
+                    + AgentContextCompactor.formatTokenCount(usage.totalUsedTokens)
+                    + " 标记，共 "
+                    + AgentContextCompactor.formatTokenCount(usage.contextWindowTokens));
         }
         if (btnCompactContext != null) {
             btnCompactContext.setEnabled(!isCompacting && !isRequestRunning);
@@ -501,7 +551,7 @@ public final class AgentAssistantController {
                 compressedSummary,
                 currentContext,
                 sysPrompt,
-                modelSettings.resolveActiveEndpoint(),
+                modelSettings.resolveEffectiveDirectEndpoint(),
                 manualTrigger,
                 outcome -> mainHandler.post(() -> {
                     if (destroyed) return;
@@ -561,6 +611,7 @@ public final class AgentAssistantController {
             cardWelcome.setVisibility(View.GONE);
         }
         hideReasoningPopover();
+        hideContextPopover();
 
         TourAgentModels.AgentChatMessage userMsg = new TourAgentModels.AgentChatMessage(true, clean, null, "");
         messages.add(userMsg);
@@ -570,8 +621,9 @@ public final class AgentAssistantController {
         isRequestRunning = true;
         updateSendButtonState();
         refreshContextMeter();
-        AgentModelSettings.ResolvedEndpoint activeEndpoint = modelSettings.resolveActiveEndpoint();
-        startThinkingIndicator("正在由 " + activeEndpoint.displayLabel + " 联动 APP 思考并整理建议…");
+        AgentModelSettings.ResolvedEndpoint directEndpoint = modelSettings.resolveEffectiveDirectEndpoint();
+        String thinkingModelLabel = directEndpoint != null ? directEndpoint.displayLabel : "巡礼服务端";
+        startThinkingIndicator("正在由 " + thinkingModelLabel + " 联动 APP 思考并整理建议…");
         streamingReplyView = null;
         streamingReasoningView = null;
         streamingReasoningBox = null;
@@ -591,7 +643,7 @@ public final class AgentAssistantController {
                 modelSettings.isAppTakeoverEnabled(),
                 authCredential,
                 appUserId,
-                activeEndpoint,
+                directEndpoint,
                 new TourAgentApiClient.StreamCallback() {
                     final StringBuilder streamed = new StringBuilder();
                     final StringBuilder streamedReasoning = new StringBuilder();
@@ -613,7 +665,7 @@ public final class AgentAssistantController {
                             if (destroyed) return;
                             if (streamingReplyView == null) {
                                 streamingReplyView = appendAssistantBubbleShell(
-                                        activeEndpoint.displayLabel + " · " + modelSettings.getReasoningEffortLabel()
+                                        thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
                                 );
                             }
                             if (streamingReasoningBox != null && streamingReasoningView != null
@@ -634,7 +686,7 @@ public final class AgentAssistantController {
                             if (destroyed) return;
                             if (streamingReplyView == null) {
                                 streamingReplyView = appendAssistantBubbleShell(
-                                        activeEndpoint.displayLabel + " · " + modelSettings.getReasoningEffortLabel()
+                                        thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
                                 );
                             }
                             streamingReplyView.setText(snapshot);
@@ -670,7 +722,7 @@ public final class AgentAssistantController {
                             if (!finalReply.isEmpty()) {
                                 if (streamingReplyView == null) {
                                     streamingReplyView = appendAssistantBubbleShell(
-                                            activeEndpoint.displayLabel + " · " + modelSettings.getReasoningEffortLabel()
+                                            thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
                                     );
                                 }
                                 streamingReplyView.setText(finalReply);
@@ -1569,66 +1621,77 @@ public final class AgentAssistantController {
         UiMotionHelper.staggerFadeSlideIn(0L, card);
     }
 
-    private void showContextWindowInspectorSheet() {
+    private void showPaConnectivitySheet() {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        AgentContextCompactor.ContextUsageSnapshot usage = measureCurrentContextUsage();
+        boolean appChannelOn = modelSettings.isAppTakeoverEnabled();
+
         BottomSheetDialog dialog = new BottomSheetDialog(activity);
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.bg_bottom_sheet_surface);
         root.setPadding(dp(20), dp(16), dp(20), dp(22));
 
+        LinearLayout headerRow = new LinearLayout(activity);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
         TextView title = new TextView(activity);
-        title.setText("实时上下文窗口与压缩管理");
+        title.setText("PA 联通状态");
         title.setTextSize(17f);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(palette.textPrimary);
-        root.addView(title);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        headerRow.addView(title);
 
-        TextView subtitle = new TextView(activity);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(4);
-        subtitle.setLayoutParams(slp);
-        subtitle.setText(usage.buildInlineLabel()
-                + " · 自动压缩：" + (modelSettings.isAutoCompactEnabled()
-                ? ("开启（≥" + modelSettings.getAutoCompactThresholdPercent() + "%）")
-                : "关闭"));
-        subtitle.setTextSize(12.5f);
-        subtitle.setTextColor(palette.primary);
-        root.addView(subtitle);
-
-        String breakdown = "• 系统指令与 APP 实时通道：" + AgentContextCompactor.formatTokenCount(usage.systemAndAppTokens) + "\n"
-                + "• 已压缩历史工作记忆：" + AgentContextCompactor.formatTokenCount(usage.compressedMemoryTokens)
-                + "（已折叠 " + usage.foldedTurnCount + " 轮）\n"
-                + "• 当前活跃对话轮次：" + AgentContextCompactor.formatTokenCount(usage.historyTokens)
-                + "（" + usage.activeTurnCount + " 条消息）\n"
-                + "• 正在输入草稿：" + AgentContextCompactor.formatTokenCount(usage.draftInputTokens) + "\n"
-                + "• 模型上下文上限：" + AgentContextCompactor.formatTokenCount(usage.contextWindowTokens) + " tokens";
-        TextView tvBreakdown = new TextView(activity);
-        LinearLayout.LayoutParams bdlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bdlp.topMargin = dp(12);
-        tvBreakdown.setLayoutParams(bdlp);
-        tvBreakdown.setText(breakdown);
-        tvBreakdown.setTextSize(13f);
-        tvBreakdown.setLineSpacing(dp(4), 1f);
-        tvBreakdown.setTextColor(palette.textBody);
-        root.addView(tvBreakdown);
-
-        if (!compressedSummary.isEmpty()) {
-            TextView tvMem = new TextView(activity);
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mlp.topMargin = dp(10);
-            tvMem.setLayoutParams(mlp);
-            tvMem.setText("当前压缩记忆预览：\n" + compressedSummary);
-            tvMem.setTextSize(12f);
-            tvMem.setMaxLines(6);
-            tvMem.setEllipsize(TextUtils.TruncateAt.END);
-            tvMem.setTextColor(palette.textSecondary);
-            root.addView(tvMem);
+        TextView badge = new TextView(activity);
+        badge.setText(appChannelOn ? "● 已联通" : "○ 已暂停");
+        badge.setTextSize(11.5f);
+        badge.setTypeface(null, Typeface.BOLD);
+        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        if (appChannelOn) {
+            badge.setTextColor(Color.parseColor("#0F7B58"));
+            badge.setBackgroundResource(R.drawable.bg_agent_badge_done);
+        } else {
+            badge.setTextColor(palette.textSecondary);
+            badge.setBackgroundResource(R.drawable.bg_agent_badge_draft);
         }
+        headerRow.addView(badge);
+        root.addView(headerRow);
+
+        AgentModelSettings.ResolvedEndpoint directEp = modelSettings.resolveEffectiveDirectEndpoint();
+        String engineLabel = directEp != null
+                ? ((AgentModelSettings.PROVIDER_CUSTOM.equals(directEp.providerType) ? "高级自配 · 第三方" : "高级自配 · OpenCode Go")
+                + " · " + directEp.displayLabel)
+                : "巡礼服务端（默认）";
+
+        PaDeviceKeyStore.DeviceBinding paBinding = authSession.isLoggedIn()
+                ? new PaDeviceKeyStore(activity).getBinding(authSession.getCurrentAppUserId())
+                : null;
+        String desktopPaLabel = paBinding != null
+                ? "已配对 · " + (paBinding.label.isEmpty() ? "本机设备" : paBinding.label)
+                : "未配对（可切至「我的 PA」绑定）";
+
+        addConnectivityRow(
+                root,
+                palette,
+                "内置巡礼 PA 通道",
+                appChannelOn ? "已联通" : "已暂停",
+                appChannelOn
+        );
+        addConnectivityRow(
+                root,
+                palette,
+                "对话推理引擎",
+                engineLabel,
+                true
+        );
+        addConnectivityRow(
+                root,
+                palette,
+                "本机 PA 桌面端",
+                desktopPaLabel,
+                paBinding != null
+        );
 
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -1637,124 +1700,83 @@ public final class AgentAssistantController {
         alp.topMargin = dp(16);
         actions.setLayoutParams(alp);
 
-        MaterialButton btnCompactNow = new MaterialButton(activity);
-        btnCompactNow.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnCompactNow.setText("立即压缩上下文");
-        btnCompactNow.setAllCaps(false);
-        btnCompactNow.setCornerRadius(dp(16));
-        btnCompactNow.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
-        btnCompactNow.setTextColor(Color.WHITE);
-        btnCompactNow.setOnClickListener(v -> {
+        MaterialButton btnRecheck = new MaterialButton(activity);
+        btnRecheck.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnRecheck.setText("重新检测");
+        btnRecheck.setAllCaps(false);
+        btnRecheck.setCornerRadius(dp(14));
+        btnRecheck.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
+        btnRecheck.setTextColor(Color.WHITE);
+        btnRecheck.setOnClickListener(v -> {
             dialog.dismiss();
-            triggerContextCompaction(true, null);
+            refreshLiveAppChannel(true);
         });
-        actions.addView(btnCompactNow);
+        actions.addView(btnRecheck);
 
-        MaterialButton btnAdjust = new MaterialButton(activity);
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        rlp.setMarginStart(dp(10));
-        btnAdjust.setLayoutParams(rlp);
-        btnAdjust.setText("调整窗口上限");
-        btnAdjust.setAllCaps(false);
-        btnAdjust.setCornerRadius(dp(16));
-        btnAdjust.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
-        btnAdjust.setTextColor(palette.primary);
-        btnAdjust.setOnClickListener(v -> {
+        MaterialButton btnSettings = new MaterialButton(activity);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.setMarginStart(dp(10));
+        btnSettings.setLayoutParams(slp);
+        btnSettings.setText("助手设置");
+        btnSettings.setAllCaps(false);
+        btnSettings.setCornerRadius(dp(14));
+        btnSettings.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnSettings.setTextColor(palette.primary);
+        btnSettings.setOnClickListener(v -> {
             dialog.dismiss();
             activity.startActivity(new Intent(activity, AgentSettingsActivity.class));
         });
-        actions.addView(btnAdjust);
+        actions.addView(btnSettings);
         root.addView(actions);
 
         AppThemeStyler.applyToBottomSheet(activity, root);
         AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
-    private void showAppChannelInspectorSheet() {
-        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        BottomSheetDialog dialog = new BottomSheetDialog(activity);
-        LinearLayout root = new LinearLayout(activity);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.bg_bottom_sheet_surface);
-        root.setPadding(dp(20), dp(16), dp(20), dp(22));
-
-        TextView title = new TextView(activity);
-        title.setText("APP 实时信息通道与接管状态");
-        title.setTextSize(17f);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setTextColor(palette.textPrimary);
-        root.addView(title);
-
-        String statusText;
-        if (liveTelemetry != null) {
-            statusText = liveTelemetry.buildPromptSummary(currentContext);
-        } else {
-            statusText = "正在从本地巡礼手帐、应用偏好与云端行程同步实时状态…";
-        }
-        TextView tvInfo = new TextView(activity);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+    private void addConnectivityRow(
+            @NonNull LinearLayout container,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull String label,
+            @NonNull String status,
+            boolean active
+    ) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.topMargin = dp(10);
-        tvInfo.setLayoutParams(ilp);
-        tvInfo.setText(statusText);
-        tvInfo.setTextSize(12.5f);
-        tvInfo.setLineSpacing(dp(4), 1f);
-        tvInfo.setTextColor(palette.textBody);
-        root.addView(tvInfo);
+        rlp.topMargin = dp(12);
+        row.setLayoutParams(rlp);
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor(palette.surfaceElevated);
+        bg.setStroke(dp(1), palette.stroke);
+        row.setBackground(bg);
 
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        alp.topMargin = dp(14);
-        actions.setLayoutParams(alp);
+        TextView tvDot = new TextView(activity);
+        tvDot.setText(active ? "●" : "○");
+        tvDot.setTextSize(12f);
+        tvDot.setTextColor(active ? Color.parseColor("#10B981") : palette.textSecondary);
+        row.addView(tvDot);
 
-        MaterialButton btnRefresh = new MaterialButton(activity);
-        btnRefresh.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        btnRefresh.setText("立即同步");
-        btnRefresh.setAllCaps(false);
-        btnRefresh.setCornerRadius(dp(14));
-        btnRefresh.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
-        btnRefresh.setTextColor(Color.WHITE);
-        btnRefresh.setOnClickListener(v -> {
-            dialog.dismiss();
-            refreshLiveAppChannel(true);
-        });
-        actions.addView(btnRefresh);
+        TextView tvLabel = new TextView(activity);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        llp.setMarginStart(dp(8));
+        tvLabel.setLayoutParams(llp);
+        tvLabel.setText(label);
+        tvLabel.setTextSize(13.5f);
+        tvLabel.setTypeface(null, Typeface.BOLD);
+        tvLabel.setTextColor(palette.textPrimary);
+        row.addView(tvLabel);
 
-        MaterialButton btnOpenDiary = new MaterialButton(activity);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        dlp.setMarginStart(dp(8));
-        btnOpenDiary.setLayoutParams(dlp);
-        btnOpenDiary.setText("巡礼手帐");
-        btnOpenDiary.setAllCaps(false);
-        btnOpenDiary.setCornerRadius(dp(14));
-        btnOpenDiary.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
-        btnOpenDiary.setTextColor(palette.primary);
-        btnOpenDiary.setOnClickListener(v -> {
-            dialog.dismiss();
-            AppAgentBridge.executeNavigationTakeover(activity, "pilgrim_diary", null);
-        });
-        actions.addView(btnOpenDiary);
+        TextView tvStatus = new TextView(activity);
+        tvStatus.setText(status);
+        tvStatus.setTextSize(12f);
+        tvStatus.setTextColor(active ? Color.parseColor("#0F7B58") : palette.textSecondary);
+        row.addView(tvStatus);
 
-        MaterialButton btnOpenCamera = new MaterialButton(activity);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        clp.setMarginStart(dp(8));
-        btnOpenCamera.setLayoutParams(clp);
-        btnOpenCamera.setText("拍照识图");
-        btnOpenCamera.setAllCaps(false);
-        btnOpenCamera.setCornerRadius(dp(14));
-        btnOpenCamera.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
-        btnOpenCamera.setTextColor(palette.primary);
-        btnOpenCamera.setOnClickListener(v -> {
-            dialog.dismiss();
-            AppAgentBridge.executeNavigationTakeover(activity, "home_camera", null);
-        });
-        actions.addView(btnOpenCamera);
-        root.addView(actions);
-
-        AppThemeStyler.applyToBottomSheet(activity, root);
-        AppThemeStyler.presentBottomSheet(dialog, root);
+        container.addView(row);
     }
 
     private int dp(int value) {

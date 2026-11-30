@@ -30,6 +30,11 @@
                 android:title="巡礼助手" />
 
             <item
+                android:id="@+id/nav_my_pa"
+                android:icon="@drawable/ic_pa_desktop"
+                android:title="我的 PA" />
+
+            <item
                 android:id="@+id/nav_diary"
                 android:icon="@drawable/ic_diary_book"
                 android:title="巡礼日记" />

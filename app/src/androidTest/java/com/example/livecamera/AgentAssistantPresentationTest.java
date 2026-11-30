@@ -86,33 +86,56 @@ public class AgentAssistantPresentationTest {
                 assertEquals(beforeFast ? View.GONE : View.VISIBLE, tvFastBadge.getVisibility());
                 btnFast.performClick(); // restore cleanly
 
-                // Verify live APP channel badge, real-time context meter & compact button
+                // Verify clean PA connectivity pill, Codex-style circular context ring & floating dark popover
                 TextView tvBridgeChip = activity.findViewById(R.id.tvAgentBridgeChip);
+                View layoutCtxStats = activity.findViewById(R.id.layoutAgentContextStats);
+                View ctxRing = activity.findViewById(R.id.viewAgentContextRing);
                 TextView tvCtxMeter = activity.findViewById(R.id.tvAgentContextMeterText);
-                View pbCtx = activity.findViewById(R.id.pbAgentContextProgress);
+                View ctxPopover = activity.findViewById(R.id.cardAgentContextPopover);
+                TextView tvCtxPopoverDetail = activity.findViewById(R.id.tvContextPopoverDetail);
                 View btnCompact = activity.findViewById(R.id.btnAgentCompact);
                 assertNotNull(tvBridgeChip);
+                assertNotNull(layoutCtxStats);
+                assertNotNull(ctxRing);
                 assertNotNull(tvCtxMeter);
-                assertNotNull(pbCtx);
+                assertNotNull(ctxPopover);
+                assertNotNull(tvCtxPopoverDetail);
                 assertNotNull(btnCompact);
                 assertEquals(View.VISIBLE, tvBridgeChip.getVisibility());
+                assertTrue(tvBridgeChip.getText().toString().contains("PA"));
+                assertTrue(tvCtxMeter.getText().toString().endsWith("%"));
+                assertEquals(View.GONE, ctxPopover.getVisibility());
+
+                layoutCtxStats.performClick();
+                assertEquals(View.VISIBLE, ctxPopover.getVisibility());
+                assertEquals(View.GONE, popover.getVisibility());
                 String expectedWindow = new AgentModelSettings(appContext).getContextWindowDisplayLabel();
-                assertTrue(tvCtxMeter.getText().toString().contains("上下文"));
-                assertTrue("Expected context meter to include " + expectedWindow + " but got: " + tvCtxMeter.getText(),
-                        tvCtxMeter.getText().toString().contains(expectedWindow));
+                assertTrue("Expected popover detail to include " + expectedWindow + " but got: " + tvCtxPopoverDetail.getText(),
+                        tvCtxPopoverDetail.getText().toString().contains(expectedWindow));
+                layoutCtxStats.performClick();
+                assertEquals(View.GONE, ctxPopover.getVisibility());
             });
         }
 
-        // Also verify dedicated AgentSettingsActivity shows context window + auto-compact + takeover
+        // Also verify dedicated AgentSettingsActivity shows My PA bridge + server-default advanced direct switch + context window + auto-compact + takeover
         try (ActivityScenario<AgentSettingsActivity> s2 = ActivityScenario.launch(AgentSettingsActivity.class)) {
             s2.onActivity(settingsActivity -> {
                 TextView title = settingsActivity.findViewById(R.id.tvSecondaryHeaderTitle);
+                View rowMyPaBridge = settingsActivity.findViewById(R.id.rowAgentMyPaBridge);
+                View rowMyPaDevices = settingsActivity.findViewById(R.id.rowAgentMyPaDevices);
+                View rowAdvancedDirect = settingsActivity.findViewById(R.id.rowAgentAdvancedDirect);
                 View rowCtx = settingsActivity.findViewById(R.id.rowAgentContextWindow);
                 View rowAutoCompact = settingsActivity.findViewById(R.id.rowAgentAutoCompact);
                 View rowAppTakeover = settingsActivity.findViewById(R.id.rowAgentAppTakeover);
                 TextView ctxVal = rowCtx.findViewById(R.id.tvSettingValue);
                 String expectedWindow = new AgentModelSettings(appContext).getContextWindowDisplayLabel();
                 assertEquals("巡礼助手设置", title.getText().toString());
+                assertNotNull(rowMyPaBridge);
+                assertNotNull(rowMyPaDevices);
+                assertNotNull(rowAdvancedDirect);
+                assertEquals(View.VISIBLE, rowMyPaBridge.getVisibility());
+                assertEquals(View.VISIBLE, rowMyPaDevices.getVisibility());
+                assertEquals(View.VISIBLE, rowAdvancedDirect.getVisibility());
                 assertTrue(ctxVal.getText().toString().contains(expectedWindow));
                 assertNotNull(rowAutoCompact);
                 assertNotNull(rowAppTakeover);
@@ -120,6 +143,69 @@ public class AgentAssistantPresentationTest {
                 assertEquals(View.VISIBLE, rowAppTakeover.getVisibility());
             });
         }
+    }
+
+    @Test
+    public void myPaTab_switchesCleanlyAndExposesModelPrefsAndPairingOrLoginCard() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+        intent.putExtra(AgentAssistantActivity.EXTRA_INITIAL_TAB, AgentAssistantActivity.TAB_MY_PA);
+
+        try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+            scenario.onActivity(activity -> {
+                TextView tvTitle = activity.findViewById(R.id.tvSecondaryHeaderTitle);
+                View pilgrimWorkspace = activity.findViewById(R.id.layoutAgentWorkspace);
+                View myPaWorkspace = activity.findViewById(R.id.layoutMyPaWorkspace);
+                View cardStatus = activity.findViewById(R.id.cardMyPaStatus);
+                View rowModelPrefs = activity.findViewById(R.id.rowMyPaModelPrefs);
+                View btnRefresh = activity.findViewById(R.id.btnMyPaRefresh);
+                View btnDevices = activity.findViewById(R.id.btnMyPaDevices);
+                View tabPilgrim = activity.findViewById(R.id.tabModePilgrim);
+                View tabMyPa = activity.findViewById(R.id.tabModeMyPa);
+
+                assertEquals("我的 PA", tvTitle.getText().toString());
+                assertEquals(View.GONE, pilgrimWorkspace.getVisibility());
+                assertEquals(View.VISIBLE, myPaWorkspace.getVisibility());
+                assertEquals(View.VISIBLE, cardStatus.getVisibility());
+                assertEquals(View.VISIBLE, rowModelPrefs.getVisibility());
+                assertEquals(View.VISIBLE, btnRefresh.getVisibility());
+                assertEquals(View.VISIBLE, btnDevices.getVisibility());
+                assertNotNull(tabPilgrim);
+                assertNotNull(tabMyPa);
+
+                // Switch back to 巡礼助手 and verify clean restoration
+                tabPilgrim.performClick();
+                assertEquals("巡礼助手", tvTitle.getText().toString());
+                assertEquals(View.VISIBLE, pilgrimWorkspace.getVisibility());
+                assertEquals(View.GONE, myPaWorkspace.getVisibility());
+            });
+        }
+    }
+
+    @Test
+    public void androidKeyStoreSigner_generatesValidP256SpkiAndVerifiableEcdsaProof() throws Exception {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        PaDeviceKeyStore store = new PaDeviceKeyStore(appContext);
+        String testUser = "android-keystore-stage-c-selftest";
+        PaDeviceKeyStore.DeviceSigner signer = store.createAndroidSigner(testUser);
+
+        String spkiB64 = signer.getPublicKeySpkiBase64Url();
+        assertTrue("Android Keystore SPKI must match Stage C regex: " + spkiB64,
+                spkiB64.matches("^[A-Za-z0-9_-]{100,180}$"));
+
+        String deviceId = "11111111-2222-4333-8444-555555555555";
+        String challenge = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg";
+        String sigB64 = signer.signProofBase64Url(deviceId, challenge);
+        assertTrue("Android Keystore DER ECDSA signature must match Stage C regex: " + sigB64,
+                sigB64.matches("^[A-Za-z0-9_-]{80,110}$"));
+
+        java.security.PublicKey pub = java.security.KeyFactory.getInstance("EC")
+                .generatePublic(new java.security.spec.X509EncodedKeySpec(PaMobileModels.base64UrlDecode(spkiB64)));
+        java.security.Signature verifier = java.security.Signature.getInstance("SHA256withECDSA");
+        verifier.initVerify(pub);
+        verifier.update(PaMobileModels.buildProofBytes(deviceId, challenge));
+        assertTrue("Android Keystore signature must verify cleanly against exact Stage C proof string",
+                verifier.verify(PaMobileModels.base64UrlDecode(sigB64)));
     }
 
     @Test
