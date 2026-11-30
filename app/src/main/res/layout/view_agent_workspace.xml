@@ -63,6 +63,126 @@
             tools:ignore="HardcodedText" />
     </LinearLayout>
 
+    <!-- Pilgrimage Assistant v0.1 Horizontal Tool Strip -->
+    <HorizontalScrollView
+        android:id="@+id/layoutPilgrimV01Strip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingHorizontal="16dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvPilgrimVisionFallbackBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_agent_badge_pending"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="32dp"
+                android:paddingHorizontal="11dp"
+                android:singleLine="true"
+                android:tag="keep_style"
+                android:text="⚡ 备用识图模型"
+                android:textColor="#9A5400"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:ignore="HardcodedText"
+                tools:visibility="visible" />
+
+            <TextView
+                android:id="@+id/btnPilgrimWorkCandidates"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_agent_badge_draft"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="32dp"
+                android:paddingHorizontal="12dp"
+                android:singleLine="true"
+                android:tag="surface_inset"
+                android:text="作品 / 纠正"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/btnPilgrimLayeredGuide"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_agent_badge_draft"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="32dp"
+                android:paddingHorizontal="12dp"
+                android:singleLine="true"
+                android:tag="surface_inset"
+                android:text="解说 / 详读"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/btnPilgrimRouteDrafts"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/bg_agent_badge_draft"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="32dp"
+                android:paddingHorizontal="12dp"
+                android:singleLine="true"
+                android:tag="surface_inset"
+                android:text="路线草稿"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/btnPilgrimInTripMode"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_agent_badge_draft"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:includeFontPadding="false"
+                android:minHeight="32dp"
+                android:paddingHorizontal="12dp"
+                android:singleLine="true"
+                android:tag="surface_inset"
+                android:text="行程中"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <!-- Scrollable Feed + Zero-Input Welcome Hero -->
     <androidx.core.widget.NestedScrollView
         android:id="@+id/scrollAgentMessages"

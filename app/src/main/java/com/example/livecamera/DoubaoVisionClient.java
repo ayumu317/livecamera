@@ -84,6 +84,9 @@ public class DoubaoVisionClient {
         public final String usageEventId;
         @Nullable public final String modelName;
         @Nullable public final String imageFingerprint;
+        @Nullable public final String actualModelLabel;
+        public final boolean fallbackUsed;
+        @Nullable public final String fallbackReason;
 
         RecognitionResponse(String businessJson, @Nullable UsageStats usageStats) {
             this(businessJson, usageStats, null);
@@ -104,11 +107,27 @@ public class DoubaoVisionClient {
 
         RecognitionResponse(String businessJson, @Nullable UsageStats usageStats,
                 @Nullable String usageEventId, @Nullable String modelName, @Nullable String imageFingerprint) {
+            this(businessJson, usageStats, usageEventId, modelName, imageFingerprint, modelName, false, null);
+        }
+
+        RecognitionResponse(
+                String businessJson,
+                @Nullable UsageStats usageStats,
+                @Nullable String usageEventId,
+                @Nullable String modelName,
+                @Nullable String imageFingerprint,
+                @Nullable String actualModelLabel,
+                boolean fallbackUsed,
+                @Nullable String fallbackReason
+        ) {
             this.businessJson = businessJson;
             this.usageStats = usageStats;
             this.usageEventId = usageEventId;
             this.modelName = modelName;
             this.imageFingerprint = imageFingerprint;
+            this.actualModelLabel = isBlank(actualModelLabel) ? modelName : actualModelLabel;
+            this.fallbackUsed = fallbackUsed;
+            this.fallbackReason = isBlank(fallbackReason) ? null : fallbackReason;
         }
     }
 
@@ -368,12 +387,31 @@ public class DoubaoVisionClient {
                         ? data.optJSONObject("usage").optString("usage_event_id", "")
                         : ""
         );
+        String rawModel = data.optString("model", null);
+        String actualLabel = firstNonBlank(
+                data.optString("actual_model_label", ""),
+                data.optString("model_label", ""),
+                data.optString("actual_model", ""),
+                rawModel == null ? "" : rawModel
+        );
+        boolean fallbackUsed = data.optBoolean("fallback_used", false)
+                || data.optBoolean("used_fallback", false)
+                || data.optBoolean("degraded", false)
+                || "fallback".equalsIgnoreCase(data.optString("model_tier", ""));
+        String fallbackReason = firstNonBlank(
+                data.optString("fallback_reason", ""),
+                data.optString("degrade_reason", ""),
+                fallbackUsed ? "主识图模型限流（429），已自动切换备用模型完成识别" : ""
+        );
         return new RecognitionResponse(
                 businessJson,
                 extractUsageStats(data),
                 isBlank(usageEventId) ? null : usageEventId,
-                data.optString("model", null),
-                data.optString("image_fingerprint", null)
+                rawModel,
+                data.optString("image_fingerprint", null),
+                isBlank(actualLabel) ? null : actualLabel,
+                fallbackUsed,
+                isBlank(fallbackReason) ? null : fallbackReason
         );
     }
 

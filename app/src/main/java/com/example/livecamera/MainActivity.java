@@ -83,6 +83,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -299,6 +300,9 @@ public class MainActivity extends AppCompatActivity {
     private DoubaoVisionClient.UsageStats lastDoubaoUsageStats;
     private String lastDoubaoModelId;
     private String lastDoubaoUsageEventId;
+    private String lastVisionModelLabel;
+    private boolean lastVisionFallbackUsed;
+    private String lastVisionFallbackReason;
     private final Set<String> currentUsageEventIds = new HashSet<>();
     private String lastManualCorrectedAnimeName;
     private String lastManualCorrectedLocationName;
@@ -1505,6 +1509,9 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         syncAgentHomeRuntimeState();
+        List<PilgrimAssistantStore.WorkCandidate> workCandidates = buildAgentWorkCandidates(placeName, subjectId);
+        boolean spotConfirmed = (confirmedSpotName != null && !confirmedSpotName.trim().isEmpty())
+                || (currentNavigationTarget != null && currentNavigationTarget.hasCoordinates());
         TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
                 asSheet ? "home_result" : "home",
                 animeName,
@@ -1518,13 +1525,83 @@ public class MainActivity extends AppCompatActivity {
                 null,
                 null,
                 initialPrompt,
-                initialIntent
+                initialIntent,
+                lastVisionModelLabel,
+                lastVisionFallbackUsed,
+                lastVisionFallbackReason,
+                spotConfirmed,
+                workCandidates
         );
         if (asSheet) {
             AgentAssistantSheet.show(this, snapshot);
         } else {
             AgentAssistantActivity.launch(this, snapshot);
         }
+    }
+
+    @NonNull
+    private List<PilgrimAssistantStore.WorkCandidate> buildAgentWorkCandidates(
+            @Nullable String spotName,
+            int activeSubjectId
+    ) {
+        List<PilgrimAssistantStore.WorkCandidate> result = new ArrayList<>();
+        Map<String, Integer> indexByKey = new LinkedHashMap<>();
+        if (lastParsedResult != null) {
+            if (lastParsedResult.animeCandidates != null) {
+                for (AnimeCandidateGroups.Work work : lastParsedResult.animeCandidates) {
+                    if (work == null) continue;
+                    String displayName = work.preferredName();
+                    if (isBlank(displayName)) continue;
+                    boolean matchesConfirmed = !isBlank(confirmedAnimeName)
+                            && (work.matches(confirmedAnimeName)
+                            || isSameWorkTitleForCurrentResult(confirmedAnimeName, displayName));
+                    int candidateSubjectId = work.bangumiSubjectId > 0
+                            ? work.bangumiSubjectId
+                            : (matchesConfirmed ? Math.max(0, activeSubjectId) : 0);
+                    boolean verified = candidateSubjectId > 0 || matchesConfirmed;
+                    String evidenceNote = matchesConfirmed
+                            ? "已确认当前作品"
+                            : (candidateSubjectId > 0 ? "已匹配 Bangumi 作品条目" : "视觉候选待核实");
+                    String key = displayName.trim().toLowerCase(Locale.ROOT);
+                    PilgrimAssistantStore.WorkCandidate candidate = new PilgrimAssistantStore.WorkCandidate(
+                            displayName,
+                            candidateSubjectId,
+                            spotName,
+                            verified,
+                            evidenceNote
+                    );
+                    Integer existingIdx = indexByKey.get(key);
+                    if (existingIdx == null) {
+                        indexByKey.put(key, result.size());
+                        result.add(candidate);
+                    } else if (!result.get(existingIdx).hasVerifiedSpotEvidence && verified) {
+                        result.set(existingIdx, candidate);
+                    }
+                }
+            }
+            if (lastParsedResult.animeNames != null) {
+                for (String rawName : lastParsedResult.animeNames) {
+                    if (isBlank(rawName)) continue;
+                    String trimmed = rawName.trim();
+                    String key = trimmed.toLowerCase(Locale.ROOT);
+                    if (indexByKey.containsKey(key)) continue;
+                    boolean matchesConfirmed = !isBlank(confirmedAnimeName)
+                            && isSameWorkTitleForCurrentResult(confirmedAnimeName, trimmed);
+                    int candidateSubjectId = matchesConfirmed ? Math.max(0, activeSubjectId) : 0;
+                    boolean verified = candidateSubjectId > 0 || matchesConfirmed;
+                    PilgrimAssistantStore.WorkCandidate candidate = new PilgrimAssistantStore.WorkCandidate(
+                            trimmed,
+                            candidateSubjectId,
+                            spotName,
+                            verified,
+                            matchesConfirmed ? "已确认当前作品" : "视觉候选待核实"
+                    );
+                    indexByKey.put(key, result.size());
+                    result.add(candidate);
+                }
+            }
+        }
+        return result;
     }
 
     private void openSettingsMenu() {
@@ -1926,6 +2003,9 @@ public class MainActivity extends AppCompatActivity {
         updateLoadingState(true);
         lastDoubaoUsageStats = null;
         lastDoubaoModelId = null;
+        lastVisionModelLabel = null;
+        lastVisionFallbackUsed = false;
+        lastVisionFallbackReason = null;
         clearCurrentCandidateState();
         clearLocationRoutingState();
         int searchGeneration = beginNewSearchGeneration();
@@ -2337,6 +2417,9 @@ public class MainActivity extends AppCompatActivity {
         lastParsedResult = null;
         lastDoubaoUsageStats = null;
         lastDoubaoModelId = null;
+        lastVisionModelLabel = null;
+        lastVisionFallbackUsed = false;
+        lastVisionFallbackReason = null;
         clearCurrentResultSnapshot();
         clearCurrentCandidateState();
         clearLocationRoutingState();
@@ -8744,6 +8827,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void cacheDoubaoUsage(@Nullable DoubaoVisionClient.RecognitionResponse response) {
         lastDoubaoModelId = response == null ? null : response.modelName;
+        lastVisionModelLabel = response == null
+                ? null
+                : chooseFirstNonBlank(response.actualModelLabel, response.modelName);
+        lastVisionFallbackUsed = response != null && response.fallbackUsed;
+        lastVisionFallbackReason = response == null ? null : response.fallbackReason;
         lastDoubaoUsageStats = response == null ? null : response.usageStats;
         lastDoubaoUsageEventId = response == null ? null : response.usageEventId;
         captureUsageEventId(lastDoubaoUsageEventId);
@@ -9382,6 +9470,9 @@ public class MainActivity extends AppCompatActivity {
         lastDoubaoUsageStats = null;
         lastDoubaoModelId = null;
         lastDoubaoUsageEventId = null;
+        lastVisionModelLabel = null;
+        lastVisionFallbackUsed = false;
+        lastVisionFallbackReason = null;
         currentUsageEventIds.clear();
     }
 

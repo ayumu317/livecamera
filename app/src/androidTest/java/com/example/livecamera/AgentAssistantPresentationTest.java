@@ -6,15 +6,24 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.inspector.WindowInspector;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import java.util.Arrays;
+import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
 public class AgentAssistantPresentationTest {
@@ -222,5 +231,146 @@ public class AgentAssistantPresentationTest {
                         btnAgent.getRight() <= btnDiary.getLeft());
             });
         }
+    }
+
+    @Test
+    public void pilgrimV01ToolStrip_rendersFallbackBadgeAndOpensWorkAndGuideSheets() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        List<PilgrimAssistantStore.WorkCandidate> candidates = Arrays.asList(
+                new PilgrimAssistantStore.WorkCandidate(
+                        "孤独摇滚！",
+                        328609,
+                        "下北泽 Shelter",
+                        true,
+                        "已核实实景地标"
+                ),
+                new PilgrimAssistantStore.WorkCandidate(
+                        "路人女主的养成方法",
+                        0,
+                        "",
+                        false,
+                        "视觉特征相近"
+                )
+        );
+        TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
+                "home_result",
+                "孤独摇滚！",
+                328609,
+                "下北泽站北口",
+                "东京都世田谷区北泽 2 丁目",
+                35.6616,
+                139.6666,
+                0,
+                "",
+                null,
+                null,
+                "",
+                "",
+                "备用识图模型",
+                true,
+                "主模型 429 已切换",
+                false,
+                candidates
+        );
+        Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+        intent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, snapshot.toJsonString());
+
+        try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+            scenario.onActivity(activity -> {
+                View strip = activity.findViewById(R.id.layoutPilgrimV01Strip);
+                TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
+                TextView btnCandidates = activity.findViewById(R.id.btnPilgrimWorkCandidates);
+                TextView btnGuide = activity.findViewById(R.id.btnPilgrimLayeredGuide);
+                TextView btnDrafts = activity.findViewById(R.id.btnPilgrimRouteDrafts);
+                TextView btnInTrip = activity.findViewById(R.id.btnPilgrimInTripMode);
+
+                assertNotNull(strip);
+                assertNotNull(tvFallback);
+                assertNotNull(btnCandidates);
+                assertNotNull(btnGuide);
+                assertNotNull(btnDrafts);
+                assertNotNull(btnInTrip);
+
+                assertEquals(View.VISIBLE, strip.getVisibility());
+                assertEquals(View.VISIBLE, tvFallback.getVisibility());
+                assertTrue("Expected fallback badge to contain 备用, got: " + tvFallback.getText(),
+                        tvFallback.getText().toString().contains("备用"));
+                assertTrue(tvFallback.isClickable());
+
+                assertEquals(View.VISIBLE, btnCandidates.getVisibility());
+                assertTrue(btnCandidates.isClickable());
+                assertEquals(View.VISIBLE, btnGuide.getVisibility());
+                assertTrue(btnGuide.isClickable());
+                assertEquals(View.VISIBLE, btnDrafts.getVisibility());
+                assertTrue(btnDrafts.isClickable());
+                assertEquals(View.VISIBLE, btnInTrip.getVisibility());
+                assertTrue(btnInTrip.isClickable());
+
+                tvFallback.performClick();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    btnGuide.performClick();
+                }
+            });
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                scenario.onActivity(activity -> {
+                    View guideHeading = findInGlobalWindows("无剧透现场导游解说");
+                    View confirmSpotBtn = findInGlobalWindows("确认当前机位，解锁场景解说与导航");
+                    assertNotNull("Layered guide sheet heading should be visible", guideHeading);
+                    assertNotNull("Confirm spot button should be visible when spotConfirmed is false", confirmSpotBtn);
+                    confirmSpotBtn.performClick();
+
+                    TextView btnCandidates = activity.findViewById(R.id.btnPilgrimWorkCandidates);
+                    btnCandidates.performClick();
+                });
+
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                scenario.onActivity(activity -> {
+                    View workHeading = findInGlobalWindows("核对作品与取景机位");
+                    View moreToggle = findInGlobalWindows("更多候选");
+                    View applyBtn = findInGlobalWindows("应用并刷新解说与机位");
+                    assertNotNull("Work candidate sheet heading should be visible", workHeading);
+                    assertNotNull("Collapsible unverified candidates toggle should be visible", moreToggle);
+                    assertNotNull("Apply button should be visible", applyBtn);
+                    applyBtn.performClick();
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            }
+        }
+    }
+
+    @Nullable
+    private static View findInGlobalWindows(@NonNull String substring) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return null;
+        }
+        for (View windowRoot : WindowInspector.getGlobalWindowViews()) {
+            View found = findViewContainingText(windowRoot, substring);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static View findViewContainingText(@NonNull View root, @NonNull String substring) {
+        if (root instanceof TextView) {
+            CharSequence text = ((TextView) root).getText();
+            if (text != null && text.toString().contains(substring)) {
+                return root;
+            }
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findViewContainingText(group.getChildAt(i), substring);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 }

@@ -37,6 +37,10 @@ public final class TourAgentModels {
         @Nullable public final Integer distanceMeters;
         @Nullable public final Integer walkMinutes;
         @NonNull public final String statusTag;
+        @NonNull public final String openHoursStatus;
+        @NonNull public final String openHoursLabel;
+        @NonNull public final String workName;
+        public final int stayMinutes;
 
         public AgentStopItem(
                 @NonNull String name,
@@ -50,6 +54,27 @@ public final class TourAgentModels {
                 @Nullable Integer walkMinutes,
                 @Nullable String statusTag
         ) {
+            this(name, address, description, latitude, longitude, episode, imageUrl,
+                    distanceMeters, walkMinutes, statusTag,
+                    PilgrimAssistantStore.HOURS_VERIFIED, "", "", 20);
+        }
+
+        public AgentStopItem(
+                @NonNull String name,
+                @Nullable String address,
+                @Nullable String description,
+                @Nullable Double latitude,
+                @Nullable Double longitude,
+                @Nullable String episode,
+                @Nullable String imageUrl,
+                @Nullable Integer distanceMeters,
+                @Nullable Integer walkMinutes,
+                @Nullable String statusTag,
+                @Nullable String openHoursStatus,
+                @Nullable String openHoursLabel,
+                @Nullable String workName,
+                int stayMinutes
+        ) {
             this.name = safeText(name);
             this.address = safeText(address);
             this.description = safeText(description);
@@ -60,6 +85,14 @@ public final class TourAgentModels {
             this.distanceMeters = distanceMeters;
             this.walkMinutes = walkMinutes;
             this.statusTag = "existing".equals(statusTag) ? "existing" : "proposed";
+            String hrs = safeText(openHoursStatus);
+            this.openHoursStatus = (PilgrimAssistantStore.HOURS_UNKNOWN.equals(hrs)
+                    || PilgrimAssistantStore.HOURS_CLOSING_SOON.equals(hrs))
+                    ? hrs
+                    : PilgrimAssistantStore.HOURS_VERIFIED;
+            this.openHoursLabel = safeText(openHoursLabel);
+            this.workName = safeText(workName);
+            this.stayMinutes = stayMinutes > 0 ? stayMinutes : 20;
         }
 
         public boolean hasCoordinates() {
@@ -99,6 +132,12 @@ public final class TourAgentModels {
             if (distanceMeters != null) obj.addProperty("distance_meters", distanceMeters);
             if (walkMinutes != null) obj.addProperty("walk_minutes", walkMinutes);
             obj.addProperty("status_tag", statusTag);
+            if (!PilgrimAssistantStore.HOURS_VERIFIED.equals(openHoursStatus)) {
+                obj.addProperty("open_hours_status", openHoursStatus);
+            }
+            if (!openHoursLabel.isEmpty()) obj.addProperty("open_hours_label", openHoursLabel);
+            if (!workName.isEmpty()) obj.addProperty("work_name", workName);
+            if (stayMinutes != 20) obj.addProperty("stay_minutes", stayMinutes);
             return obj;
         }
 
@@ -108,6 +147,7 @@ public final class TourAgentModels {
             String name = optString(obj, "name");
             if (name.isEmpty()) name = optString(obj, "attraction_name");
             if (name.isEmpty()) return null;
+            Integer stay = optInt(obj, "stay_minutes");
             return new AgentStopItem(
                     name,
                     optString(obj, "address"),
@@ -118,7 +158,11 @@ public final class TourAgentModels {
                     optString(obj, "image_url"),
                     optInt(obj, "distance_meters"),
                     optInt(obj, "walk_minutes"),
-                    optString(obj, "status_tag")
+                    optString(obj, "status_tag"),
+                    optString(obj, "open_hours_status"),
+                    optString(obj, "open_hours_label"),
+                    optString(obj, "work_name"),
+                    stay == null ? 20 : stay
             );
         }
     }
@@ -175,6 +219,11 @@ public final class TourAgentModels {
         @NonNull public final List<AgentDiaryDigest> diaryEntries;
         @NonNull public final String initialPrompt;
         @NonNull public final String initialIntent;
+        @NonNull public final String visionModelLabel;
+        public final boolean visionFallbackUsed;
+        @NonNull public final String visionFallbackReason;
+        public final boolean spotConfirmed;
+        @NonNull public final List<PilgrimAssistantStore.WorkCandidate> workCandidates;
 
         public AgentContextSnapshot(
                 @Nullable String sourceScreen,
@@ -190,6 +239,48 @@ public final class TourAgentModels {
                 @Nullable List<AgentDiaryDigest> diaryEntries,
                 @Nullable String initialPrompt,
                 @Nullable String initialIntent
+        ) {
+            this(
+                    sourceScreen,
+                    animeName,
+                    subjectId,
+                    locationName,
+                    address,
+                    latitude,
+                    longitude,
+                    travelPlanId,
+                    travelPlanTitle,
+                    existingStops,
+                    diaryEntries,
+                    initialPrompt,
+                    initialIntent,
+                    "",
+                    false,
+                    "",
+                    false,
+                    null
+            );
+        }
+
+        public AgentContextSnapshot(
+                @Nullable String sourceScreen,
+                @Nullable String animeName,
+                int subjectId,
+                @Nullable String locationName,
+                @Nullable String address,
+                @Nullable Double latitude,
+                @Nullable Double longitude,
+                int travelPlanId,
+                @Nullable String travelPlanTitle,
+                @Nullable List<AgentStopItem> existingStops,
+                @Nullable List<AgentDiaryDigest> diaryEntries,
+                @Nullable String initialPrompt,
+                @Nullable String initialIntent,
+                @Nullable String visionModelLabel,
+                boolean visionFallbackUsed,
+                @Nullable String visionFallbackReason,
+                boolean spotConfirmed,
+                @Nullable List<PilgrimAssistantStore.WorkCandidate> workCandidates
         ) {
             this.sourceScreen = safeText(sourceScreen).isEmpty() ? "home" : safeText(sourceScreen);
             this.animeName = safeText(animeName);
@@ -208,6 +299,96 @@ public final class TourAgentModels {
                     : Collections.unmodifiableList(new ArrayList<>(diaryEntries));
             this.initialPrompt = safeText(initialPrompt);
             this.initialIntent = safeText(initialIntent);
+            this.visionModelLabel = safeText(visionModelLabel);
+            this.visionFallbackUsed = visionFallbackUsed;
+            this.visionFallbackReason = safeText(visionFallbackReason);
+            this.spotConfirmed = spotConfirmed;
+            this.workCandidates = workCandidates == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(workCandidates));
+        }
+
+        @NonNull
+        public AgentContextSnapshot withWorkAndSpot(
+                @Nullable String newAnimeName,
+                int newSubjectId,
+                @Nullable String newLocationName,
+                boolean newSpotConfirmed
+        ) {
+            return new AgentContextSnapshot(
+                    sourceScreen,
+                    newAnimeName,
+                    newSubjectId,
+                    newLocationName,
+                    address,
+                    latitude,
+                    longitude,
+                    travelPlanId,
+                    travelPlanTitle,
+                    existingStops,
+                    diaryEntries,
+                    initialPrompt,
+                    initialIntent,
+                    visionModelLabel,
+                    visionFallbackUsed,
+                    visionFallbackReason,
+                    newSpotConfirmed,
+                    workCandidates
+            );
+        }
+
+        @NonNull
+        public AgentContextSnapshot withVisionMeta(
+                @Nullable String newVisionModelLabel,
+                boolean newVisionFallbackUsed,
+                @Nullable String newVisionFallbackReason
+        ) {
+            return new AgentContextSnapshot(
+                    sourceScreen,
+                    animeName,
+                    subjectId,
+                    locationName,
+                    address,
+                    latitude,
+                    longitude,
+                    travelPlanId,
+                    travelPlanTitle,
+                    existingStops,
+                    diaryEntries,
+                    initialPrompt,
+                    initialIntent,
+                    newVisionModelLabel,
+                    newVisionFallbackUsed,
+                    newVisionFallbackReason,
+                    spotConfirmed,
+                    workCandidates
+            );
+        }
+
+        @NonNull
+        public AgentContextSnapshot withWorkCandidates(
+                @Nullable List<PilgrimAssistantStore.WorkCandidate> newWorkCandidates
+        ) {
+            return new AgentContextSnapshot(
+                    sourceScreen,
+                    animeName,
+                    subjectId,
+                    locationName,
+                    address,
+                    latitude,
+                    longitude,
+                    travelPlanId,
+                    travelPlanTitle,
+                    existingStops,
+                    diaryEntries,
+                    initialPrompt,
+                    initialIntent,
+                    visionModelLabel,
+                    visionFallbackUsed,
+                    visionFallbackReason,
+                    spotConfirmed,
+                    newWorkCandidates
+            );
         }
 
         public static AgentContextSnapshot empty() {
@@ -255,6 +436,10 @@ public final class TourAgentModels {
             if (!travelPlanTitle.isEmpty()) obj.addProperty("travel_plan_title", travelPlanTitle);
             if (!initialPrompt.isEmpty()) obj.addProperty("initial_prompt", initialPrompt);
             if (!initialIntent.isEmpty()) obj.addProperty("initial_intent", initialIntent);
+            if (!visionModelLabel.isEmpty()) obj.addProperty("vision_model_label", visionModelLabel);
+            if (visionFallbackUsed) obj.addProperty("vision_fallback_used", true);
+            if (!visionFallbackReason.isEmpty()) obj.addProperty("vision_fallback_reason", visionFallbackReason);
+            if (spotConfirmed) obj.addProperty("spot_confirmed", true);
             if (!existingStops.isEmpty()) {
                 JsonArray arr = new JsonArray();
                 for (AgentStopItem stop : existingStops) arr.add(stop.toJsonObject());
@@ -264,6 +449,13 @@ public final class TourAgentModels {
                 JsonArray arr = new JsonArray();
                 for (AgentDiaryDigest entry : diaryEntries) arr.add(entry.toJsonObject());
                 obj.add("diary_entries", arr);
+            }
+            if (!workCandidates.isEmpty()) {
+                JsonArray arr = new JsonArray();
+                for (PilgrimAssistantStore.WorkCandidate candidate : workCandidates) {
+                    if (candidate != null) arr.add(candidate.toJson());
+                }
+                obj.add("work_candidates", arr);
             }
             return obj;
         }
@@ -298,6 +490,16 @@ public final class TourAgentModels {
                         }
                     }
                 }
+                List<PilgrimAssistantStore.WorkCandidate> candidates = new ArrayList<>();
+                if (obj.has("work_candidates") && obj.get("work_candidates").isJsonArray()) {
+                    for (JsonElement item : obj.getAsJsonArray("work_candidates")) {
+                        if (item.isJsonObject()) {
+                            PilgrimAssistantStore.WorkCandidate parsed =
+                                    PilgrimAssistantStore.WorkCandidate.fromJson(item.getAsJsonObject());
+                            if (parsed != null) candidates.add(parsed);
+                        }
+                    }
+                }
                 Integer sub = optInt(obj, "subject_id");
                 Integer plan = optInt(obj, "travel_plan_id");
                 return new AgentContextSnapshot(
@@ -313,7 +515,12 @@ public final class TourAgentModels {
                         stops,
                         diaries,
                         optString(obj, "initial_prompt"),
-                        optString(obj, "initial_intent")
+                        optString(obj, "initial_intent"),
+                        optString(obj, "vision_model_label"),
+                        optBoolean(obj, "vision_fallback_used"),
+                        optString(obj, "vision_fallback_reason"),
+                        optBoolean(obj, "spot_confirmed"),
+                        candidates
                 );
             } catch (Exception ignored) {
                 return empty();

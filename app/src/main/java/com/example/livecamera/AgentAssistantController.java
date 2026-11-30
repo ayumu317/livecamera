@@ -37,8 +37,10 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 /**
  * Shared controller rendering the built-in pilgrimage navigator Agent workspace inside both
@@ -61,11 +63,15 @@ public final class AgentAssistantController {
     private final TourAgentApiClient apiClient;
     private final TourAuthSession authSession;
     private final AgentModelSettings modelSettings;
+    private final PilgrimAssistantStore pilgrimStore;
 
     private final List<TourAgentModels.AgentChatMessage> messages = new ArrayList<>();
     private final List<TourAgentModels.AgentCard> activeProposals = new ArrayList<>();
 
     private TourAgentModels.AgentContextSnapshot currentContext;
+    private boolean spotConfirmed;
+    @NonNull private String anchorLocationKey;
+    @Nullable private PilgrimAssistantStore.WorkRouteDraft latestReceivedRouteDraft;
     @Nullable private AppAgentBridge.LiveAppTelemetry liveTelemetry;
     private String compressedSummary = "";
     private int foldedTurnCount = 0;
@@ -78,6 +84,12 @@ public final class AgentAssistantController {
     private final View layoutContextBar;
     private final TextView tvContextText;
     private final View btnClearContext;
+    @Nullable private final HorizontalScrollView layoutPilgrimV01Strip;
+    @Nullable private final TextView tvPilgrimVisionFallbackBadge;
+    @Nullable private final TextView btnPilgrimWorkCandidates;
+    @Nullable private final TextView btnPilgrimLayeredGuide;
+    @Nullable private final TextView btnPilgrimRouteDrafts;
+    @Nullable private final TextView btnPilgrimInTripMode;
     @Nullable private final TextView tvBridgeChip;
     @Nullable private final View layoutContextStats;
     @Nullable private final ContextRingView viewContextRing;
@@ -123,13 +135,24 @@ public final class AgentAssistantController {
         this.rootView = workspaceRoot;
         this.hostCallbacks = hostCallbacks;
         this.currentContext = initialContext == null ? TourAgentModels.AgentContextSnapshot.empty() : initialContext;
+        this.spotConfirmed = this.currentContext.spotConfirmed;
+        this.anchorLocationKey = !this.currentContext.locationName.isEmpty()
+                ? this.currentContext.locationName
+                : this.currentContext.address;
         this.apiClient = new TourAgentApiClient(activity);
         this.authSession = new TourAuthSession(activity);
         this.modelSettings = new AgentModelSettings(activity);
+        this.pilgrimStore = new PilgrimAssistantStore(activity);
 
         this.layoutContextBar = workspaceRoot.findViewById(R.id.layoutAgentContextBar);
         this.tvContextText = workspaceRoot.findViewById(R.id.tvAgentContextText);
         this.btnClearContext = workspaceRoot.findViewById(R.id.btnAgentClearContext);
+        this.layoutPilgrimV01Strip = workspaceRoot.findViewById(R.id.layoutPilgrimV01Strip);
+        this.tvPilgrimVisionFallbackBadge = workspaceRoot.findViewById(R.id.tvPilgrimVisionFallbackBadge);
+        this.btnPilgrimWorkCandidates = workspaceRoot.findViewById(R.id.btnPilgrimWorkCandidates);
+        this.btnPilgrimLayeredGuide = workspaceRoot.findViewById(R.id.btnPilgrimLayeredGuide);
+        this.btnPilgrimRouteDrafts = workspaceRoot.findViewById(R.id.btnPilgrimRouteDrafts);
+        this.btnPilgrimInTripMode = workspaceRoot.findViewById(R.id.btnPilgrimInTripMode);
         this.tvBridgeChip = workspaceRoot.findViewById(R.id.tvAgentBridgeChip);
         this.layoutContextStats = workspaceRoot.findViewById(R.id.layoutAgentContextStats);
         this.viewContextRing = workspaceRoot.findViewById(R.id.viewAgentContextRing);
@@ -192,7 +215,66 @@ public final class AgentAssistantController {
             btnClearContext.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
                 currentContext = TourAgentModels.AgentContextSnapshot.empty();
+                spotConfirmed = false;
+                anchorLocationKey = "";
                 refreshContextPill();
+                refreshPilgrimV01Strip();
+                refreshContextMeter();
+            });
+        }
+
+        if (tvPilgrimVisionFallbackBadge != null) {
+            UiMotionHelper.attachSpringPress(tvPilgrimVisionFallbackBadge);
+            tvPilgrimVisionFallbackBadge.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                String note;
+                if (currentContext.visionFallbackUsed) {
+                    String reason = currentContext.visionFallbackReason.trim();
+                    note = reason.isEmpty()
+                            ? "主识图通道繁忙，本次已自动切换至备用识图模型"
+                            : "本次已切换备用识图模型（" + reason + "）";
+                } else if (!currentContext.visionModelLabel.isEmpty()) {
+                    note = "本次画面识别由「" + currentContext.visionModelLabel + "」完成";
+                } else {
+                    note = "当前使用默认识图通道";
+                }
+                Toast.makeText(activity, note, Toast.LENGTH_SHORT).show();
+            });
+        }
+        if (btnPilgrimWorkCandidates != null) {
+            UiMotionHelper.attachSpringPress(btnPilgrimWorkCandidates);
+            btnPilgrimWorkCandidates.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                hideContextPopover();
+                openWorkCandidatesSheet();
+            });
+        }
+        if (btnPilgrimLayeredGuide != null) {
+            UiMotionHelper.attachSpringPress(btnPilgrimLayeredGuide);
+            btnPilgrimLayeredGuide.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                hideContextPopover();
+                openLayeredGuideSheet();
+            });
+        }
+        if (btnPilgrimRouteDrafts != null) {
+            UiMotionHelper.attachSpringPress(btnPilgrimRouteDrafts);
+            btnPilgrimRouteDrafts.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                hideContextPopover();
+                openRouteDraftsSheet();
+            });
+        }
+        if (btnPilgrimInTripMode != null) {
+            UiMotionHelper.attachSpringPress(btnPilgrimInTripMode);
+            btnPilgrimInTripMode.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideReasoningPopover();
+                hideContextPopover();
+                openInTripModeSheet();
             });
         }
 
@@ -428,6 +510,7 @@ public final class AgentAssistantController {
                 sliderReasoningEffort.setCurrentStep(stepIdx, false);
             }
         }
+        refreshPilgrimV01Strip();
         refreshBridgeChip();
         refreshContextMeter();
     }
@@ -582,6 +665,11 @@ public final class AgentAssistantController {
         } else {
             layoutContextBar.setVisibility(View.GONE);
         }
+        refreshPilgrimV01Strip();
+    }
+
+    public void sendUserMessage(@NonNull String prompt, @Nullable String explicitIntent) {
+        submitPrompt(prompt, explicitIntent);
     }
 
     public void submitPrompt(@NonNull String userText, @Nullable String explicitIntent) {
@@ -907,11 +995,596 @@ public final class AgentAssistantController {
         if ("spot_list".equals(card.type) && !card.spots.isEmpty()) {
             appendSpotListCard(card);
         } else if ("route_draft".equals(card.type) && !card.stops.isEmpty()) {
+            autoSaveRouteDraftCard(card);
             appendRouteDraftCard(card);
         } else if ("action_proposal".equals(card.type) && !card.items.isEmpty()) {
             activeProposals.add(card);
             appendActionProposalCard(card);
         }
+    }
+
+    private void autoSaveRouteDraftCard(@NonNull TourAgentModels.AgentCard card) {
+        String appUserId = authSession.getCurrentAppUserId();
+        String draftWorkName = resolveWorkNameForDraftCard(card);
+        String depMode = PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT;
+        int remMinutes = 180;
+        String targetKey = PilgrimAssistantStore.draftKeyForWork(draftWorkName);
+        for (PilgrimAssistantStore.WorkRouteDraft existing : pilgrimStore.loadDrafts(appUserId)) {
+            if (existing.draftKey.equals(targetKey) || existing.workName.equalsIgnoreCase(draftWorkName)) {
+                depMode = existing.departureMode;
+                remMinutes = existing.remainingMinutes;
+                break;
+            }
+        }
+        PilgrimAssistantStore.WorkRouteDraft autoDraft = PilgrimAssistantStore.buildDraftSeparatingUnknownHours(
+                draftWorkName,
+                currentContext.subjectId,
+                depMode,
+                remMinutes,
+                card.stops
+        );
+        pilgrimStore.saveDraft(appUserId, autoDraft);
+        latestReceivedRouteDraft = autoDraft;
+        refreshPilgrimV01Strip();
+    }
+
+    @NonNull
+    private String resolveWorkNameForDraftCard(@NonNull TourAgentModels.AgentCard card) {
+        if (!currentContext.animeName.isEmpty()) {
+            return currentContext.animeName;
+        }
+        for (TourAgentModels.AgentStopItem stop : card.stops) {
+            if (stop != null && !stop.workName.isEmpty()) {
+                return stop.workName;
+            }
+        }
+        if (!card.targetPlanTitle.isEmpty()) {
+            return card.targetPlanTitle;
+        }
+        if (!card.title.isEmpty()) {
+            int sep = card.title.indexOf(" · ");
+            return sep > 0 ? card.title.substring(0, sep).trim() : card.title;
+        }
+        return "当前巡礼路线";
+    }
+
+    public void refreshPilgrimV01Strip() {
+        if (destroyed || layoutPilgrimV01Strip == null) return;
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        String appUserId = authSession.getCurrentAppUserId();
+
+        // 1. Transparent vision fallback / model badge
+        if (tvPilgrimVisionFallbackBadge != null) {
+            boolean showVisionBadge = currentContext.visionFallbackUsed || !currentContext.visionModelLabel.isEmpty();
+            tvPilgrimVisionFallbackBadge.setVisibility(showVisionBadge ? View.VISIBLE : View.GONE);
+            if (showVisionBadge) {
+                if (currentContext.visionFallbackUsed) {
+                    String label = currentContext.visionModelLabel.trim();
+                    String badgeText;
+                    if (label.isEmpty()) {
+                        badgeText = "⚡ 备用识图模型";
+                    } else if (label.contains("备用")) {
+                        badgeText = "⚡ " + label;
+                    } else {
+                        badgeText = "⚡ 备用识图 · " + label;
+                    }
+                    tvPilgrimVisionFallbackBadge.setText(badgeText);
+                    styleStripChipAmber(tvPilgrimVisionFallbackBadge, palette);
+                } else {
+                    tvPilgrimVisionFallbackBadge.setText("识图：" + currentContext.visionModelLabel);
+                    styleStripChipSoftPrimary(tvPilgrimVisionFallbackBadge, palette);
+                }
+            }
+        }
+
+        // 2. Work candidates & manual correction chip
+        if (btnPilgrimWorkCandidates != null) {
+            btnPilgrimWorkCandidates.setText("作品 / 纠正");
+            PilgrimAssistantStore.CorrectionMemory existingMem = findExistingCorrectionForContext(appUserId);
+            boolean hasUnappliedMem = existingMem != null
+                    && !existingMem.correctedWork.isEmpty()
+                    && !existingMem.correctedWork.equalsIgnoreCase(currentContext.animeName);
+            if (hasUnappliedMem || !currentContext.workCandidates.isEmpty()) {
+                styleStripChipSoftPrimary(btnPilgrimWorkCandidates, palette);
+            } else {
+                styleStripChipNeutral(btnPilgrimWorkCandidates, palette);
+            }
+        }
+
+        // 3. Layered guide chip
+        if (btnPilgrimLayeredGuide != null) {
+            btnPilgrimLayeredGuide.setText("解说 / 详读");
+            if (spotConfirmed && !currentContext.animeName.isEmpty()) {
+                styleStripChipSoftPrimary(btnPilgrimLayeredGuide, palette);
+            } else {
+                styleStripChipNeutral(btnPilgrimLayeredGuide, palette);
+            }
+        }
+
+        // 4. Multi-work route drafts & cross-work merge indicator
+        List<PilgrimAssistantStore.WorkRouteDraft> allDrafts = pilgrimStore.loadDrafts(appUserId);
+        PilgrimAssistantStore.WorkRouteDraft activeDraft = resolveCurrentRouteDraft(allDrafts, false);
+        if (btnPilgrimRouteDrafts != null) {
+            int draftCount = allDrafts.size();
+            boolean nearbyMergeDetected = hasNearbyCrossWorkMerge(activeDraft, allDrafts);
+            if (draftCount > 0) {
+                btnPilgrimRouteDrafts.setText((nearbyMergeDetected ? "● " : "") + "路线草稿 (" + draftCount + ")");
+                if (nearbyMergeDetected) {
+                    styleStripChipAmber(btnPilgrimRouteDrafts, palette);
+                } else {
+                    styleStripChipSoftPrimary(btnPilgrimRouteDrafts, palette);
+                }
+            } else {
+                btnPilgrimRouteDrafts.setText("路线草稿");
+                styleStripChipNeutral(btnPilgrimRouteDrafts, palette);
+            }
+        }
+
+        // 5. User-opted "行程中" active risk alerts chip
+        if (btnPilgrimInTripMode != null) {
+            boolean inTripOn = pilgrimStore.isInTripModeEnabled(appUserId);
+            if (!inTripOn) {
+                btnPilgrimInTripMode.setText("行程中");
+                styleStripChipNeutral(btnPilgrimInTripMode, palette);
+            } else {
+                PilgrimAssistantStore.WorkRouteDraft monitoredDraft = activeDraft != null
+                        ? activeDraft
+                        : resolveCurrentRouteDraft(allDrafts, true);
+                int alertCount = monitoredDraft == null
+                        ? 0
+                        : PilgrimAssistantStore.evaluateInTripAlerts(monitoredDraft).size();
+                if (alertCount > 0) {
+                    btnPilgrimInTripMode.setText("● 行程中 (" + alertCount + ")");
+                    styleStripChipAmber(btnPilgrimInTripMode, palette);
+                } else {
+                    btnPilgrimInTripMode.setText("● 行程中");
+                    styleStripChipSoftPrimary(btnPilgrimInTripMode, palette);
+                }
+            }
+        }
+    }
+
+    private boolean hasNearbyCrossWorkMerge(
+            @Nullable PilgrimAssistantStore.WorkRouteDraft primaryDraft,
+            @NonNull List<PilgrimAssistantStore.WorkRouteDraft> allDrafts
+    ) {
+        if (allDrafts.size() < 2) return false;
+        if (primaryDraft != null) {
+            for (PilgrimAssistantStore.WorkRouteDraft other : allDrafts) {
+                if (other != null && !other.draftKey.equals(primaryDraft.draftKey)) {
+                    if (PilgrimAssistantStore.evaluateCrossWorkMerge(
+                            primaryDraft, other, primaryDraft.remainingMinutes).worthMerging) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        for (int i = 0; i < allDrafts.size(); i++) {
+            for (int j = i + 1; j < allDrafts.size(); j++) {
+                PilgrimAssistantStore.WorkRouteDraft a = allDrafts.get(i);
+                PilgrimAssistantStore.WorkRouteDraft b = allDrafts.get(j);
+                if (PilgrimAssistantStore.evaluateCrossWorkMerge(a, b, a.remainingMinutes).worthMerging) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void styleStripChipNeutral(@NonNull TextView chip, @NonNull AppThemeStyler.Palette palette) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        bg.setColor(palette.surfaceElevated);
+        bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+        chip.setBackground(bg);
+        chip.setTextColor(palette.textPrimary);
+    }
+
+    private void styleStripChipSoftPrimary(@NonNull TextView chip, @NonNull AppThemeStyler.Palette palette) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        bg.setColor(palette.softPrimaryBg);
+        int borderAlpha = palette.isDark ? 130 : 90;
+        bg.setStroke(Math.max(1, dp(1)), Color.argb(
+                borderAlpha,
+                Color.red(palette.primary),
+                Color.green(palette.primary),
+                Color.blue(palette.primary)
+        ));
+        chip.setBackground(bg);
+        chip.setTextColor(palette.primary);
+    }
+
+    private void styleStripChipAmber(@NonNull TextView chip, @NonNull AppThemeStyler.Palette palette) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        bg.setColor(palette.isDark ? Color.parseColor("#3D2D14") : Color.parseColor("#FFF7E6"));
+        bg.setStroke(Math.max(1, dp(1)), palette.isDark ? Color.parseColor("#92400E") : Color.parseColor("#F4C97A"));
+        chip.setBackground(bg);
+        chip.setTextColor(palette.isDark ? Color.parseColor("#FCD34D") : Color.parseColor("#9A5400"));
+    }
+
+    private void openWorkCandidatesSheet() {
+        final String appUserId = authSession.getCurrentAppUserId();
+        final List<PilgrimAssistantStore.WorkCandidate> candidates = buildEffectiveWorkCandidates();
+        final PilgrimAssistantStore.CorrectionMemory existingMem = findExistingCorrectionForContext(appUserId);
+
+        PilgrimV01Sheets.showWorkCandidateAndCorrectionSheet(
+                activity,
+                currentContext,
+                candidates,
+                existingMem,
+                (workName, subjectId, spotName, confirmed, saveLongTermMemory) -> {
+                    String prevWork = currentContext.animeName;
+                    String prevSpot = currentContext.locationName;
+                    boolean prevConfirmed = spotConfirmed;
+                    String memoryLocationKey = !currentContext.locationName.isEmpty()
+                            ? currentContext.locationName
+                            : (!anchorLocationKey.isEmpty() ? anchorLocationKey : spotName);
+
+                    spotConfirmed = confirmed;
+                    currentContext = currentContext.withWorkAndSpot(workName, subjectId, spotName, confirmed);
+                    if (anchorLocationKey.isEmpty() && !spotName.isEmpty()) {
+                        anchorLocationKey = spotName;
+                    }
+                    if (saveLongTermMemory) {
+                        String keyToSave = memoryLocationKey.isEmpty() ? spotName : memoryLocationKey;
+                        pilgrimStore.saveLongTermCorrection(appUserId, keyToSave, workName, spotName);
+                    }
+
+                    refreshContextPill();
+                    refreshPilgrimV01Strip();
+                    refreshContextMeter();
+
+                    boolean changed = !workName.equalsIgnoreCase(prevWork)
+                            || !spotName.equalsIgnoreCase(prevSpot)
+                            || confirmed != prevConfirmed;
+                    if (changed) {
+                        if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
+                            cardWelcome.setVisibility(View.GONE);
+                        }
+                        PilgrimAssistantStore.GuidePresentation guide = PilgrimAssistantStore.buildGuidePresentation(
+                                currentContext,
+                                spotConfirmed,
+                                resolveVerifiedEpisodeCitation()
+                        );
+                        appendLocalAssistantBubble("无剧透导览", guide.briefSpoilerFree);
+                        refreshContextMeter();
+                        scrollToBottom();
+                    }
+                }
+        );
+    }
+
+    private void openLayeredGuideSheet() {
+        PilgrimV01Sheets.showLayeredGuideSheet(
+                activity,
+                currentContext,
+                spotConfirmed,
+                resolveVerifiedEpisodeCitation(),
+                new PilgrimV01Sheets.GuideActionCallback() {
+                    @Override
+                    public void onConfirmSpotRequested() {
+                        spotConfirmed = true;
+                        String resolvedSpot = !currentContext.locationName.isEmpty()
+                                ? currentContext.locationName
+                                : (!currentContext.address.isEmpty() ? currentContext.address : "当前确认机位");
+                        currentContext = currentContext.withWorkAndSpot(
+                                currentContext.animeName,
+                                currentContext.subjectId,
+                                resolvedSpot,
+                                true
+                        );
+                        refreshContextPill();
+                        refreshPilgrimV01Strip();
+                        refreshContextMeter();
+                        Toast.makeText(activity, "已确认当前取景机位，已解锁现场导览与导航入口", Toast.LENGTH_SHORT).show();
+                    }
+
+                    @Override
+                    public void onNavigateSpotRequested() {
+                        openCurrentContextSpotNavigation();
+                    }
+
+                    @Override
+                    public void onAskDetailedInChat(@NonNull String prompt) {
+                        sendUserMessage(prompt, "ask_scene");
+                    }
+                }
+        );
+    }
+
+    private void openRouteDraftsSheet() {
+        final String appUserId = authSession.getCurrentAppUserId();
+        final List<PilgrimAssistantStore.WorkRouteDraft> allDrafts = pilgrimStore.loadDrafts(appUserId);
+        final PilgrimAssistantStore.WorkRouteDraft currentDraft = resolveCurrentRouteDraft(allDrafts, true);
+
+        PilgrimV01Sheets.showRouteDraftAndMergeSheet(
+                activity,
+                pilgrimStore,
+                appUserId,
+                currentDraft,
+                allDrafts,
+                new PilgrimV01Sheets.RouteDraftCallback() {
+                    @Override
+                    public void onDraftUpdated(@NonNull PilgrimAssistantStore.WorkRouteDraft updated) {
+                        pilgrimStore.saveDraft(appUserId, updated);
+                        latestReceivedRouteDraft = updated;
+                        refreshPilgrimV01Strip();
+                    }
+
+                    @Override
+                    public void onRequestConfirmSaveToPlan(@NonNull PilgrimAssistantStore.WorkRouteDraft draft) {
+                        appendProposalCardFromDraft(draft);
+                    }
+                }
+        );
+    }
+
+    private void openInTripModeSheet() {
+        final String appUserId = authSession.getCurrentAppUserId();
+        final List<PilgrimAssistantStore.WorkRouteDraft> allDrafts = pilgrimStore.loadDrafts(appUserId);
+        final PilgrimAssistantStore.WorkRouteDraft currentDraft = resolveCurrentRouteDraft(allDrafts, true);
+
+        PilgrimV01Sheets.showInTripAlertsSheet(
+                activity,
+                pilgrimStore,
+                appUserId,
+                currentDraft,
+                new PilgrimV01Sheets.InTripCallback() {
+                    @Override
+                    public void onInTripToggled(boolean enabled) {
+                        pilgrimStore.setInTripModeEnabled(appUserId, enabled);
+                        refreshPilgrimV01Strip();
+                    }
+
+                    @Override
+                    public void onApplySkipStopAndReplan(@NonNull PilgrimAssistantStore.WorkRouteDraft updatedDraft) {
+                        pilgrimStore.saveDraft(appUserId, updatedDraft);
+                        latestReceivedRouteDraft = updatedDraft;
+                        if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
+                            cardWelcome.setVisibility(View.GONE);
+                        }
+                        String confirmSummary = "已按你的确认更新「" + updatedDraft.workName + "」路线草稿：当前保留 "
+                                + updatedDraft.activeStops.size() + " 站，预计总耗时约 "
+                                + updatedDraft.estimateTotalMinutes() + " 分钟。如需写入正式行程，可在「路线草稿」中发起确认提案。";
+                        appendLocalAssistantBubble("行程中重排", confirmSummary);
+                        refreshPilgrimV01Strip();
+                        refreshContextMeter();
+                        scrollToBottom();
+                    }
+                }
+        );
+    }
+
+    private void appendProposalCardFromDraft(@NonNull PilgrimAssistantStore.WorkRouteDraft draft) {
+        List<TourAgentModels.AgentStopItem> proposedStops = new ArrayList<>();
+        for (TourAgentModels.AgentStopItem stop : draft.activeStops) {
+            if (stop == null) continue;
+            proposedStops.add(new TourAgentModels.AgentStopItem(
+                    stop.name,
+                    stop.address,
+                    stop.description,
+                    stop.latitude,
+                    stop.longitude,
+                    stop.episode,
+                    stop.imageUrl,
+                    stop.distanceMeters,
+                    stop.walkMinutes,
+                    "proposed",
+                    stop.openHoursStatus,
+                    stop.openHoursLabel,
+                    stop.workName.isEmpty() ? draft.workName : stop.workName,
+                    stop.stayMinutes
+            ));
+        }
+        if (proposedStops.isEmpty()) {
+            Toast.makeText(activity, "当前路线草稿暂无可写入的站点", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
+            cardWelcome.setVisibility(View.GONE);
+        }
+        int targetPlanId = currentContext.travelPlanId;
+        String planTitle = !currentContext.travelPlanTitle.isEmpty()
+                ? currentContext.travelPlanTitle
+                : (!draft.workName.isEmpty() ? draft.workName + " 巡礼路线" : "本次巡礼行程");
+        String proposalHash = TourAgentModels.computeProposalHash(targetPlanId, proposedStops);
+        String proposalId = "prop_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        boolean requiresLogin = !authSession.isLoggedIn();
+        String subtitle = targetPlanId > 0
+                ? "来自「" + draft.workName + "」草稿，点击确认后才会向「" + planTitle + "」写入 " + proposedStops.size() + " 处机位"
+                : "已从「" + draft.workName + "」草稿整理 " + proposedStops.size() + " 处机位，点击确认后可选择目标待出行计划";
+
+        TourAgentModels.AgentCard proposalCard = new TourAgentModels.AgentCard(
+                "action_proposal",
+                "prop_card_" + System.currentTimeMillis(),
+                proposalId,
+                proposalHash,
+                "travel_plan_add_stops",
+                "行程更新提案 · " + draft.workName,
+                subtitle,
+                "pending_confirmation",
+                targetPlanId,
+                planTitle,
+                requiresLogin,
+                targetPlanId > 0 ? "确认加入行程" : "选择行程并加入",
+                "暂不写入",
+                null,
+                null,
+                proposedStops,
+                "",
+                ""
+        );
+        appendStructuredCard(proposalCard);
+        messages.add(new TourAgentModels.AgentChatMessage(
+                false,
+                "",
+                Collections.singletonList(proposalCard),
+                "pilgrim_v01_draft"
+        ));
+        notifyPendingCount();
+        refreshContextMeter();
+        scrollToBottom();
+    }
+
+    private void openCurrentContextSpotNavigation() {
+        String spotTitle = !currentContext.locationName.isEmpty()
+                ? currentContext.locationName
+                : (!currentContext.animeName.isEmpty() ? currentContext.animeName : "");
+        boolean hasCoords = currentContext.latitude != null && currentContext.longitude != null;
+        if (spotTitle.isEmpty() && currentContext.address.isEmpty() && !hasCoords) {
+            Toast.makeText(activity, "请先确认具体机位地点后再开启导航", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        TourAgentModels.AgentStopItem target = new TourAgentModels.AgentStopItem(
+                spotTitle.isEmpty() ? "巡礼机位" : spotTitle,
+                currentContext.address,
+                "",
+                currentContext.latitude,
+                currentContext.longitude,
+                "",
+                "",
+                null,
+                null,
+                "existing"
+        );
+        openExternalNavigation(target);
+    }
+
+    private void appendLocalAssistantBubble(@NonNull String stateLabel, @NonNull String bodyText) {
+        View prevBox = streamingReasoningBox;
+        TextView prevReason = streamingReasoningView;
+        TextView tv = appendAssistantBubbleShell(stateLabel);
+        tv.setText(bodyText);
+        streamingReasoningBox = prevBox;
+        streamingReasoningView = prevReason;
+        messages.add(new TourAgentModels.AgentChatMessage(false, bodyText, null, "pilgrim_v01"));
+    }
+
+    @NonNull
+    private List<PilgrimAssistantStore.WorkCandidate> buildEffectiveWorkCandidates() {
+        if (!currentContext.workCandidates.isEmpty()) {
+            return currentContext.workCandidates;
+        }
+        if (!currentContext.animeName.isEmpty()) {
+            List<PilgrimAssistantStore.WorkCandidate> single = new ArrayList<>();
+            single.add(new PilgrimAssistantStore.WorkCandidate(
+                    currentContext.animeName,
+                    currentContext.subjectId,
+                    currentContext.locationName,
+                    currentContext.subjectId > 0 || spotConfirmed,
+                    ""
+            ));
+            return single;
+        }
+        return Collections.emptyList();
+    }
+
+    @Nullable
+    private PilgrimAssistantStore.CorrectionMemory findExistingCorrectionForContext(@Nullable String appUserId) {
+        if (!currentContext.locationName.isEmpty()) {
+            PilgrimAssistantStore.CorrectionMemory direct =
+                    pilgrimStore.findCorrection(appUserId, currentContext.locationName);
+            if (direct != null) return direct;
+        }
+        if (!anchorLocationKey.isEmpty()) {
+            PilgrimAssistantStore.CorrectionMemory anchored =
+                    pilgrimStore.findCorrection(appUserId, anchorLocationKey);
+            if (anchored != null) return anchored;
+        }
+        if (!currentContext.address.isEmpty()) {
+            return pilgrimStore.findCorrection(appUserId, currentContext.address);
+        }
+        return null;
+    }
+
+    @Nullable
+    private PilgrimAssistantStore.WorkRouteDraft resolveCurrentRouteDraft(
+            @NonNull List<PilgrimAssistantStore.WorkRouteDraft> allDrafts,
+            boolean allowFallbackBuild
+    ) {
+        if (!currentContext.animeName.isEmpty()) {
+            String targetKey = PilgrimAssistantStore.draftKeyForWork(currentContext.animeName);
+            for (PilgrimAssistantStore.WorkRouteDraft d : allDrafts) {
+                if (d.draftKey.equals(targetKey) || d.workName.equalsIgnoreCase(currentContext.animeName)) {
+                    return d;
+                }
+            }
+            if (allowFallbackBuild) {
+                if (latestReceivedRouteDraft != null
+                        && latestReceivedRouteDraft.workName.equalsIgnoreCase(currentContext.animeName)) {
+                    return latestReceivedRouteDraft;
+                }
+                if (!currentContext.existingStops.isEmpty()) {
+                    return PilgrimAssistantStore.buildDraftSeparatingUnknownHours(
+                            currentContext.animeName,
+                            currentContext.subjectId,
+                            PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT,
+                            180,
+                            currentContext.existingStops
+                    );
+                }
+            }
+        }
+        if (!allDrafts.isEmpty()) {
+            return allDrafts.get(0);
+        }
+        if (allowFallbackBuild) {
+            if (latestReceivedRouteDraft != null) {
+                return latestReceivedRouteDraft;
+            }
+            if (!currentContext.existingStops.isEmpty()) {
+                String fallbackWork = !currentContext.animeName.isEmpty()
+                        ? currentContext.animeName
+                        : (!currentContext.travelPlanTitle.isEmpty() ? currentContext.travelPlanTitle : "当前巡礼路线");
+                return PilgrimAssistantStore.buildDraftSeparatingUnknownHours(
+                        fallbackWork,
+                        currentContext.subjectId,
+                        PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT,
+                        180,
+                        currentContext.existingStops
+                );
+            }
+        }
+        return null;
+    }
+
+    @NonNull
+    private String resolveVerifiedEpisodeCitation() {
+        String loc = currentContext.locationName.trim();
+        if (loc.isEmpty()) return "";
+        for (TourAgentModels.AgentStopItem s : currentContext.existingStops) {
+            if (s != null && s.name.equalsIgnoreCase(loc) && !s.episode.isEmpty()) {
+                return s.episode;
+            }
+        }
+        if (latestReceivedRouteDraft != null) {
+            for (TourAgentModels.AgentStopItem s : latestReceivedRouteDraft.activeStops) {
+                if (s != null && s.name.equalsIgnoreCase(loc) && !s.episode.isEmpty()) {
+                    return s.episode;
+                }
+            }
+        }
+        for (TourAgentModels.AgentChatMessage msg : messages) {
+            for (TourAgentModels.AgentCard card : msg.cards) {
+                for (TourAgentModels.AgentStopItem s : card.spots) {
+                    if (s != null && s.name.equalsIgnoreCase(loc) && !s.episode.isEmpty()) {
+                        return s.episode;
+                    }
+                }
+                for (TourAgentModels.AgentStopItem s : card.stops) {
+                    if (s != null && s.name.equalsIgnoreCase(loc) && !s.episode.isEmpty()) {
+                        return s.episode;
+                    }
+                }
+            }
+        }
+        return "";
     }
 
     private void appendSpotListCard(@NonNull TourAgentModels.AgentCard card) {
