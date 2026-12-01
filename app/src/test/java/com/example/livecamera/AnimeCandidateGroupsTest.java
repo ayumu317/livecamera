@@ -82,4 +82,18 @@ public class AnimeCandidateGroupsTest {
         result.add("anime_names", names);
         assertEquals(Collections.singletonList("有效作品"), AnimeCandidateGroups.preferredNames(AnimeCandidateGroups.parse(result)));
     }
+
+    @Test public void promptExamplesAreNotWorkTitlesOrAliases() {
+        JsonObject data = result(
+                work("候选作品一的完整名称", "候选作品二的完整名称"),
+                work("该作品完整中文名，未知则空字符串", "ラブライブ！", "Love Live!", "候选作品三的完整名称"));
+        JsonArray names = new JsonArray();
+        names.add("lovelive");
+        names.add("《候选作品 ２ 的完整名称》");
+        names.add("候選作品一的完整名稱");
+        data.add("anime_names", names);
+        List<AnimeCandidateGroups.Work> groups = AnimeCandidateGroups.parse(data);
+        assertEquals(Arrays.asList("ラブライブ！", "lovelive"), AnimeCandidateGroups.preferredNames(groups));
+        assertEquals(Collections.singletonList("Love Live!"), groups.get(0).aliases);
+    }
 }

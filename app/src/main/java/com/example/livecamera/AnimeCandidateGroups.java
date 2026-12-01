@@ -7,9 +7,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /** Result-scoped identities. Aliases aid lookup, but never merge different full titles. */
 final class AnimeCandidateGroups {
+    private static final Pattern EXAMPLE_TITLE = Pattern.compile(
+            "候[选選]作品[零〇一二三四五六七八九十百0-9]*(?:的)?完整名[称稱]");
+    private static final Pattern EXAMPLE_DECORATION = Pattern.compile("[\\s《》「」『』]");
+
     static final class Work {
         final String nameCn;
         final String nameJa;
@@ -21,8 +26,8 @@ final class AnimeCandidateGroups {
         }
 
         Work(String nameCn, String nameJa, List<String> aliases, int bangumiSubjectId) {
-            this.nameCn = clean(nameCn);
-            this.nameJa = clean(nameJa);
+            this.nameCn = candidateTitle(nameCn);
+            this.nameJa = candidateTitle(nameJa);
             this.aliases = Collections.unmodifiableList(unique(aliases));
             this.bangumiSubjectId = bangumiSubjectId;
         }
@@ -146,6 +151,18 @@ final class AnimeCandidateGroups {
         String text = value == null ? "" : value.trim();
         return text.substring(0, Math.min(300, text.length()));
     }
+
+    private static String candidateTitle(String value) {
+        String title = clean(value);
+        String comparable = EXAMPLE_DECORATION.matcher(Normalizer.normalize(title, Normalizer.Form.NFKC)).replaceAll("");
+        if (EXAMPLE_TITLE.matcher(comparable).matches()
+                || comparable.equals("该作品完整中文名,未知则空字符串")
+                || comparable.equals("该作品完整日文名,未知则空字符串")
+                || comparable.equals("同一具体作品的简称、英文名、其他已知译名")) {
+            return "";
+        }
+        return title;
+    }
     private static String text(JsonElement value) {
         return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
                 ? clean(value.getAsString()) : "";
@@ -180,7 +197,7 @@ final class AnimeCandidateGroups {
         return false;
     }
     private static void add(List<String> names, String name) {
-        String value = clean(name);
+        String value = candidateTitle(name);
         if (!value.isEmpty() && !contains(names, value)) names.add(value);
     }
 }

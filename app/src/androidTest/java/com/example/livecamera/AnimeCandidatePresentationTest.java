@@ -54,7 +54,10 @@ public class AnimeCandidatePresentationTest {
 
                         result.addProperty("location_name", "大阪城音乐厅");
                         result.addProperty("description", "招牌上写有 OSAKA-JO HALL。");
-                        result.add("anime_names", new com.google.gson.JsonArray());
+                        com.google.gson.JsonArray placeholders = new com.google.gson.JsonArray();
+                        placeholders.add("候选作品一的完整名称");
+                        placeholders.add("候选作品二的完整名称");
+                        result.add("anime_names", placeholders);
                         handle.invoke(activity, result.toString(), generation.invoke(activity), auto, null);
                         assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutOverseasContent).getVisibility());
                         assertEquals(View.GONE, activity.findViewById(R.id.layoutDomesticContent).getVisibility());
@@ -69,15 +72,17 @@ public class AnimeCandidatePresentationTest {
                         assertEquals(0, candidates.getChildCount());
 
                         works = new com.google.gson.JsonArray();
-                        works.add("虹咲学园学园偶像同好会");
+                        works.add("lovelive");
+                        works.add("候选作品一的完整名称");
                         works.add("LoveLive! Superstar!!");
+                        works.add("候选作品二的完整名称");
                         result.add("anime_names", works);
-                        result.addProperty("personal_correction_work", "虹咲学园学园偶像同好会");
+                        result.addProperty("personal_correction_work", "lovelive");
                         handle.invoke(activity, result.toString(), generation.invoke(activity), auto, "test-photo");
                         assertEquals(3, candidates.getChildCount());
                         assertEquals("作品候选", ((TextView) candidates.getChildAt(0)).getText().toString());
                         LinearLayout personalCard = (LinearLayout) ((android.view.ViewGroup) candidates.getChildAt(1)).getChildAt(0);
-                        assertEquals("虹咲学园学园偶像同好会", ((TextView) personalCard.getChildAt(0)).getText().toString());
+                        assertEquals("lovelive", ((TextView) personalCard.getChildAt(0)).getText().toString());
                         assertEquals("来自你对这张照片的纠正", ((TextView) personalCard.getChildAt(1)).getText().toString());
 
                         result.remove("personal_correction_work");
