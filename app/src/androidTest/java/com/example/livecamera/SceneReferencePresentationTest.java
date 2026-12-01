@@ -3,6 +3,7 @@ package com.example.livecamera;
 import static androidx.test.espresso.Espresso.onView;
 import static androidx.test.espresso.action.ViewActions.click;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.RootMatchers.isDialog;
 import static androidx.test.espresso.matcher.ViewMatchers.isEnabled;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
@@ -13,6 +14,7 @@ import static org.junit.Assert.assertTrue;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,9 +33,12 @@ import java.io.FileOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @RunWith(AndroidJUnit4.class)
 public class SceneReferencePresentationTest {
@@ -79,31 +84,39 @@ public class SceneReferencePresentationTest {
                 try {
                     selectedImage.set(activity, Uri.fromFile(photo));
                     render.invoke(activity, unknownLocation, work, Arrays.asList(first, second, noFrame));
-                    assertEquals(View.GONE, activity.findViewById(R.id.cardReferenceFrame).getVisibility());
-                    assertTrue(activity.findViewById(R.id.btnNextOption).isEnabled());
-                    assertFalse(text(activity, R.id.tv_result).contains("同地点参考分镜"));
-                    render.invoke(activity, result, work, Arrays.asList(first, second, noFrame));
-                    assertEquals("候选点位分镜", text(activity, R.id.tvReferenceLabel));
-                    assertEquals(first.getName() + " · 第 1 集 · 4:42", text(activity, R.id.tvReferencePointDetails));
-                    assertTrue(activity.findViewById(R.id.tvReferenceSource).isClickable());
-                    activity.findViewById(R.id.cardReferenceFrame).performClick();
                 } catch (ReflectiveOperationException e) {
                     throw new AssertionError(e);
                 }
             });
-            onView(withId(R.id.tvCompareSubtitle)).check(matches(withText(first.getName() + " · 第 1 集 · 4:42")));
+            awaitPointMatch(scenario);
+            scenario.onActivity(activity -> {
+                assertEquals(View.GONE, activity.findViewById(R.id.cardReferenceFrame).getVisibility());
+                assertTrue(activity.findViewById(R.id.btnNextOption).isEnabled());
+                assertFalse(text(activity, R.id.tv_result).contains("同地点参考分镜"));
+                invoke(render, activity, result, work, Arrays.asList(first, second, noFrame));
+            });
+            awaitPointMatch(scenario);
+            scenario.onActivity(activity -> {
+                assertEquals("候选点位分镜", text(activity, R.id.tvReferenceLabel));
+                assertEquals(first.getName() + " · 第 1 集 · 4:42", text(activity, R.id.tvReferencePointDetails));
+                assertTrue(activity.findViewById(R.id.tvReferenceSource).isClickable());
+                assertTrue(activity.findViewById(R.id.cardReferenceFrame).performClick());
+            });
+            onView(withId(R.id.tvCompareSubtitle)).inRoot(isDialog())
+                    .check(matches(withText(first.getName() + " · 第 1 集 · 4:42")));
             verifyNetworkImagesWhenRequested();
-            onView(withId(R.id.btnCompareClose)).perform(click());
+            onView(withId(R.id.btnCompareClose)).inRoot(isDialog()).perform(click());
 
             scenario.onActivity(activity -> {
                 choosePoint(activity, second.getName());
                 assertEquals("点位分镜", text(activity, R.id.tvReferenceLabel));
                 assertEquals(second.getName() + " · 第 3 集 · 21:13", text(activity, R.id.tvReferencePointDetails));
-                activity.findViewById(R.id.cardReferenceFrame).performClick();
+                assertTrue(activity.findViewById(R.id.cardReferenceFrame).performClick());
             });
-            onView(withId(R.id.tvCompareSubtitle)).check(matches(withText(second.getName() + " · 第 3 集 · 21:13")));
+            onView(withId(R.id.tvCompareSubtitle)).inRoot(isDialog())
+                    .check(matches(withText(second.getName() + " · 第 3 集 · 21:13")));
             verifyNetworkImagesWhenRequested();
-            onView(withId(R.id.btnCompareClose)).perform(click());
+            onView(withId(R.id.btnCompareClose)).inRoot(isDialog()).perform(click());
 
             scenario.onActivity(activity -> {
                 choosePoint(activity, noFrame.getName());
@@ -122,6 +135,149 @@ public class SceneReferencePresentationTest {
         } finally {
             photo.delete();
         }
+    }
+
+    @Test
+    public void largeSelectedWorkLookupKeepsUiResponsiveAndDiscardsOldPoints() throws Exception {
+        Method request = MainActivity.class.getDeclaredMethod("requestAnitabiSceneReferenceForSelectedWork",
+                String.class, int.class, AnitabiApiClient.BangumiLiteResponse.class, int.class);
+        request.setAccessible(true);
+        Method beginSearch = MainActivity.class.getDeclaredMethod("beginNewSearchGeneration");
+        beginSearch.setAccessible(true);
+        Field client = field("anitabiApiClient");
+        Field name = field("currentAnimeName");
+        Field mode = field("currentResultMode");
+        Field location = field("currentLocation");
+        Object overseas = Arrays.stream(mode.getType().getEnumConstants())
+                .filter(value -> ((Enum<?>) value).name().equals("OVERSEAS")).findFirst().orElseThrow();
+
+        BlockingPoint first = new BlockingPoint("旧地点分镜");
+        BlockingPoint second = new BlockingPoint("東京国際展示場");
+        List<AnitabiApiClient.PointDetail> oldPoints = new ArrayList<>();
+        List<AnitabiApiClient.PointDetail> newPoints = new ArrayList<>();
+        oldPoints.add(first);
+        newPoints.add(second);
+        for (int i = 0; i < 2000; i++) {
+            AnitabiApiClient.PointDetail point = new AnitabiApiClient.PointDetail();
+            point.setName("別の撮影場所 " + i);
+            point.setId("fixture-" + i);
+            newPoints.add(point);
+        }
+        newPoints.add(null);
+        AnitabiApiClient stub = new AnitabiApiClient() {
+            @Override
+            public void getPointsDetail(int subjectId, boolean haveImage, ApiCallback<List<PointDetail>> callback) {
+                callback.onSuccess(subjectId == 100 ? oldPoints : newPoints);
+            }
+        };
+
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                set(client, activity, stub);
+                set(mode, activity, overseas);
+                set(name, activity, "旧作品");
+                set(location, activity, "旧地点分镜");
+                int generation = (int) invoke(beginSearch, activity);
+                invoke(request, activity, "旧作品", 100, null, generation);
+            });
+            assertTrue("Old ranking did not reach the worker", first.entered.await(5, TimeUnit.SECONDS));
+            assertFalse("Old ranking ran on the UI thread", first.onMain.get());
+            scenario.onActivity(activity -> {
+                assertEquals(0, ((LinearLayout) activity.findViewById(R.id.layoutSpotCandidateList)).getChildCount());
+                int generation = (int) invoke(beginSearch, activity);
+                set(name, activity, "当前作品");
+                set(location, activity, "东京 Big Sight");
+                invoke(request, activity, "当前作品", 200, null, generation);
+            });
+            first.release.countDown();
+
+            assertTrue("New ranking did not reach the worker", second.entered.await(5, TimeUnit.SECONDS));
+            assertFalse("New ranking ran on the UI thread", second.onMain.get());
+            scenario.onActivity(activity -> {
+                // Main-thread work must complete while the ranking worker is blocked.
+                assertEquals(0, ((LinearLayout) activity.findViewById(R.id.layoutSpotCandidateList)).getChildCount());
+            });
+            second.release.countDown();
+            awaitPointMatch(scenario);
+            scenario.onActivity(activity -> {
+                LinearLayout list = activity.findViewById(R.id.layoutSpotCandidateList);
+                assertEquals(10, list.getChildCount());
+                ViewGroup card = (ViewGroup) list.getChildAt(2);
+                ViewGroup content = (ViewGroup) card.getChildAt(0);
+                assertEquals("東京国際展示場", ((TextView) content.getChildAt(1)).getText().toString());
+            });
+        } finally {
+            first.release.countDown();
+            second.release.countDown();
+        }
+    }
+
+    private static final class BlockingPoint extends AnitabiApiClient.PointDetail {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final AtomicBoolean onMain = new AtomicBoolean();
+
+        BlockingPoint(String name) {
+            setName(name);
+        }
+
+        @Override
+        public String getName() {
+            if (entered.getCount() > 0) {
+                onMain.set(Looper.myLooper() == Looper.getMainLooper());
+                entered.countDown();
+                if (!onMain.get()) {
+                    try {
+                        release.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            return super.getName();
+        }
+    }
+
+    private static Field field(String name) throws ReflectiveOperationException {
+        Field field = MainActivity.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static void set(Field field, MainActivity activity, Object value) {
+        try {
+            field.set(activity, value);
+        } catch (IllegalAccessException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static Object invoke(Method method, MainActivity activity, Object... args) {
+        try {
+            return method.invoke(activity, args);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void awaitPointMatch(ActivityScenario<MainActivity> scenario) throws Exception {
+        Field task = field("pointMatchTask");
+        AtomicBoolean complete = new AtomicBoolean();
+        long deadline = SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(10);
+        do {
+            scenario.onActivity(activity -> {
+                try {
+                    complete.set(task.get(activity) == null);
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            if (complete.get()) {
+                return;
+            }
+            SystemClock.sleep(25);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Point matching did not finish");
     }
 
     private static AnitabiApiClient.PointDetail point(String id, String name, String episode, String seconds) {
@@ -163,7 +319,7 @@ public class SceneReferencePresentationTest {
         long deadline = SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(30);
         while (true) {
             try {
-                onView(withId(R.id.btnCompareOverlay)).check(matches(isEnabled()));
+                onView(withId(R.id.btnCompareOverlay)).inRoot(isDialog()).check(matches(isEnabled()));
                 break;
             } catch (AssertionError e) {
                 if (SystemClock.elapsedRealtime() >= deadline) {
@@ -172,7 +328,7 @@ public class SceneReferencePresentationTest {
                 SystemClock.sleep(300);
             }
         }
-        onView(withId(R.id.btnCompareOverlay)).perform(click());
-        onView(withId(R.id.tvCompareSliderLabel)).check(matches(withText("参考图透明度")));
+        onView(withId(R.id.btnCompareOverlay)).inRoot(isDialog()).perform(click());
+        onView(withId(R.id.tvCompareSliderLabel)).inRoot(isDialog()).check(matches(withText("参考图透明度")));
     }
 }

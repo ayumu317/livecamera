@@ -88,10 +88,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -252,6 +256,9 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<Uri> cameraLauncher;
     private ActivityResultLauncher<String[]> locationPermissionLauncher;
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService pointMatchExecutor = Executors.newSingleThreadExecutor();
+    private Future<?> pointMatchTask;
+    private int pointMatchRevision;
     private DoubaoVisionClient doubaoVisionClient;
     private AnitabiApiClient anitabiApiClient;
     private SerpApiClient serpApiClient;
@@ -415,12 +422,24 @@ public class MainActivity extends AppCompatActivity {
     private static final class SpotCandidate {
         final AnitabiApiClient.PointDetail pointDetail;
         final int score;
-        final String reason;
+        String reason;
+        String displayReason;
 
-        SpotCandidate(AnitabiApiClient.PointDetail pointDetail, int score, String reason) {
+        SpotCandidate(AnitabiApiClient.PointDetail pointDetail, int score) {
             this.pointDetail = pointDetail;
             this.score = score;
-            this.reason = reason;
+        }
+    }
+
+    private static final int MAX_VISIBLE_SPOT_CANDIDATES = 8;
+
+    private static final class RankedSpots {
+        final List<SpotCandidate> candidates;
+        final SceneReference scene;
+
+        RankedSpots(List<SpotCandidate> candidates, @Nullable SceneReference scene) {
+            this.candidates = candidates;
+            this.scene = scene;
         }
     }
 
@@ -609,6 +628,8 @@ public class MainActivity extends AppCompatActivity {
         stopIdleViewfinderAnimations();
         stopReferenceCompareHintPulse();
         backgroundExecutor.shutdownNow();
+        cancelPointMatch();
+        pointMatchExecutor.shutdownNow();
         if (doubaoVisionClient != null) {
             doubaoVisionClient.cancelAll();
         }
@@ -3481,6 +3502,7 @@ public class MainActivity extends AppCompatActivity {
             cardResult.setVisibility(View.VISIBLE);
             clearAnimeCandidateViews();
             clearSpotCandidateViews();
+            clearSpotCandidateContext();
             allowManualAnimeRematch = true;
             updateManualAnimeRematchVisibility();
 
@@ -3933,44 +3955,94 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onSuccess(List<AnitabiApiClient.PointDetail> pointDetails) {
                 runSafelyOnUiThread(() -> {
-                    if (isStaleSearch(searchGeneration)
-                            || currentResultMode != ResultMode.OVERSEAS
-                            || pointDetails == null
-                            || pointDetails.isEmpty()
-                            || (!isSameWorkTitleForCurrentResult(currentAnimeName, animeName)
-                            && !isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName))) {
+                    if (!isCurrentAnitabiWork(animeName, subjectId, searchGeneration)
+                            || pointDetails == null || pointDetails.isEmpty()) {
                         return;
                     }
-                    AnitabiApiClient.BangumiLiteResponse workForRef = workInfo != null
-                            ? workInfo
-                            : new AnitabiApiClient.BangumiLiteResponse();
-                    if (isBlank(workForRef.getId())) {
-                        workForRef.setId(String.valueOf(subjectId));
+                    AnitabiApiClient.BangumiLiteResponse work = workInfo != null
+                            ? workInfo : new AnitabiApiClient.BangumiLiteResponse();
+                    if (isBlank(work.getId())) {
+                        work.setId(String.valueOf(subjectId));
                     }
                     ParsedResult matchContext = buildCurrentAnitabiMatchContext(animeName);
-                    List<SpotCandidate> sortedCandidates = buildSortedSpotCandidates(matchContext, pointDetails);
-                    SceneReference bestScene = findMatchingSceneReference(
-                            sortedCandidates, workForRef, matchContext.locationName);
-                    if (bestScene != null && currentSceneReference == null) {
-                        Log.d(DEBUG_TAG, "Anitabi scene reference loaded for selected work: subjectId="
-                                + subjectId + ", location=" + bestScene.location + ", image=" + bestScene.imageUrl);
-                        showSceneReference(bestScene);
-                        appendSameLocationClueToCommentary(bestScene, sortedCandidates.size());
-                        currentReferenceUrl = bestScene.imageUrl;
-                        if (!isBlank(confirmedAnimeName) && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
-                            confirmedReferenceUrl = bestScene.imageUrl;
+                    rankSpotCandidates(matchContext, work, pointDetails, searchGeneration, ranked -> {
+                        if (isCurrentAnitabiWork(animeName, subjectId, searchGeneration)) {
+                            applySelectedWorkPoints(animeName, matchContext, work, pointDetails, ranked);
                         }
+                    });
+                });
+            }
+
+            @Override
+            public void onFailure(Exception e) {
+                runSafelyOnUiThread(() -> {
+                    if (!isCurrentAnitabiWork(animeName, subjectId, searchGeneration)) {
+                        return;
                     }
-                    if (!sortedCandidates.isEmpty()) {
-                        currentSpotCandidateParsedResult = matchContext;
-                        currentSpotCandidateBangumiLiteResponse = workForRef;
-                        currentSpotCandidatePointDetails = new ArrayList<>(pointDetails);
-                        hasSpotCandidateOptions = true;
-                        currentSpotCandidateCount = sortedCandidates.size();
-                        renderSpotCandidateList(matchContext, workForRef, sortedCandidates, pointDetails.size());
-                        setSpotCandidateListExpanded(false);
-                        updateNextOptionButtonState();
+                    String notice = AnitabiApiClient.pointServiceNotice(e);
+                    if (notice != null) {
+                        showSelectedWorkPointServiceNotice(animeName, subjectId, searchGeneration, notice);
+                        return;
                     }
+                    requestLiteSceneForSelectedWork(animeName, subjectId, searchGeneration);
+                });
+            }
+        });
+    }
+
+    private boolean isCurrentAnitabiWork(String animeName, int subjectId, int searchGeneration) {
+        return !isStaleSearch(searchGeneration) && currentResultMode == ResultMode.OVERSEAS
+                && lastAnitabiReferenceGeneration == searchGeneration
+                && lastAnitabiReferenceSubjectId == subjectId
+                && (isSameWorkTitleForCurrentResult(currentAnimeName, animeName)
+                || isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName));
+    }
+
+    private void applySelectedWorkPoints(
+            String animeName, ParsedResult matchContext, AnitabiApiClient.BangumiLiteResponse work,
+            List<AnitabiApiClient.PointDetail> points, RankedSpots ranked
+    ) {
+        SceneReference bestScene = ranked.scene;
+        if (bestScene != null && currentSceneReference == null) {
+            showSceneReference(bestScene);
+            appendSameLocationClueToCommentary(bestScene, ranked.candidates.size());
+            currentReferenceUrl = bestScene.imageUrl;
+            if (isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
+                confirmedReferenceUrl = bestScene.imageUrl;
+            }
+        }
+        if (!ranked.candidates.isEmpty()) {
+            currentSpotCandidateParsedResult = matchContext;
+            currentSpotCandidateBangumiLiteResponse = work;
+            currentSpotCandidatePointDetails = points;
+            hasSpotCandidateOptions = true;
+            currentSpotCandidateCount = ranked.candidates.size();
+            renderSpotCandidateList(matchContext, work, ranked.candidates, points.size());
+            setSpotCandidateListExpanded(false);
+        }
+    }
+
+    private void requestLiteSceneForSelectedWork(String animeName, int subjectId, int searchGeneration) {
+        anitabiApiClient.getBangumiLite(subjectId, new AnitabiApiClient.ApiCallback<AnitabiApiClient.BangumiLiteResponse>() {
+            @Override
+            public void onSuccess(AnitabiApiClient.BangumiLiteResponse liteResponse) {
+                runSafelyOnUiThread(() -> {
+                    if (!isCurrentAnitabiWork(animeName, subjectId, searchGeneration)
+                            || currentSceneReference != null || liteResponse == null) {
+                        return;
+                    }
+                    String location = buildCurrentAnitabiMatchContext(animeName).locationName;
+                    runPointMatch(searchGeneration, () -> findLiteSceneReference(liteResponse, location), scene -> {
+                        if (scene == null || currentSceneReference != null
+                                || !isCurrentAnitabiWork(animeName, subjectId, searchGeneration)) {
+                            return;
+                        }
+                        showSceneReference(scene);
+                        currentReferenceUrl = scene.imageUrl;
+                        if (isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
+                            confirmedReferenceUrl = scene.imageUrl;
+                        }
+                    });
                 });
             }
 
@@ -3978,59 +4050,16 @@ public class MainActivity extends AppCompatActivity {
             public void onFailure(Exception e) {
                 String notice = AnitabiApiClient.pointServiceNotice(e);
                 if (notice != null) {
-                    showSelectedWorkPointServiceNotice(animeName, searchGeneration, notice);
-                    return;
+                    showSelectedWorkPointServiceNotice(animeName, subjectId, searchGeneration, notice);
                 }
-                Log.d(DEBUG_TAG, "Anitabi points unavailable for selected work, trying lite: subjectId="
-                        + subjectId + ", reason=" + safeMessage(e, "unknown"));
-                if (isStaleSearch(searchGeneration)) {
-                    return;
-                }
-                anitabiApiClient.getBangumiLite(subjectId, new AnitabiApiClient.ApiCallback<AnitabiApiClient.BangumiLiteResponse>() {
-                    @Override
-                    public void onSuccess(AnitabiApiClient.BangumiLiteResponse liteResponse) {
-                        runSafelyOnUiThread(() -> {
-                            if (isStaleSearch(searchGeneration)
-                                    || currentResultMode != ResultMode.OVERSEAS
-                                    || currentSceneReference != null
-                                    || liteResponse == null
-                                    || (!isSameWorkTitleForCurrentResult(currentAnimeName, animeName)
-                                    && !isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName))) {
-                                return;
-                            }
-                            SceneReference liteScene = findLiteSceneReference(
-                                    liteResponse, buildCurrentAnitabiMatchContext(animeName).locationName);
-                            if (liteScene != null) {
-                                showSceneReference(liteScene);
-                                currentReferenceUrl = liteScene.imageUrl;
-                                if (!isBlank(confirmedAnimeName)
-                                        && isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName)) {
-                                    confirmedReferenceUrl = liteScene.imageUrl;
-                                }
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onFailure(Exception liteError) {
-                        Log.d(DEBUG_TAG, "Anitabi lite fallback unavailable: subjectId="
-                                + subjectId + ", reason=" + safeMessage(liteError, "unknown"));
-                        String liteNotice = AnitabiApiClient.pointServiceNotice(liteError);
-                        if (liteNotice != null) {
-                            showSelectedWorkPointServiceNotice(animeName, searchGeneration, liteNotice);
-                        }
-                    }
-                });
             }
         });
     }
 
-    private void showSelectedWorkPointServiceNotice(String animeName, int searchGeneration, String notice) {
+    private void showSelectedWorkPointServiceNotice(String animeName, int subjectId, int searchGeneration, String notice) {
         runSafelyOnUiThread(() -> {
-            if (isStaleSearch(searchGeneration) || currentResultMode != ResultMode.OVERSEAS
-                    || currentSceneReference != null || tvDesc == null
-                    || (!isSameWorkTitleForCurrentResult(currentAnimeName, animeName)
-                    && !isSameWorkTitleForCurrentResult(confirmedAnimeName, animeName))) return;
+            if (!isCurrentAnitabiWork(animeName, subjectId, searchGeneration)
+                    || currentSceneReference != null || tvDesc == null) return;
             String previous = tvDesc.getText().toString();
             if (!previous.contains(notice)) {
                 tvDesc.setText(joinLines(previous, notice));
@@ -4430,6 +4459,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void clearSpotCandidateContext() {
+        cancelPointMatch();
         currentSpotCandidateParsedResult = null;
         currentSpotCandidateBangumiLiteResponse = null;
         currentSpotCandidatePointDetails = null;
@@ -4781,12 +4811,22 @@ public class MainActivity extends AppCompatActivity {
                     if (isStaleSearch(searchGeneration)) {
                         return;
                     }
-                    updateLoadingState(false, true);
+                    if (pointDetails == null || pointDetails.isEmpty()) {
+                        renderNoSpotCandidates(parsedResult, bangumiLiteResponse);
+                        return;
+                    }
                     Log.d(DEBUG_TAG, "anitabi points count = " + pointDetails.size());
                     if (currentIdentifyMode == IdentifyMode.ANIME) {
                         renderSpotCandidates(parsedResult, bangumiLiteResponse, pointDetails);
                     } else {
-                        renderResult(parsedResult, bangumiLiteResponse, pointDetails);
+                        String location = chooseFirstNonBlank(parsedResult.locationName, currentCandidateLocation);
+                        runPointMatch(searchGeneration, () -> chooseBestPointDetail(pointDetails, location), point -> {
+                            if (point == null) {
+                                renderNoSpotCandidates(parsedResult, bangumiLiteResponse);
+                            } else {
+                                renderResult(parsedResult, bangumiLiteResponse, point, pointDetails.size() > 1);
+                            }
+                        });
                     }
                 });
             }
@@ -4984,18 +5024,14 @@ public class MainActivity extends AppCompatActivity {
     private void renderResult(
             ParsedResult parsedResult,
             AnitabiApiClient.BangumiLiteResponse bangumiLiteResponse,
-            List<AnitabiApiClient.PointDetail> pointDetails
+            AnitabiApiClient.PointDetail firstPoint,
+            boolean hasMultiplePoints
     ) {
         runSafelyOnUiThread(() -> {
             updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
 
-            AnitabiApiClient.PointDetail firstPoint = chooseBestPointDetail(
-                    pointDetails,
-                    chooseFirstNonBlank(parsedResult.locationName, currentCandidateLocation)
-            );
-            boolean hasMultiplePoints = pointDetails.size() > 1;
             String animeDisplayName = chooseFirstNonBlank(
                     bangumiLiteResponse.getCn(),
                     bangumiLiteResponse.getTitle(),
@@ -5064,17 +5100,20 @@ public class MainActivity extends AppCompatActivity {
             AnitabiApiClient.BangumiLiteResponse bangumiLiteResponse,
             List<AnitabiApiClient.PointDetail> pointDetails
     ) {
-        currentSpotCandidateParsedResult = parsedResult;
-        currentSpotCandidateBangumiLiteResponse = bangumiLiteResponse;
-        currentSpotCandidatePointDetails = pointDetails == null ? null : new ArrayList<>(pointDetails);
-        List<SpotCandidate> sortedCandidates = buildSortedSpotCandidates(parsedResult, pointDetails);
-        Log.d(DEBUG_TAG, "sorted spot candidates count = " + sortedCandidates.size());
-        runSafelyOnUiThread(() -> {
+        rankSpotCandidates(parsedResult, bangumiLiteResponse, pointDetails, activeSearchGeneration, ranked -> {
+            List<SpotCandidate> sortedCandidates = ranked.candidates;
+            if (sortedCandidates.isEmpty()) {
+                renderNoSpotCandidates(parsedResult, bangumiLiteResponse);
+                return;
+            }
+            currentSpotCandidateParsedResult = parsedResult;
+            currentSpotCandidateBangumiLiteResponse = bangumiLiteResponse;
+            currentSpotCandidatePointDetails = pointDetails;
             updateLoadingState(false, true);
             switchResultMode(ResultMode.OVERSEAS);
             cardResult.setVisibility(View.VISIBLE);
-            hasSpotCandidateOptions = sortedCandidates != null && !sortedCandidates.isEmpty();
-            currentSpotCandidateCount = hasSpotCandidateOptions ? sortedCandidates.size() : 0;
+            hasSpotCandidateOptions = true;
+            currentSpotCandidateCount = sortedCandidates.size();
             spotCandidateListExpanded = false;
             allowManualAnimeRematch = !hasSpotCandidateOptions || isLowConfidenceResult(parsedResult);
             updateManualAnimeRematchVisibility();
@@ -5108,9 +5147,7 @@ public class MainActivity extends AppCompatActivity {
                         buildResultGuidance(parsedResult, hasSpotCandidateOptions, false)
                 ));
             }
-            SceneReference candidateScene = findMatchingSceneReference(
-                    sortedCandidates, bangumiLiteResponse, parsedResult.locationName);
-            showSceneReference(candidateScene);
+            showSceneReference(ranked.scene);
             if (!showedWorkCover) {
                 requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
             }
@@ -5122,14 +5159,9 @@ public class MainActivity extends AppCompatActivity {
                     descriptionText,
                     workImageUrl
             );
-            appendSameLocationClueToCommentary(candidateScene, sortedCandidates.size());
-            if (hasSpotCandidateOptions) {
-                renderSpotCandidateList(parsedResult, bangumiLiteResponse, sortedCandidates, pointDetails.size());
-                setSpotCandidateListExpanded(false);
-            } else {
-                clearSpotCandidateViews();
-            }
-            updateNextOptionButtonState();
+            appendSameLocationClueToCommentary(ranked.scene, sortedCandidates.size());
+            renderSpotCandidateList(parsedResult, bangumiLiteResponse, sortedCandidates, pointDetails.size());
+            setSpotCandidateListExpanded(false);
             updateNavigateButtonState();
             updateNextStepHint();
             updateQuickFillDetectedWorkChip();
@@ -5154,61 +5186,78 @@ public class MainActivity extends AppCompatActivity {
             @Nullable String lookupNotice
     ) {
         runSafelyOnUiThread(() -> {
-            updateLoadingState(false, true);
-            switchResultMode(ResultMode.OVERSEAS);
-            cardResult.setVisibility(View.VISIBLE);
-            allowManualAnimeRematch = true;
-            updateManualAnimeRematchVisibility();
-            boolean canConfirmAiResult = hasReliableAnimeLocation(parsedResult)
-                    || (!isBlank(parsedResult.animeTitle) && !isBlank(parsedResult.locationName));
-            chipResultState.setText(canConfirmAiResult ? "AI 已识别，待确认地点" : "需要补充地点线索");
-            chipConfidence.setText(buildResultQualityLabel(parsedResult, canConfirmAiResult ? "待确认" : "需要补充作品名"));
-            String animeDisplayName = chooseFirstNonBlank(parsedResult.animeTitle, getCurrentCandidateName("作品待确认"));
-            String locationDisplayName = chooseFirstNonBlank(parsedResult.locationName, "地点待确认");
-            String descriptionText = canConfirmAiResult
-                    ? chooseFirstNonBlank(parsedResult.summary, "AI 已识别出作品和地点线索，请确认当前结果后保存打卡。")
-                    : chooseFirstNonBlank(lookupNotice, "该作品暂未找到巡礼地点，可尝试更换作品名或补充更具体地点。");
-            descriptionText = appendWorkIntroToDescription(descriptionText, bangumiLiteResponse);
-            tvAnimeTitle.setText(animeDisplayName);
-            tvLocationName.setVisibility(View.VISIBLE);
-            if (canConfirmAiResult) {
-                bindLocationMapEntry(locationDisplayName, locationDisplayName + " \uD83D\uDCCD(点击导航)");
-            } else {
-                tvLocationName.setText(locationDisplayName);
-                clearLocationMapEntry();
+            clearSpotCandidateContext();
+            if (bangumiLiteResponse != null && bangumiLiteResponse.getLitePoints() != null
+                    && !bangumiLiteResponse.getLitePoints().isEmpty()) {
+                runPointMatch(activeSearchGeneration,
+                        () -> findLiteSceneReference(bangumiLiteResponse, parsedResult.locationName),
+                        scene -> applyNoSpotResult(parsedResult, bangumiLiteResponse, lookupNotice, scene));
+                return;
             }
-            tvResultSummary.setText(descriptionText);
-            if (tvDesc != null) {
-                tvDesc.setVisibility(View.VISIBLE);
-                tvDesc.setText(joinLines(
-                        lookupNotice != null ? lookupNotice : canConfirmAiResult
-                                ? "点位库暂未命中，但 AI 已给出较明确结果；如果页面结果正确，请点击“确定此结果”。"
-                                : "",
-                        buildRematchKeywordSummary(parsedResult),
-                        buildResultGuidance(parsedResult, false, !canConfirmAiResult && lookupNotice == null)
-                ));
-            }
-            clearSpotCandidateViews();
-            String workImageUrl = getBangumiWorkImageUrl(bangumiLiteResponse);
-            showWorkInfoSection(buildWorkInfoSectionText(animeDisplayName, bangumiLiteResponse));
-            boolean showedWorkCover = showWorkCoverImage(workImageUrl);
-            showSceneReference(findLiteSceneReference(bangumiLiteResponse, parsedResult.locationName));
-            updateCurrentResultSnapshot(animeDisplayName, locationDisplayName, descriptionText, workImageUrl);
-            if (canConfirmAiResult) {
-                requestWorkInfoForCurrentResult(animeDisplayName, activeSearchGeneration);
-                if (!showedWorkCover) {
-                    requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
-                }
-                markAnimeResultPendingConfirmation();
-            } else {
-                clearAnimeResultPendingConfirmation();
-            }
-            updateNextOptionButtonState();
-            updateNavigateButtonState();
-            updateNextStepHint();
-            updateQuickFillDetectedWorkChip();
-            scheduleResultContentStagger();
+            applyNoSpotResult(parsedResult, bangumiLiteResponse, lookupNotice, null);
         });
+    }
+
+    private void applyNoSpotResult(
+            ParsedResult parsedResult,
+            @Nullable AnitabiApiClient.BangumiLiteResponse bangumiLiteResponse,
+            @Nullable String lookupNotice,
+            @Nullable SceneReference scene
+    ) {
+        updateLoadingState(false, true);
+        switchResultMode(ResultMode.OVERSEAS);
+        cardResult.setVisibility(View.VISIBLE);
+        allowManualAnimeRematch = true;
+        updateManualAnimeRematchVisibility();
+        boolean canConfirmAiResult = hasReliableAnimeLocation(parsedResult)
+                || (!isBlank(parsedResult.animeTitle) && !isBlank(parsedResult.locationName));
+        chipResultState.setText(canConfirmAiResult ? "AI 已识别，待确认地点" : "需要补充地点线索");
+        chipConfidence.setText(buildResultQualityLabel(parsedResult, canConfirmAiResult ? "待确认" : "需要补充作品名"));
+        String animeDisplayName = chooseFirstNonBlank(parsedResult.animeTitle, getCurrentCandidateName("作品待确认"));
+        String locationDisplayName = chooseFirstNonBlank(parsedResult.locationName, "地点待确认");
+        String descriptionText = canConfirmAiResult
+                ? chooseFirstNonBlank(parsedResult.summary, "AI 已识别出作品和地点线索，请确认当前结果后保存打卡。")
+                : chooseFirstNonBlank(lookupNotice, "该作品暂未找到巡礼地点，可尝试更换作品名或补充更具体地点。");
+        descriptionText = appendWorkIntroToDescription(descriptionText, bangumiLiteResponse);
+        tvAnimeTitle.setText(animeDisplayName);
+        tvLocationName.setVisibility(View.VISIBLE);
+        if (canConfirmAiResult) {
+            bindLocationMapEntry(locationDisplayName, locationDisplayName + " \uD83D\uDCCD(点击导航)");
+        } else {
+            tvLocationName.setText(locationDisplayName);
+            clearLocationMapEntry();
+        }
+        tvResultSummary.setText(descriptionText);
+        if (tvDesc != null) {
+            tvDesc.setVisibility(View.VISIBLE);
+            tvDesc.setText(joinLines(
+                    lookupNotice != null ? lookupNotice : canConfirmAiResult
+                            ? "点位库暂未命中，但 AI 已给出较明确结果；如果页面结果正确，请点击“确定此结果”。"
+                            : "",
+                    buildRematchKeywordSummary(parsedResult),
+                    buildResultGuidance(parsedResult, false, !canConfirmAiResult && lookupNotice == null)
+            ));
+        }
+        clearSpotCandidateViews();
+        String workImageUrl = getBangumiWorkImageUrl(bangumiLiteResponse);
+        showWorkInfoSection(buildWorkInfoSectionText(animeDisplayName, bangumiLiteResponse));
+        boolean showedWorkCover = showWorkCoverImage(workImageUrl);
+        showSceneReference(scene);
+        updateCurrentResultSnapshot(animeDisplayName, locationDisplayName, descriptionText, workImageUrl);
+        if (canConfirmAiResult) {
+            requestWorkInfoForCurrentResult(animeDisplayName, activeSearchGeneration);
+            if (!showedWorkCover) {
+                requestFallbackWorkCover(animeDisplayName, activeSearchGeneration);
+            }
+            markAnimeResultPendingConfirmation();
+        } else {
+            clearAnimeResultPendingConfirmation();
+        }
+        updateNextOptionButtonState();
+        updateNavigateButtonState();
+        updateNextStepHint();
+        updateQuickFillDetectedWorkChip();
+        scheduleResultContentStagger();
     }
 
     private void renderSpotCandidateList(
@@ -5230,7 +5279,7 @@ public class MainActivity extends AppCompatActivity {
             layoutSpotCandidateList.addView(emptyView);
             return;
         }
-        int maxCount = Math.min(8, spotCandidates.size());
+        int maxCount = Math.min(MAX_VISIBLE_SPOT_CANDIDATES, spotCandidates.size());
         int cardIndex = 1;
         for (int i = 0; i < maxCount; i++) {
             SpotCandidate candidate = spotCandidates.get(i);
@@ -5260,7 +5309,7 @@ public class MainActivity extends AppCompatActivity {
                 lines.add("点位备注：" + point.getMark().trim());
             }
             lines.add("参考图：" + (!isBlank(point.getImage()) ? "有" : "无"));
-            lines.add(buildSpotCandidateDisplayReason(parsedResult, point));
+            lines.add(candidate.displayReason);
             if (showRecognitionDebugInfo) {
                 lines.add(buildSpotCandidateDebugReason(candidate));
             }
@@ -5280,31 +5329,82 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshSpotCandidateListWithManagementAssist(int searchGeneration) {
-        if (isStaleSearch(searchGeneration)
-                || currentSpotCandidateParsedResult == null
-                || currentSpotCandidateBangumiLiteResponse == null) {
+        // A ranking already in flight will pick up the new recommendations before applying.
+        if (isStaleSearch(searchGeneration) || pointMatchTask != null
+                || currentSpotCandidateParsedResult == null || currentSpotCandidateBangumiLiteResponse == null
+                || currentSpotCandidatePointDetails == null) {
             return;
         }
-        List<AnitabiApiClient.PointDetail> pointDetails = currentSpotCandidatePointDetails == null
-                ? new ArrayList<>()
-                : new ArrayList<>(currentSpotCandidatePointDetails);
-        List<SpotCandidate> sortedCandidates = buildSortedSpotCandidates(currentSpotCandidateParsedResult, pointDetails);
-        if (sortedCandidates == null || sortedCandidates.isEmpty()) {
+        ParsedResult result = currentSpotCandidateParsedResult;
+        AnitabiApiClient.BangumiLiteResponse work = currentSpotCandidateBangumiLiteResponse;
+        List<AnitabiApiClient.PointDetail> points = currentSpotCandidatePointDetails;
+        rankSpotCandidates(result, work, points, searchGeneration, ranked -> {
+            if (ranked.candidates.isEmpty()) {
+                return;
+            }
+            hasSpotCandidateOptions = true;
+            currentSpotCandidateCount = ranked.candidates.size();
+            renderSpotCandidateList(result, work, ranked.candidates, points.size());
+            setSpotCandidateListExpanded(spotCandidateListExpanded);
+        });
+    }
+
+    private void rankSpotCandidates(
+            ParsedResult result, AnitabiApiClient.BangumiLiteResponse work,
+            List<AnitabiApiClient.PointDetail> points, int searchGeneration, Consumer<RankedSpots> apply
+    ) {
+        List<TourRecognitionAssistCandidate> assist = currentManagementAssistCandidates;
+        List<String> visual = currentVisualKeywords;
+        List<String> locationKeywords = currentSpotSearchKeywords;
+        String correctedLocation = lastManualCorrectedLocationName;
+        Uri photo = selectedImageUri;
+        runPointMatch(searchGeneration, () -> {
+            SpotRanker ranker = new SpotRanker(assist, visual, locationKeywords, correctedLocation, getGpsFromUri(photo));
+            List<SpotCandidate> candidates = ranker.rank(result, points);
+            return new RankedSpots(candidates, findMatchingSceneReference(candidates, work, result.locationName));
+        }, ranked -> {
+            if (ranked != null && assist != currentManagementAssistCandidates) {
+                rankSpotCandidates(result, work, points, searchGeneration, apply);
+                return;
+            }
+            apply.accept(ranked != null ? ranked : new RankedSpots(Collections.emptyList(), null));
+        });
+    }
+
+    private <T> void runPointMatch(int searchGeneration, Supplier<T> match, Consumer<T> apply) {
+        if (isStaleSearch(searchGeneration) || isFinishing() || isDestroyed()) {
             return;
         }
-        boolean keepExpanded = spotCandidateListExpanded;
-        hasSpotCandidateOptions = true;
-        currentSpotCandidateCount = sortedCandidates.size();
-        renderSpotCandidateList(
-                currentSpotCandidateParsedResult,
-                currentSpotCandidateBangumiLiteResponse,
-                sortedCandidates,
-                pointDetails.size()
-        );
-        setSpotCandidateListExpanded(keepExpanded);
-        updateNextOptionButtonState();
-        updateNextStepHint();
-        Log.d(DEBUG_TAG, "spot candidate list refreshed with management assist, count=" + sortedCandidates.size());
+        cancelPointMatch();
+        int revision = pointMatchRevision;
+        Uri photo = selectedImageUri;
+        pointMatchTask = pointMatchExecutor.submit(() -> {
+            T result = null;
+            try {
+                result = match.get();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Could not match pilgrimage points", e);
+            }
+            T matchResult = result;
+            runOnUiThread(() -> {
+                if (revision != pointMatchRevision) {
+                    return;
+                }
+                pointMatchTask = null;
+                if (!isStaleSearch(searchGeneration) && Objects.equals(photo, selectedImageUri)
+                        && !isFinishing() && !isDestroyed()) {
+                    apply.accept(matchResult);
+                }
+            });
+        });
+    }
+
+    private void cancelPointMatch() {
+        pointMatchRevision++;
+        if (pointMatchTask != null) {
+            pointMatchTask.cancel(true);
+            pointMatchTask = null;
+        }
     }
 
     private String getBangumiWorkImageUrl(@Nullable AnitabiApiClient.BangumiLiteResponse bangumiLiteResponse) {
@@ -5322,6 +5422,7 @@ public class MainActivity extends AppCompatActivity {
     private SceneReference findMatchingSceneReference(
             List<SpotCandidate> candidates, AnitabiApiClient.BangumiLiteResponse work, String location) {
         for (SpotCandidate candidate : candidates) {
+            if (Thread.currentThread().isInterrupted()) return null;
             AnitabiApiClient.PointDetail point = candidate.pointDetail;
             if (!SceneReference.matchesPoint(location, point.getName(), point.getCn(), point.getMark())) continue;
             SceneReference scene = SceneReference.forPoint(point, work, true);
@@ -5336,6 +5437,7 @@ public class MainActivity extends AppCompatActivity {
             return null;
         }
         for (AnitabiApiClient.LitePoint point : work.getLitePoints()) {
+            if (Thread.currentThread().isInterrupted()) return null;
             if (point != null && SceneReference.matchesPoint(location, point.getName(), point.getCn(), point.getMark())) {
                 SceneReference scene = SceneReference.forLitePoint(point, work, true);
                 if (scene != null) return scene;
@@ -5677,209 +5779,356 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private List<SpotCandidate> buildSortedSpotCandidates(
-            ParsedResult parsedResult,
-            List<AnitabiApiClient.PointDetail> pointDetails
-    ) {
-        List<SpotCandidate> candidates = new ArrayList<>();
-        if (pointDetails != null) {
-            for (AnitabiApiClient.PointDetail pointDetail : pointDetails) {
-                if (pointDetail == null) {
+    private final class SpotRanker {
+        private final PointLocationMatcher matcher = new PointLocationMatcher();
+        private final List<TourRecognitionAssistCandidate> assistCandidates;
+        private final List<String> visualKeywords;
+        private final List<String> spotKeywords;
+        private final String correctedLocation;
+        private final double[] photoGps;
+
+        SpotRanker(List<TourRecognitionAssistCandidate> assistCandidates, List<String> visualKeywords,
+                   List<String> spotKeywords, String correctedLocation, @Nullable double[] photoGps) {
+            this.assistCandidates = assistCandidates;
+            this.visualKeywords = visualKeywords;
+            this.spotKeywords = spotKeywords;
+            this.correctedLocation = correctedLocation;
+            this.photoGps = photoGps;
+        }
+
+        List<SpotCandidate> rank(
+                ParsedResult parsedResult,
+                List<AnitabiApiClient.PointDetail> pointDetails
+        ) {
+            List<SpotCandidate> candidates = new ArrayList<>();
+            List<String> keywords = collectSpotMatchKeywords(parsedResult);
+            if (pointDetails != null) {
+                for (AnitabiApiClient.PointDetail pointDetail : pointDetails) {
+                    if (pointDetail == null) {
+                        continue;
+                    }
+                    if (Thread.currentThread().isInterrupted()) {
+                        return Collections.emptyList();
+                    }
+                    candidates.add(new SpotCandidate(pointDetail, scoreSpotCandidate(keywords, pointDetail)));
+                }
+            }
+            addManagementAssistSpotCandidates(keywords, candidates);
+            candidates.sort((left, right) -> Integer.compare(right.score, left.score));
+            for (int i = 0; i < Math.min(MAX_VISIBLE_SPOT_CANDIDATES, candidates.size()); i++) {
+                SpotCandidate candidate = candidates.get(i);
+                candidate.reason = buildSpotCandidateReason(parsedResult, candidate.pointDetail);
+                candidate.displayReason = buildSpotCandidateDisplayReason(parsedResult, candidate.pointDetail);
+            }
+            logSortedSpotCandidates(candidates);
+            return candidates;
+        }
+
+        private int scoreSpotCandidate(List<String> keywords, AnitabiApiClient.PointDetail pointDetail) {
+            int score = 0;
+            if (matchesManualCorrectedLocation(pointDetail)) {
+                score += 80;
+            }
+            score += scoreManagementAssistMatch(pointDetail);
+            for (String keyword : keywords) {
+                score += matcher.score(
+                        keyword,
+                        pointDetail.getName(),
+                        pointDetail.getCn(),
+                        pointDetail.getMark(),
+                        pointDetail.getEp(),
+                        pointDetail.getOrigin()
+                );
+            }
+            score += scoreSpotGeoProximity(pointDetail);
+            if (!isBlank(pointDetail.getImage())) {
+                score += 3;
+            }
+            return score;
+        }
+
+        private int scoreSpotGeoProximity(@Nullable AnitabiApiClient.PointDetail pointDetail) {
+            if (pointDetail == null || pointDetail.getGeo() == null || pointDetail.getGeo().size() < 2) {
+                return 0;
+            }
+            if (photoGps == null || photoGps.length < 2) {
+                return 0;
+            }
+            try {
+                double lat = Double.parseDouble(pointDetail.getGeo().get(0));
+                double lng = Double.parseDouble(pointDetail.getGeo().get(1));
+                float[] results = new float[1];
+                android.location.Location.distanceBetween(photoGps[0], photoGps[1], lat, lng, results);
+                float meters = results[0];
+                if (meters <= 350f) {
+                    return 120;
+                }
+                if (meters <= 1200f) {
+                    return 60;
+                }
+                if (meters <= 3000f) {
+                    return 25;
+                }
+            } catch (Exception ignored) {
+                return 0;
+            }
+            return 0;
+        }
+
+        private void addManagementAssistSpotCandidates(
+                List<String> keywords,
+                List<SpotCandidate> candidates
+        ) {
+            if (candidates == null || assistCandidates == null || assistCandidates.isEmpty()) {
+                return;
+            }
+            for (TourRecognitionAssistCandidate assistCandidate : assistCandidates) {
+                if (assistCandidate == null || isBlank(assistCandidate.getLocationName())) {
                     continue;
                 }
-                int score = scoreSpotCandidate(parsedResult, pointDetail);
-                String reason = buildSpotCandidateReason(parsedResult, pointDetail);
-                candidates.add(new SpotCandidate(pointDetail, score, reason));
+                if (hasEquivalentSpotCandidate(candidates, assistCandidate)) {
+                    continue;
+                }
+                AnitabiApiClient.PointDetail pointDetail = createPointDetailFromManagementAssist(assistCandidate);
+                int score = scoreSpotCandidate(keywords, pointDetail) + 35;
+                candidates.add(new SpotCandidate(pointDetail, score));
             }
         }
-        addManagementAssistSpotCandidates(parsedResult, candidates);
-        candidates.sort((left, right) -> Integer.compare(right.score, left.score));
-        logSortedSpotCandidates(candidates);
-        return candidates;
-    }
 
-    private int scoreSpotCandidate(ParsedResult parsedResult, AnitabiApiClient.PointDetail pointDetail) {
-        int score = 0;
-        if (matchesManualCorrectedLocation(pointDetail)) {
-            score += 80;
-        }
-        score += scoreManagementAssistMatch(pointDetail);
-        List<String> keywords = collectSpotMatchKeywords(parsedResult);
-        for (String keyword : keywords) {
-            score += scoreLocationMatch(
-                    keyword,
-                    pointDetail.getName(),
-                    pointDetail.getCn(),
-                    pointDetail.getMark(),
-                    pointDetail.getEp(),
-                    pointDetail.getOrigin()
-            );
-        }
-        score += scoreSpotGeoProximity(pointDetail);
-        if (!isBlank(pointDetail.getImage())) {
-            score += 3;
-        }
-        return score;
-    }
-
-    private int scoreSpotGeoProximity(@Nullable AnitabiApiClient.PointDetail pointDetail) {
-        if (pointDetail == null || pointDetail.getGeo() == null || pointDetail.getGeo().size() < 2) {
-            return 0;
-        }
-        double[] photoGps = selectedImageUri != null ? getGpsFromUri(selectedImageUri) : null;
-        if (photoGps == null || photoGps.length < 2) {
-            return 0;
-        }
-        try {
-            double lat = Double.parseDouble(pointDetail.getGeo().get(0));
-            double lng = Double.parseDouble(pointDetail.getGeo().get(1));
-            float[] results = new float[1];
-            android.location.Location.distanceBetween(photoGps[0], photoGps[1], lat, lng, results);
-            float meters = results[0];
-            if (meters <= 350f) {
-                return 120;
+        private boolean hasEquivalentSpotCandidate(
+                List<SpotCandidate> candidates,
+                TourRecognitionAssistCandidate assistCandidate
+        ) {
+            if (candidates == null || assistCandidate == null || isBlank(assistCandidate.getLocationName())) {
+                return false;
             }
-            if (meters <= 1200f) {
-                return 60;
+            for (SpotCandidate candidate : candidates) {
+                if (candidate != null && matcher.score(
+                        assistCandidate.getLocationName(),
+                        candidate.pointDetail != null ? candidate.pointDetail.getName() : null,
+                        candidate.pointDetail != null ? candidate.pointDetail.getOrigin() : null
+                ) > 0) {
+                    return true;
+                }
             }
-            if (meters <= 3000f) {
-                return 25;
-            }
-        } catch (Exception ignored) {
-            return 0;
-        }
-        return 0;
-    }
-
-    private void addManagementAssistSpotCandidates(
-            ParsedResult parsedResult,
-            List<SpotCandidate> candidates
-    ) {
-        if (candidates == null || currentManagementAssistCandidates == null || currentManagementAssistCandidates.isEmpty()) {
-            return;
-        }
-        for (TourRecognitionAssistCandidate assistCandidate : currentManagementAssistCandidates) {
-            if (assistCandidate == null || isBlank(assistCandidate.getLocationName())) {
-                continue;
-            }
-            if (hasEquivalentSpotCandidate(candidates, assistCandidate)) {
-                continue;
-            }
-            AnitabiApiClient.PointDetail pointDetail = createPointDetailFromManagementAssist(assistCandidate);
-            int score = scoreSpotCandidate(parsedResult, pointDetail) + 35;
-            String reason = buildSpotCandidateReason(parsedResult, pointDetail);
-            candidates.add(new SpotCandidate(pointDetail, score, reason));
-        }
-    }
-
-    private boolean hasEquivalentSpotCandidate(
-            List<SpotCandidate> candidates,
-            TourRecognitionAssistCandidate assistCandidate
-    ) {
-        if (candidates == null || assistCandidate == null || isBlank(assistCandidate.getLocationName())) {
             return false;
         }
-        for (SpotCandidate candidate : candidates) {
-            if (candidate != null && scoreLocationMatch(
-                    assistCandidate.getLocationName(),
-                    candidate.pointDetail != null ? candidate.pointDetail.getName() : null,
-                    candidate.pointDetail != null ? candidate.pointDetail.getOrigin() : null
-            ) > 0) {
-                return true;
+
+        private AnitabiApiClient.PointDetail createPointDetailFromManagementAssist(TourRecognitionAssistCandidate candidate) {
+            AnitabiApiClient.PointDetail pointDetail = new AnitabiApiClient.PointDetail();
+            pointDetail.setId(chooseFirstNonBlank(
+                    candidate.getLocationId() != null ? "management-location-" + candidate.getLocationId() : null,
+                    candidate.getLearnedCandidateId() != null ? "management-learned-" + candidate.getLearnedCandidateId() : null,
+                    "management-assist"
+            ));
+            pointDetail.setName(candidate.getLocationName());
+            pointDetail.setOrigin(joinWithSeparator(limitStrings(Arrays.asList(
+                    candidate.getAddress(),
+                    candidate.getCity(),
+                    candidate.getCountry(),
+                    candidate.getRecommendReason()
+            ), 4), " / "));
+            pointDetail.setEp("");
+            return pointDetail;
+        }
+
+        private String buildSpotCandidateReason(ParsedResult parsedResult, AnitabiApiClient.PointDetail pointDetail) {
+            List<String> matchedLocationTerms = new ArrayList<>();
+            List<String> matchedVisualTerms = new ArrayList<>();
+            List<String> learningLabels = buildManagementAssistSpotLabels(pointDetail);
+            if (parsedResult != null) {
+                addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.locationName);
+                addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.spotSearchKeywords);
+                addMatchedTerms(matchedVisualTerms, pointDetail, parsedResult.visualKeywords);
+            }
+            addMatchedTerms(matchedVisualTerms, pointDetail, visualKeywords);
+            addMatchedTerms(matchedLocationTerms, pointDetail, spotKeywords);
+
+            List<String> lines = new ArrayList<>();
+            if (matchesManualCorrectedLocation(pointDetail)) {
+                lines.add("命中你的地点纠正：" + correctedLocation);
+            }
+            if (!learningLabels.isEmpty()) {
+                lines.add("后台学习：" + joinWithSeparator(learningLabels, " / "));
+            }
+            if (!matchedLocationTerms.isEmpty()) {
+                lines.add("匹配原因：命中地点线索：" + joinWithSeparator(limitStrings(matchedLocationTerms, 3), " / "));
+            }
+            if (!matchedVisualTerms.isEmpty()) {
+                lines.add("命中视觉关键词：" + joinWithSeparator(limitStrings(matchedVisualTerms, 3), " / "));
+            } else if (parsedResult != null && parsedResult.visualKeywords != null && !parsedResult.visualKeywords.isEmpty()) {
+                lines.add("参考视觉关键词：" + joinWithSeparator(limitStrings(parsedResult.visualKeywords, 3), " / "));
+            }
+            lines.add("来源：Anitabi 点位 + AI 图片线索排序");
+            if (!isBlank(pointDetail.getImage())) {
+                lines.add("参考图：可用于人工核对");
+            }
+            return joinLines(lines);
+        }
+
+        private String buildSpotCandidateDisplayReason(
+                ParsedResult parsedResult,
+                AnitabiApiClient.PointDetail pointDetail
+        ) {
+            List<String> tags = new ArrayList<>();
+            if (matchesManualCorrectedLocation(pointDetail)) {
+                addKeywordIfPresent(tags, "命中你的地点纠正");
+            }
+            List<String> learningLabels = buildManagementAssistSpotLabels(pointDetail);
+            if (!learningLabels.isEmpty()) {
+                addKeywordIfPresent(tags, joinWithSeparator(limitStrings(learningLabels, 2), " / "));
+            }
+            List<String> matchedLocationTerms = new ArrayList<>();
+            List<String> matchedVisualTerms = new ArrayList<>();
+            if (parsedResult != null) {
+                addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.locationName);
+                addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.spotSearchKeywords);
+                addMatchedTerms(matchedVisualTerms, pointDetail, parsedResult.visualKeywords);
+            }
+            addMatchedTerms(matchedLocationTerms, pointDetail, spotKeywords);
+            addMatchedTerms(matchedVisualTerms, pointDetail, visualKeywords);
+            if (!matchedLocationTerms.isEmpty()) {
+                addKeywordIfPresent(tags, "命中 AI 地点线索：" + joinWithSeparator(limitStrings(matchedLocationTerms, 2), " / "));
+            }
+            if (!matchedVisualTerms.isEmpty()) {
+                addKeywordIfPresent(tags, "命中视觉关键词：" + joinWithSeparator(limitStrings(matchedVisualTerms, 2), " / "));
+            }
+            if (isManagementAssistPoint(pointDetail)) {
+                addKeywordIfPresent(tags, "后台学习候选");
+            }
+            if (!isBlank(pointDetail != null ? pointDetail.getImage() : null)) {
+                addKeywordIfPresent(tags, "有参考图");
+            }
+            if (tags.isEmpty()) {
+                addKeywordIfPresent(tags, "待人工确认");
+            }
+            return "推荐依据：" + joinWithSeparator(limitStrings(tags, 4), " / ");
+        }
+
+        private boolean matchesManualCorrectedLocation(@Nullable AnitabiApiClient.PointDetail pointDetail) {
+            return pointDetail != null
+                    && !isBlank(correctedLocation)
+                    && matcher.score(correctedLocation, pointDetail.getName(), pointDetail.getOrigin()) > 0;
+        }
+
+        private int scoreManagementAssistMatch(@Nullable AnitabiApiClient.PointDetail pointDetail) {
+            if (pointDetail == null || assistCandidates == null || assistCandidates.isEmpty()) {
+                return 0;
+            }
+            int score = 0;
+            for (TourRecognitionAssistCandidate candidate : assistCandidates) {
+                if (!matchesManagementAssistCandidate(pointDetail, candidate)) {
+                    continue;
+                }
+                int candidateScore = 12;
+                if (isUserCorrectionCandidate(candidate)) {
+                    candidateScore += 40;
+                }
+                if (isLearnedCandidate(candidate)) {
+                    candidateScore += 28;
+                }
+                if (candidate != null && candidate.getGlobalCorrectionCount() > 0) {
+                    candidateScore += Math.min(candidate.getGlobalCorrectionCount() * 8, 32);
+                }
+                if (candidate != null && candidate.getUserConfirmedCount() > 0) {
+                    candidateScore += Math.min(candidate.getUserConfirmedCount() * 10, 30);
+                }
+                score = Math.max(score, candidateScore);
+            }
+            return score;
+        }
+
+        private List<String> buildManagementAssistSpotLabels(@Nullable AnitabiApiClient.PointDetail pointDetail) {
+            List<String> labels = new ArrayList<>();
+            if (pointDetail == null || assistCandidates == null) {
+                return labels;
+            }
+            for (TourRecognitionAssistCandidate candidate : assistCandidates) {
+                if (!matchesManagementAssistCandidate(pointDetail, candidate)) {
+                    continue;
+                }
+                if (isUserCorrectionCandidate(candidate)) {
+                    addKeywordIfPresent(labels, "我的纠正");
+                }
+                if (isLearnedCandidate(candidate)) {
+                    addKeywordIfPresent(labels, "后台学习推荐");
+                }
+                if (candidate != null && candidate.getGlobalCorrectionCount() > 0) {
+                    addKeywordIfPresent(labels, "全局纠正参考");
+                }
+                if (candidate != null && !isBlank(candidate.getLocationName())) {
+                    addKeywordIfPresent(labels, candidate.getLocationName());
+                }
+            }
+            return labels;
+        }
+
+        private boolean matchesManagementAssistCandidate(
+                @Nullable AnitabiApiClient.PointDetail pointDetail,
+                @Nullable TourRecognitionAssistCandidate candidate
+        ) {
+            if (pointDetail == null || candidate == null) {
+                return false;
+            }
+            return matcher.score(candidate.getLocationName(), pointDetail.getName(), pointDetail.getOrigin()) > 0
+                    || matcher.score(candidate.getAddress(), pointDetail.getName(), pointDetail.getOrigin()) > 0;
+        }
+
+        private boolean isUserCorrectionCandidate(@Nullable TourRecognitionAssistCandidate candidate) {
+            return candidate != null && candidate.getUserCorrectionCount() > 0;
+        }
+
+        private boolean isLearnedCandidate(@Nullable TourRecognitionAssistCandidate candidate) {
+            return candidate != null && "learned".equalsIgnoreCase(chooseFirstNonBlank(candidate.getCandidateSource(), ""));
+        }
+
+        private void addMatchedTerms(List<String> target, AnitabiApiClient.PointDetail pointDetail, String keyword) {
+            if (target == null || pointDetail == null || isBlank(keyword)) {
+                return;
+            }
+            if (matcher.score(keyword, pointDetail.getName(), pointDetail.getOrigin()) > 0) {
+                addKeywordIfPresent(target, keyword);
             }
         }
-        return false;
-    }
 
-    private AnitabiApiClient.PointDetail createPointDetailFromManagementAssist(TourRecognitionAssistCandidate candidate) {
-        AnitabiApiClient.PointDetail pointDetail = new AnitabiApiClient.PointDetail();
-        pointDetail.setId(chooseFirstNonBlank(
-                candidate.getLocationId() != null ? "management-location-" + candidate.getLocationId() : null,
-                candidate.getLearnedCandidateId() != null ? "management-learned-" + candidate.getLearnedCandidateId() : null,
-                "management-assist"
-        ));
-        pointDetail.setName(candidate.getLocationName());
-        pointDetail.setOrigin(joinWithSeparator(limitStrings(Arrays.asList(
-                candidate.getAddress(),
-                candidate.getCity(),
-                candidate.getCountry(),
-                candidate.getRecommendReason()
-        ), 4), " / "));
-        pointDetail.setEp("");
-        return pointDetail;
-    }
+        private void addMatchedTerms(List<String> target, AnitabiApiClient.PointDetail pointDetail, List<String> keywords) {
+            if (target == null || pointDetail == null || keywords == null) {
+                return;
+            }
+            for (String keyword : keywords) {
+                if (target.size() >= 3) {
+                    return;
+                }
+                addMatchedTerms(target, pointDetail, keyword);
+            }
+        }
 
-    private String buildSpotCandidateReason(ParsedResult parsedResult, AnitabiApiClient.PointDetail pointDetail) {
-        List<String> matchedLocationTerms = new ArrayList<>();
-        List<String> matchedVisualTerms = new ArrayList<>();
-        List<String> learningLabels = buildManagementAssistSpotLabels(pointDetail);
-        if (parsedResult != null) {
-            addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.locationName);
-            addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.spotSearchKeywords);
-            addMatchedTerms(matchedVisualTerms, pointDetail, parsedResult.visualKeywords);
+        private List<String> collectSpotMatchKeywords(ParsedResult parsedResult) {
+            List<String> keywords = new ArrayList<>();
+            addKeywordIfPresent(keywords, correctedLocation);
+            if (parsedResult != null) {
+                addKeywordIfPresent(keywords, parsedResult.locationName);
+                addKeywordsIfPresent(keywords, parsedResult.visualKeywords);
+                addKeywordsIfPresent(keywords, parsedResult.spotSearchKeywords);
+            }
+            addKeywordsIfPresent(keywords, visualKeywords);
+            addKeywordsIfPresent(keywords, spotKeywords);
+            addManagementAssistKeywords(keywords);
+            return keywords;
         }
-        addMatchedTerms(matchedVisualTerms, pointDetail, currentVisualKeywords);
-        addMatchedTerms(matchedLocationTerms, pointDetail, currentSpotSearchKeywords);
 
-        List<String> lines = new ArrayList<>();
-        if (matchesManualCorrectedLocation(pointDetail)) {
-            lines.add("命中你的地点纠正：" + lastManualCorrectedLocationName);
+        private void addManagementAssistKeywords(List<String> keywords) {
+            if (keywords == null || assistCandidates == null) {
+                return;
+            }
+            for (TourRecognitionAssistCandidate candidate : assistCandidates) {
+                if (candidate == null) {
+                    continue;
+                }
+                addKeywordIfPresent(keywords, candidate.getLocationName());
+                addKeywordIfPresent(keywords, candidate.getAddress());
+            }
         }
-        if (!learningLabels.isEmpty()) {
-            lines.add("后台学习：" + joinWithSeparator(learningLabels, " / "));
-        }
-        if (!matchedLocationTerms.isEmpty()) {
-            lines.add("匹配原因：命中地点线索：" + joinWithSeparator(limitStrings(matchedLocationTerms, 3), " / "));
-        }
-        if (!matchedVisualTerms.isEmpty()) {
-            lines.add("命中视觉关键词：" + joinWithSeparator(limitStrings(matchedVisualTerms, 3), " / "));
-        } else if (parsedResult != null && parsedResult.visualKeywords != null && !parsedResult.visualKeywords.isEmpty()) {
-            lines.add("参考视觉关键词：" + joinWithSeparator(limitStrings(parsedResult.visualKeywords, 3), " / "));
-        }
-        lines.add("来源：Anitabi 点位 + AI 图片线索排序");
-        if (!isBlank(pointDetail.getImage())) {
-            lines.add("参考图：可用于人工核对");
-        }
-        return joinLines(lines);
-    }
-
-    private String buildSpotCandidateDisplayReason(
-            ParsedResult parsedResult,
-            AnitabiApiClient.PointDetail pointDetail
-    ) {
-        List<String> tags = new ArrayList<>();
-        if (matchesManualCorrectedLocation(pointDetail)) {
-            addKeywordIfPresent(tags, "命中你的地点纠正");
-        }
-        List<String> learningLabels = buildManagementAssistSpotLabels(pointDetail);
-        if (!learningLabels.isEmpty()) {
-            addKeywordIfPresent(tags, joinWithSeparator(limitStrings(learningLabels, 2), " / "));
-        }
-        List<String> matchedLocationTerms = new ArrayList<>();
-        List<String> matchedVisualTerms = new ArrayList<>();
-        if (parsedResult != null) {
-            addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.locationName);
-            addMatchedTerms(matchedLocationTerms, pointDetail, parsedResult.spotSearchKeywords);
-            addMatchedTerms(matchedVisualTerms, pointDetail, parsedResult.visualKeywords);
-        }
-        addMatchedTerms(matchedLocationTerms, pointDetail, currentSpotSearchKeywords);
-        addMatchedTerms(matchedVisualTerms, pointDetail, currentVisualKeywords);
-        if (!matchedLocationTerms.isEmpty()) {
-            addKeywordIfPresent(tags, "命中 AI 地点线索：" + joinWithSeparator(limitStrings(matchedLocationTerms, 2), " / "));
-        }
-        if (!matchedVisualTerms.isEmpty()) {
-            addKeywordIfPresent(tags, "命中视觉关键词：" + joinWithSeparator(limitStrings(matchedVisualTerms, 2), " / "));
-        }
-        if (isManagementAssistPoint(pointDetail)) {
-            addKeywordIfPresent(tags, "后台学习候选");
-        }
-        if (!isBlank(pointDetail != null ? pointDetail.getImage() : null)) {
-            addKeywordIfPresent(tags, "有参考图");
-        }
-        if (tags.isEmpty()) {
-            addKeywordIfPresent(tags, "待人工确认");
-        }
-        return "推荐依据：" + joinWithSeparator(limitStrings(tags, 4), " / ");
     }
 
     private String buildSpotCandidateDebugReason(SpotCandidate candidate) {
@@ -5921,104 +6170,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private boolean matchesManualCorrectedLocation(@Nullable AnitabiApiClient.PointDetail pointDetail) {
-        return pointDetail != null
-                && !isBlank(lastManualCorrectedLocationName)
-                && scoreLocationMatch(lastManualCorrectedLocationName, pointDetail.getName(), pointDetail.getOrigin()) > 0;
-    }
-
-    private int scoreManagementAssistMatch(@Nullable AnitabiApiClient.PointDetail pointDetail) {
-        if (pointDetail == null || currentManagementAssistCandidates == null || currentManagementAssistCandidates.isEmpty()) {
-            return 0;
-        }
-        int score = 0;
-        for (TourRecognitionAssistCandidate candidate : currentManagementAssistCandidates) {
-            if (!matchesManagementAssistCandidate(pointDetail, candidate)) {
-                continue;
-            }
-            int candidateScore = 12;
-            if (isUserCorrectionCandidate(candidate)) {
-                candidateScore += 40;
-            }
-            if (isLearnedCandidate(candidate)) {
-                candidateScore += 28;
-            }
-            if (candidate != null && candidate.getGlobalCorrectionCount() > 0) {
-                candidateScore += Math.min(candidate.getGlobalCorrectionCount() * 8, 32);
-            }
-            if (candidate != null && candidate.getUserConfirmedCount() > 0) {
-                candidateScore += Math.min(candidate.getUserConfirmedCount() * 10, 30);
-            }
-            score = Math.max(score, candidateScore);
-        }
-        return score;
-    }
-
-    private List<String> buildManagementAssistSpotLabels(@Nullable AnitabiApiClient.PointDetail pointDetail) {
-        List<String> labels = new ArrayList<>();
-        if (pointDetail == null || currentManagementAssistCandidates == null) {
-            return labels;
-        }
-        for (TourRecognitionAssistCandidate candidate : currentManagementAssistCandidates) {
-            if (!matchesManagementAssistCandidate(pointDetail, candidate)) {
-                continue;
-            }
-            if (isUserCorrectionCandidate(candidate)) {
-                addKeywordIfPresent(labels, "我的纠正");
-            }
-            if (isLearnedCandidate(candidate)) {
-                addKeywordIfPresent(labels, "后台学习推荐");
-            }
-            if (candidate != null && candidate.getGlobalCorrectionCount() > 0) {
-                addKeywordIfPresent(labels, "全局纠正参考");
-            }
-            if (candidate != null && !isBlank(candidate.getLocationName())) {
-                addKeywordIfPresent(labels, candidate.getLocationName());
-            }
-        }
-        return labels;
-    }
-
-    private boolean matchesManagementAssistCandidate(
-            @Nullable AnitabiApiClient.PointDetail pointDetail,
-            @Nullable TourRecognitionAssistCandidate candidate
-    ) {
-        if (pointDetail == null || candidate == null) {
-            return false;
-        }
-        return scoreLocationMatch(candidate.getLocationName(), pointDetail.getName(), pointDetail.getOrigin()) > 0
-                || scoreLocationMatch(candidate.getAddress(), pointDetail.getName(), pointDetail.getOrigin()) > 0;
-    }
-
-    private boolean isUserCorrectionCandidate(@Nullable TourRecognitionAssistCandidate candidate) {
-        return candidate != null && candidate.getUserCorrectionCount() > 0;
-    }
-
-    private boolean isLearnedCandidate(@Nullable TourRecognitionAssistCandidate candidate) {
-        return candidate != null && "learned".equalsIgnoreCase(chooseFirstNonBlank(candidate.getCandidateSource(), ""));
-    }
-
-    private void addMatchedTerms(List<String> target, AnitabiApiClient.PointDetail pointDetail, String keyword) {
-        if (target == null || pointDetail == null || isBlank(keyword)) {
-            return;
-        }
-        if (scoreLocationMatch(keyword, pointDetail.getName(), pointDetail.getOrigin()) > 0) {
-            addKeywordIfPresent(target, keyword);
-        }
-    }
-
-    private void addMatchedTerms(List<String> target, AnitabiApiClient.PointDetail pointDetail, List<String> keywords) {
-        if (target == null || pointDetail == null || keywords == null) {
-            return;
-        }
-        for (String keyword : keywords) {
-            if (target.size() >= 3) {
-                return;
-            }
-            addMatchedTerms(target, pointDetail, keyword);
-        }
-    }
-
     private List<String> limitStrings(List<String> values, int maxCount) {
         List<String> limited = new ArrayList<>();
         if (values == null || maxCount <= 0) {
@@ -6031,33 +6182,6 @@ public class MainActivity extends AppCompatActivity {
             addKeywordIfPresent(limited, value);
         }
         return limited;
-    }
-
-    private List<String> collectSpotMatchKeywords(ParsedResult parsedResult) {
-        List<String> keywords = new ArrayList<>();
-        addKeywordIfPresent(keywords, lastManualCorrectedLocationName);
-        if (parsedResult != null) {
-            addKeywordIfPresent(keywords, parsedResult.locationName);
-            addKeywordsIfPresent(keywords, parsedResult.visualKeywords);
-            addKeywordsIfPresent(keywords, parsedResult.spotSearchKeywords);
-        }
-        addKeywordsIfPresent(keywords, currentVisualKeywords);
-        addKeywordsIfPresent(keywords, currentSpotSearchKeywords);
-        addManagementAssistKeywords(keywords);
-        return keywords;
-    }
-
-    private void addManagementAssistKeywords(List<String> keywords) {
-        if (keywords == null || currentManagementAssistCandidates == null) {
-            return;
-        }
-        for (TourRecognitionAssistCandidate candidate : currentManagementAssistCandidates) {
-            if (candidate == null) {
-                continue;
-            }
-            addKeywordIfPresent(keywords, candidate.getLocationName());
-            addKeywordIfPresent(keywords, candidate.getAddress());
-        }
     }
 
     private void addKeywordsIfPresent(List<String> target, @Nullable List<String> values) {
@@ -8130,7 +8254,7 @@ public class MainActivity extends AppCompatActivity {
             btnNextOption.setText("收起候选");
         } else if (canRevealSpotCandidates) {
             btnNextOption.setText(currentSpotCandidateCount > 0
-                    ? "查看其他候选(" + Math.min(currentSpotCandidateCount, 8) + ")"
+                    ? "查看其他候选(" + Math.min(currentSpotCandidateCount, MAX_VISIBLE_SPOT_CANDIDATES) + ")"
                     : "查看其他候选");
         } else if (hasNextCandidate) {
             btnNextOption.setText("换一个作品候选");
@@ -8389,32 +8513,21 @@ public class MainActivity extends AppCompatActivity {
         tourInfoApiClient.getRecognitionAssist(keyword, getCurrentManagementAppUserId(), getCurrentManagementAuthToken(), new TourInfoApiClient.ApiCallback<TourRecognitionAssistResponse>() {
             @Override
             public void onSuccess(TourRecognitionAssistResponse data) {
-                if (isStaleSearch(searchGeneration) || data == null || data.getItems() == null || data.getItems().isEmpty()) {
-                    return;
-                }
-                currentManagementAssistCandidates = new ArrayList<>(data.getItems());
-                TourRecognitionAssistCandidate candidate = data.getItems().get(0);
-                Log.d(DEBUG_TAG, "management assist candidates count=" + currentManagementAssistCandidates.size()
-                        + ", firstLocation=" + candidate.getLocationName()
-                        + ", userCorrections=" + candidate.getUserCorrectionCount()
-                        + ", globalCorrections=" + candidate.getGlobalCorrectionCount());
-                String supplement = buildManagementAssistSupplement(candidate);
-                requestManagementLocationDetail(candidate, searchGeneration);
-                if (isBlank(supplement)) {
-                    runSafelyOnUiThread(() -> {
-                        if (!isStaleSearch(searchGeneration)) {
-                            showCorrectionLearningFeedback(false);
-                            refreshSpotCandidateListWithManagementAssist(searchGeneration);
-                        }
-                    });
-                    return;
-                }
                 runSafelyOnUiThread(() -> {
-                    if (isStaleSearch(searchGeneration)) {
+                    if (isStaleSearch(searchGeneration) || data == null
+                            || data.getItems() == null || data.getItems().isEmpty()) {
                         return;
                     }
+                    currentManagementAssistCandidates = new ArrayList<>(data.getItems());
+                    TourRecognitionAssistCandidate candidate = currentManagementAssistCandidates.get(0);
+                    if (candidate != null) {
+                        String supplement = buildManagementAssistSupplement(candidate);
+                        requestManagementLocationDetail(candidate, searchGeneration);
+                        if (!isBlank(supplement)) {
+                            addManagementSupplementSection(supplement);
+                        }
+                    }
                     showCorrectionLearningFeedback(false);
-                    addManagementSupplementSection(supplement);
                     refreshSpotCandidateListWithManagementAssist(searchGeneration);
                 });
             }
@@ -9468,6 +9581,7 @@ public class MainActivity extends AppCompatActivity {
 
     private int beginNewSearchGeneration() {
         activeSearchGeneration++;
+        clearSpotCandidateContext();
         resetCurrentUsageCounters();
         clearConfirmedPilgrimageSelection();
         return activeSearchGeneration;
@@ -9683,26 +9797,24 @@ public class MainActivity extends AppCompatActivity {
         return joinLines(lines);
     }
 
+    @Nullable
     private AnitabiApiClient.PointDetail chooseBestPointDetail(
-            List<AnitabiApiClient.PointDetail> pointDetails,
-            String expectedLocation
+            List<AnitabiApiClient.PointDetail> pointDetails, String expectedLocation
     ) {
-        if (pointDetails == null || pointDetails.isEmpty()) {
-            throw new IllegalArgumentException("pointDetails 不能为空");
-        }
-        if (isBlank(expectedLocation)) {
-            return pointDetails.get(0);
-        }
-        AnitabiApiClient.PointDetail bestPoint = pointDetails.get(0);
-        int bestScore = scoreLocationMatch(expectedLocation, bestPoint.getName(), bestPoint.getOrigin());
-        for (AnitabiApiClient.PointDetail pointDetail : pointDetails) {
-            if (pointDetail == null) {
+        PointLocationMatcher matcher = new PointLocationMatcher();
+        AnitabiApiClient.PointDetail bestPoint = null;
+        int bestScore = -1;
+        for (AnitabiApiClient.PointDetail point : pointDetails) {
+            if (Thread.currentThread().isInterrupted()) {
+                return null;
+            }
+            if (point == null) {
                 continue;
             }
-            int score = scoreLocationMatch(expectedLocation, pointDetail.getName(), pointDetail.getOrigin());
+            int score = matcher.score(expectedLocation, point.getName(), point.getOrigin());
             if (score > bestScore) {
                 bestScore = score;
-                bestPoint = pointDetail;
+                bestPoint = point;
             }
         }
         return bestPoint;
@@ -9719,12 +9831,13 @@ public class MainActivity extends AppCompatActivity {
             return litePoints.get(0);
         }
         AnitabiApiClient.LitePoint bestPoint = litePoints.get(0);
-        int bestScore = scoreLocationMatch(expectedLocation, bestPoint.getCn(), bestPoint.getName());
+        PointLocationMatcher matcher = new PointLocationMatcher();
+        int bestScore = matcher.score(expectedLocation, bestPoint.getCn(), bestPoint.getName());
         for (AnitabiApiClient.LitePoint litePoint : litePoints) {
             if (litePoint == null) {
                 continue;
             }
-            int score = scoreLocationMatch(expectedLocation, litePoint.getCn(), litePoint.getName());
+            int score = matcher.score(expectedLocation, litePoint.getCn(), litePoint.getName());
             if (score > bestScore) {
                 bestScore = score;
                 bestPoint = litePoint;
@@ -9733,120 +9846,140 @@ public class MainActivity extends AppCompatActivity {
         return bestPoint;
     }
 
-    private int scoreLocationMatch(String expectedLocation, String... candidates) {
-        String normalizedExpected = normalizeLocationForMatch(expectedLocation);
-        if (isBlank(normalizedExpected)) {
-            return 0;
-        }
-        List<String> expandedExpected = expandSameLocationTerms(normalizedExpected);
-        int bestScore = 0;
-        for (String candidate : candidates) {
-            String normalizedCandidate = normalizeLocationForMatch(candidate);
-            if (isBlank(normalizedCandidate)) {
-                continue;
-            }
-            for (String expectedTerm : expandedExpected) {
-                int score = 0;
-                if (expectedTerm.equals(normalizedCandidate)) {
-                    score += 100;
-                }
-                if (expectedTerm.length() >= 2 && normalizedCandidate.length() >= 2
-                        && (expectedTerm.contains(normalizedCandidate) || normalizedCandidate.contains(expectedTerm))) {
-                    score += 55;
-                }
-                score += countSharedCharacters(expectedTerm, normalizedCandidate) * 2;
-                if (score > bestScore) {
-                    bestScore = score;
-                }
-            }
-        }
-        return bestScore;
-    }
+    private static final class PointLocationMatcher {
+        private static final Pattern LOCATION_PUNCTUATION = Pattern.compile("[\\s\\p{Punct}【】「」『』（）()·・、，。:：-]");
+        private static final String[][] NORMALIZED_ALIASES = normalizedAliases();
+        private final Map<String, String> normalizedValues = new LinkedHashMap<>();
+        private final Map<String, List<String>> expectedTerms = new LinkedHashMap<>();
 
-    private List<String> expandSameLocationTerms(String normalizedLocation) {
-        List<String> terms = new ArrayList<>();
-        terms.add(normalizedLocation);
-        String[][] aliasGroups = new String[][] {
-                {"東京国際展示場", "国際展示場", "tokyobigsight", "bigsight", "東京ビッグサイト", "ビッグサイト", "会議棟", "西展示棟", "東展示棟", "有明"},
-                {"divercity", "台場購物廣場", "台場购物广场", "独角兽高达", "ユニコーンガンダム", "gundam", "ダイバーシティ", "フェスティバル広場", "お台場", "台場"},
-                {"彩虹大橋", "rainbowbridge", "レインボーブリッジ", "レインボープロムナード", "お台場海浜公園", "自由の女神像"},
-                {"台場", "odaiba", "お台場", "デックス", "アクアシティ", "潮風公園", "ヴィーナスフォート", "有明"},
-                {"秋葉原", "akihabara", "神田明神", "ラジオ会館", "udx"},
-                {"渋谷", "shibuya", "スクランブル", "ハチ公", "センター街"},
-                {"新宿", "shinjuku", "歌舞伎町", "都庁", "須賀神社"},
-                {"鎌倉", "kamakura", "江ノ島", "江の島", "enoshima", "鎌倉高校前", "七里ヶ浜"},
-                {"晴空塔", "skytree", "スカイツリー", "押上", "ソラマチ"},
-                {"東京塔", "tokyotower", "東京タワー", "芝公園"},
-                {"浅草", "asakusa", "雷門", "仲見世"},
-                {"下北沢", "shimokitazawa", "shelter", "スターリー"},
-                {"宇治", "uji", "宇治橋", "大吉山", "平等院"},
-                {"沼津", "numazu", "内浦", "三津", "淡島"},
-                {"大洗", "oarai", "磯前神社", "まいわい市場"}
-        };
-        for (String[] group : aliasGroups) {
-            boolean matched = false;
-            for (String alias : group) {
-                String normalizedAlias = normalizeLocationForMatch(alias);
-                if (normalizedAlias.length() >= 2 && normalizedLocation.contains(normalizedAlias)) {
-                    matched = true;
-                    break;
+        private static String[][] normalizedAliases() {
+            String[][] source = {
+                    {"東京国際展示場", "国際展示場", "tokyobigsight", "bigsight", "東京ビッグサイト", "ビッグサイト", "会議棟", "西展示棟", "東展示棟", "有明"},
+                    {"divercity", "台場購物廣場", "台場购物广场", "独角兽高达", "ユニコーンガンダム", "gundam", "ダイバーシティ", "フェスティバル広場", "お台場", "台場"},
+                    {"彩虹大橋", "rainbowbridge", "レインボーブリッジ", "レインボープロムナード", "お台場海浜公園", "自由の女神像"},
+                    {"台場", "odaiba", "お台場", "デックス", "アクアシティ", "潮風公園", "ヴィーナスフォート", "有明"},
+                    {"秋葉原", "akihabara", "神田明神", "ラジオ会館", "udx"},
+                    {"渋谷", "shibuya", "スクランブル", "ハチ公", "センター街"},
+                    {"新宿", "shinjuku", "歌舞伎町", "都庁", "須賀神社"},
+                    {"鎌倉", "kamakura", "江ノ島", "江の島", "enoshima", "鎌倉高校前", "七里ヶ浜"},
+                    {"晴空塔", "skytree", "スカイツリー", "押上", "ソラマチ"},
+                    {"東京塔", "tokyotower", "東京タワー", "芝公園"},
+                    {"浅草", "asakusa", "雷門", "仲見世"},
+                    {"下北沢", "shimokitazawa", "shelter", "スターリー"},
+                    {"宇治", "uji", "宇治橋", "大吉山", "平等院"},
+                    {"沼津", "numazu", "内浦", "三津", "淡島"},
+                    {"大洗", "oarai", "磯前神社", "まいわい市場"}
+            };
+            for (String[] group : source) {
+                for (int i = 0; i < group.length; i++) {
+                    group[i] = normalizeText(group[i]);
                 }
             }
-            if (matched) {
-                for (String alias : group) {
-                    String normalizedAlias = normalizeLocationForMatch(alias);
-                    if (!isBlank(normalizedAlias) && !terms.contains(normalizedAlias)) {
-                        terms.add(normalizedAlias);
+            return source;
+        }
+
+        int score(String expectedLocation, String... candidates) {
+            List<String> expandedExpected = expectedTerms.computeIfAbsent(expectedLocation, this::expandSameLocationTerms);
+            if (expandedExpected.isEmpty()) {
+                return 0;
+            }
+            int bestScore = 0;
+            for (String candidate : candidates) {
+                String normalizedCandidate = normalize(candidate);
+                if (normalizedCandidate.isEmpty()) {
+                    continue;
+                }
+                for (String expectedTerm : expandedExpected) {
+                    int score = 0;
+                    if (expectedTerm.equals(normalizedCandidate)) {
+                        score += 100;
+                    }
+                    if (expectedTerm.length() >= 2 && normalizedCandidate.length() >= 2
+                            && (expectedTerm.contains(normalizedCandidate) || normalizedCandidate.contains(expectedTerm))) {
+                        score += 55;
+                    }
+                    score += countSharedCharacters(expectedTerm, normalizedCandidate) * 2;
+                    if (score > bestScore) {
+                        bestScore = score;
                     }
                 }
             }
+            return bestScore;
         }
-        return terms;
-    }
 
-    private String normalizeLocationForMatch(String value) {
-        if (isBlank(value)) {
-            return "";
-        }
-        return value
-                .replace('东', '東')
-                .replace('广', '広')
-                .replace('场', '場')
-                .replace('馆', '館')
-                .replace('站', '駅')
-                .replace('桥', '橋')
-                .replace('滨', '浜')
-                .replace('园', '園')
-                .replace('栋', '棟')
-                .replace('议', '議')
-                .replace('涩', '渋')
-                .replace('泽', '沢')
-                .replace('镰', '鎌')
-                .replace('仓', '倉')
-                .replace('岛', '島')
-                .replace('叶', '葉')
-                .replace('铁', '鉄')
-                .replace('线', '線')
-                .replace('门', '門')
-                .replace('际', '際')
-                .replace('阶', '階')
-                .replace('国', '国')
-                .replace('國', '国')
-                .replace('學', '学')
-                .replace('會', '会')
-                .replaceAll("[\\s\\p{Punct}【】「」『』（）()·・、，。:：-]", "")
-                .toLowerCase(Locale.ROOT);
-    }
-
-    private int countSharedCharacters(String left, String right) {
-        int shared = 0;
-        for (int i = 0; i < left.length(); i++) {
-            char current = left.charAt(i);
-            if (right.indexOf(current) >= 0) {
-                shared++;
+        private List<String> expandSameLocationTerms(String value) {
+            String normalizedLocation = normalize(value);
+            if (normalizedLocation.isEmpty()) {
+                return Collections.emptyList();
             }
+            List<String> terms = new ArrayList<>();
+            terms.add(normalizedLocation);
+            for (String[] group : NORMALIZED_ALIASES) {
+                boolean matched = false;
+                for (String normalizedAlias : group) {
+                    if (normalizedAlias.length() >= 2 && normalizedLocation.contains(normalizedAlias)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched) {
+                    for (String normalizedAlias : group) {
+                        if (!normalizedAlias.isEmpty() && !terms.contains(normalizedAlias)) {
+                            terms.add(normalizedAlias);
+                        }
+                    }
+                }
+            }
+            return terms;
         }
-        return shared;
+
+        private String normalize(String value) {
+            return normalizedValues.computeIfAbsent(value, PointLocationMatcher::normalizeText);
+        }
+
+        private static String normalizeText(String value) {
+            if (value == null || value.trim().isEmpty()) {
+                return "";
+            }
+            String converted = value
+                    .replace('东', '東')
+                    .replace('广', '広')
+                    .replace('场', '場')
+                    .replace('馆', '館')
+                    .replace('站', '駅')
+                    .replace('桥', '橋')
+                    .replace('滨', '浜')
+                    .replace('园', '園')
+                    .replace('栋', '棟')
+                    .replace('议', '議')
+                    .replace('涩', '渋')
+                    .replace('泽', '沢')
+                    .replace('镰', '鎌')
+                    .replace('仓', '倉')
+                    .replace('岛', '島')
+                    .replace('叶', '葉')
+                    .replace('铁', '鉄')
+                    .replace('线', '線')
+                    .replace('门', '門')
+                    .replace('际', '際')
+                    .replace('阶', '階')
+                    .replace('国', '国')
+                    .replace('國', '国')
+                    .replace('學', '学')
+                    .replace('會', '会');
+            return LOCATION_PUNCTUATION.matcher(converted).replaceAll("").toLowerCase(Locale.ROOT);
+        }
+
+        private int countSharedCharacters(String left, String right) {
+            int shared = 0;
+            for (int i = 0; i < left.length(); i++) {
+                char current = left.charAt(i);
+                if (right.indexOf(current) >= 0) {
+                    shared++;
+                }
+            }
+            return shared;
+        }
     }
 
     private String joinLines(List<String> lines) {
