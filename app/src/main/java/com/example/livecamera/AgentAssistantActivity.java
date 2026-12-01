@@ -1,5 +1,6 @@
 package com.example.livecamera;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
@@ -8,19 +9,23 @@ import android.view.View;
 import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
+import androidx.core.view.GravityCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 
 /**
  * Unified full-screen host for both:
  * 1) 「巡礼助手」 (Pilgrimage Navigator for all APP users)
  * 2) 「我的 PA」 (Personal Agent Stage C read-only bridge for paired desktop PA users)
  *
- * Shares the secondary glass header and AppThemeStyler 5-theme palette system.
+ * Hosts the Codex-inspired left DrawerLayout sidebar for projects, session history, and tools,
+ * sharing the secondary glass header and AppThemeStyler 5-theme palette system.
  */
 public class AgentAssistantActivity extends AppCompatActivity {
 
@@ -29,6 +34,8 @@ public class AgentAssistantActivity extends AppCompatActivity {
     public static final String TAB_PILGRIM = "pilgrim";
     public static final String TAB_MY_PA = "my_pa";
 
+    @Nullable private DrawerLayout drawerLayout;
+    @Nullable private View layoutSidebar;
     private View layoutHeader;
     private View layoutComposer;
     private View layoutPilgrimWorkspace;
@@ -37,11 +44,15 @@ public class AgentAssistantActivity extends AppCompatActivity {
     private TextView tabModeMyPa;
     @Nullable private TextView tvHeaderBadge;
     @Nullable private AgentAssistantController controller;
+    @Nullable private AgentSidebarController sidebarController;
     @Nullable private MyPaWorkspaceController myPaController;
+    @Nullable private OnBackPressedCallback drawerBackCallback;
 
     private String activeTab = TAB_PILGRIM;
     private int pendingProposalsCount = 0;
     private String lastMyPaBadge = "待配对";
+    private int lastSysTop = 0;
+    private int lastSysBottom = 0;
 
     public static void launch(
             @NonNull Context context,
@@ -73,6 +84,8 @@ public class AgentAssistantActivity extends AppCompatActivity {
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_agent_assistant);
 
+        drawerLayout = findViewById(R.id.drawerAgentAssistant);
+        layoutSidebar = findViewById(R.id.layoutAgentSidebar);
         View root = findViewById(R.id.mainAgentAssistant);
         layoutHeader = findViewById(R.id.layoutAgentHeader);
         layoutComposer = findViewById(R.id.layoutAgentComposer);
@@ -90,6 +103,63 @@ public class AgentAssistantActivity extends AppCompatActivity {
                 "圣地考据 · 路线编排 · 手帐领航",
                 null
         );
+        reserveHeaderActionClearance();
+
+        drawerBackCallback = new OnBackPressedCallback(false) {
+            @Override
+            public void handleOnBackPressed() {
+                if (drawerLayout != null && (drawerLayout.isDrawerOpen(GravityCompat.START)
+                        || drawerLayout.isDrawerVisible(GravityCompat.START))) {
+                    closeDrawer();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, drawerBackCallback);
+
+        if (drawerLayout != null) {
+            drawerLayout.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+                @Override
+                public void onDrawerSlide(@NonNull View drawerView, float slideOffset) {
+                    if (drawerBackCallback != null && slideOffset > 0f) {
+                        drawerBackCallback.setEnabled(true);
+                    }
+                }
+
+                @Override
+                public void onDrawerOpened(@NonNull View drawerView) {
+                    if (drawerBackCallback != null) {
+                        drawerBackCallback.setEnabled(true);
+                    }
+                    refreshSidebar();
+                }
+
+                @Override
+                public void onDrawerClosed(@NonNull View drawerView) {
+                    if (drawerBackCallback != null) {
+                        drawerBackCallback.setEnabled(false);
+                    }
+                }
+
+                @Override
+                public void onDrawerStateChanged(int newState) {
+                    if (newState == DrawerLayout.STATE_IDLE && drawerBackCallback != null && drawerLayout != null) {
+                        drawerBackCallback.setEnabled(drawerLayout.isDrawerOpen(GravityCompat.START));
+                    }
+                }
+            });
+        }
+
+        View btnSidebar = findViewById(R.id.btnAgentSidebar);
+        if (btnSidebar != null) {
+            UiMotionHelper.attachSpringPress(btnSidebar);
+            btnSidebar.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                openDrawer();
+            });
+        }
 
         View btnTopSettings = findViewById(R.id.btnAgentTopSettings);
         if (btnTopSettings != null) {
@@ -112,8 +182,6 @@ public class AgentAssistantActivity extends AppCompatActivity {
                 selectTab(TAB_MY_PA);
             });
         }
-
-        applyWindowInsets(root);
 
         String ctxJson = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_CONTEXT_JSON);
         TourAgentModels.AgentContextSnapshot ctx = TourAgentModels.AgentContextSnapshot.fromJsonString(ctxJson);
@@ -140,8 +208,102 @@ public class AgentAssistantActivity extends AppCompatActivity {
                     public void onRequestClose() {
                         finish();
                     }
+
+                    @Override
+                    public void onSidebarStateChanged() {
+                        refreshSidebar();
+                    }
                 }
         );
+
+        if (layoutSidebar != null) {
+            sidebarController = new AgentSidebarController(
+                    this,
+                    layoutSidebar,
+                    controller.getSessionStore(),
+                    new TourAuthSession(this),
+                    new AgentSidebarController.SidebarCallbacks() {
+                        @Override
+                        public void onNewChat(@NonNull String projectId) {
+                            selectTab(TAB_PILGRIM);
+                            if (controller != null) {
+                                controller.startNewChatFromSidebar(projectId);
+                            }
+                            closeDrawer();
+                        }
+
+                        @Override
+                        public void onSelectSession(@NonNull AgentSessionStore.SavedSession session) {
+                            selectTab(TAB_PILGRIM);
+                            if (controller != null) {
+                                controller.restoreSessionFromSidebar(session);
+                            }
+                            closeDrawer();
+                        }
+
+                        @Override
+                        public void onActiveSessionMutated(@Nullable AgentSessionStore.SavedSession updatedOrNull) {
+                            if (controller != null) {
+                                controller.handleActiveSessionMutatedFromSidebar(updatedOrNull);
+                            }
+                            refreshSidebar();
+                        }
+
+                        @Override
+                        public void onOpenWorkCandidates() {
+                            closeDrawer();
+                            selectTab(TAB_PILGRIM);
+                            if (controller != null) {
+                                controller.openWorkCandidatesSheet();
+                            }
+                        }
+
+                        @Override
+                        public void onOpenLayeredGuide() {
+                            closeDrawer();
+                            selectTab(TAB_PILGRIM);
+                            if (controller != null) {
+                                controller.openLayeredGuideSheet();
+                            }
+                        }
+
+                        @Override
+                        public void onOpenRouteDrafts() {
+                            closeDrawer();
+                            selectTab(TAB_PILGRIM);
+                            if (controller != null) {
+                                controller.openRouteDraftsSheet();
+                            }
+                        }
+
+                        @Override
+                        public void onOpenInTripAlerts() {
+                            closeDrawer();
+                            selectTab(TAB_PILGRIM);
+                            if (controller != null) {
+                                controller.openInTripAlertsSheet();
+                            }
+                        }
+
+                        @Override
+                        public void onSwitchToMyPa() {
+                            closeDrawer();
+                            selectTab(TAB_MY_PA);
+                        }
+
+                        @Override
+                        public void onOpenSettings() {
+                            closeDrawer();
+                            startActivity(new Intent(AgentAssistantActivity.this, AgentSettingsActivity.class));
+                        }
+
+                        @Override
+                        public void onRequestCloseDrawer() {
+                            closeDrawer();
+                        }
+                    }
+            );
+        }
 
         myPaController = new MyPaWorkspaceController(
                 this,
@@ -162,10 +324,82 @@ public class AgentAssistantActivity extends AppCompatActivity {
                 }
         );
 
+        View insetsTarget = drawerLayout != null ? drawerLayout : root;
+        applyWindowInsets(insetsTarget);
+
         String requestedTab = getIntent() == null ? TAB_PILGRIM : getIntent().getStringExtra(EXTRA_INITIAL_TAB);
         selectTab(TAB_MY_PA.equals(requestedTab) ? TAB_MY_PA : TAB_PILGRIM);
+        refreshSidebar();
 
-        ViewCompat.requestApplyInsets(root);
+        ViewCompat.requestApplyInsets(insetsTarget);
+    }
+
+    private void reserveHeaderActionClearance() {
+        int endReservePx = Math.round(88f * getResources().getDisplayMetrics().density);
+        View titleView = layoutHeader.findViewById(R.id.tvSecondaryHeaderTitle);
+        if (titleView != null) {
+            titleView.setPaddingRelative(
+                    titleView.getPaddingStart(),
+                    titleView.getPaddingTop(),
+                    endReservePx,
+                    titleView.getPaddingBottom()
+            );
+        }
+        View subView = layoutHeader.findViewById(R.id.tvSecondaryHeaderSubtitle);
+        if (subView != null) {
+            subView.setPaddingRelative(
+                    subView.getPaddingStart(),
+                    subView.getPaddingTop(),
+                    endReservePx,
+                    subView.getPaddingBottom()
+            );
+        }
+    }
+
+    public void openDrawer() {
+        refreshSidebar();
+        if (drawerLayout == null) {
+            return;
+        }
+        if (drawerBackCallback != null) {
+            drawerBackCallback.setEnabled(true);
+        }
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            drawerLayout.openDrawer(GravityCompat.START, false);
+        } else {
+            drawerLayout.openDrawer(GravityCompat.START);
+        }
+    }
+
+    public void closeDrawer() {
+        if (drawerLayout == null) {
+            return;
+        }
+        if (!drawerLayout.isDrawerOpen(GravityCompat.START)
+                && !drawerLayout.isDrawerVisible(GravityCompat.START)) {
+            if (drawerBackCallback != null) {
+                drawerBackCallback.setEnabled(false);
+            }
+            return;
+        }
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            drawerLayout.closeDrawer(GravityCompat.START, false);
+            if (drawerBackCallback != null) {
+                drawerBackCallback.setEnabled(false);
+            }
+        } else {
+            drawerLayout.closeDrawer(GravityCompat.START);
+        }
+    }
+
+    public void refreshSidebar() {
+        if (sidebarController == null || controller == null) {
+            return;
+        }
+        sidebarController.refresh(
+                controller.getActiveSessionId(),
+                controller.buildSidebarToolBadges()
+        );
     }
 
     public void selectTab(@NonNull String tab) {
@@ -186,6 +420,7 @@ public class AgentAssistantActivity extends AppCompatActivity {
                 showMyPa ? "本人桌面 Personal Agent · 进度与交付" : "圣地考据 · 路线编排 · 手帐领航",
                 null
         );
+        reserveHeaderActionClearance();
         if (tvHeaderBadge != null) {
             if (showMyPa) {
                 tvHeaderBadge.setText(lastMyPaBadge);
@@ -245,6 +480,10 @@ public class AgentAssistantActivity extends AppCompatActivity {
         if (myPaController != null) {
             myPaController.onResume();
         }
+        if (sidebarController != null) {
+            sidebarController.applyThemeAndInsets(lastSysTop, lastSysBottom);
+        }
+        refreshSidebar();
     }
 
     @Override
@@ -257,6 +496,7 @@ public class AgentAssistantActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        sidebarController = null;
         if (myPaController != null) {
             myPaController.destroy();
             myPaController = null;
@@ -289,6 +529,8 @@ public class AgentAssistantActivity extends AppCompatActivity {
             Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
             int bottom = Math.max(sys.bottom, ime.bottom);
+            lastSysTop = sys.top;
+            lastSysBottom = sys.bottom;
 
             layoutHeader.setPaddingRelative(
                     headerStart + sys.left,
@@ -309,6 +551,9 @@ public class AgentAssistantActivity extends AppCompatActivity {
                         myPaEnd + sys.right,
                         myPaBottom + bottom
                 );
+            }
+            if (sidebarController != null) {
+                sidebarController.applyThemeAndInsets(sys.top, sys.bottom);
             }
             return insets;
         });

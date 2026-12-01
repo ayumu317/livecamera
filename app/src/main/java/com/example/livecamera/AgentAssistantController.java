@@ -57,6 +57,9 @@ public final class AgentAssistantController {
         void onOpenTravelPlans();
 
         void onRequestClose();
+
+        default void onSidebarStateChanged() {
+        }
     }
 
     private final AppCompatActivity activity;
@@ -92,14 +95,8 @@ public final class AgentAssistantController {
     private final View layoutContextBar;
     private final TextView tvContextText;
     private final View btnClearContext;
-    @Nullable private final HorizontalScrollView layoutPilgrimV01Strip;
-    @Nullable private final TextView btnPilgrimHistory;
-    @Nullable private final TextView btnPilgrimNewChat;
     @Nullable private final TextView tvPilgrimVisionFallbackBadge;
-    @Nullable private final TextView btnPilgrimWorkCandidates;
-    @Nullable private final TextView btnPilgrimLayeredGuide;
-    @Nullable private final TextView btnPilgrimRouteDrafts;
-    @Nullable private final TextView btnPilgrimInTripMode;
+    @Nullable private Runnable onSidebarStateChanged;
     @Nullable private final TextView tvBridgeChip;
     @Nullable private final View layoutContextStats;
     @Nullable private final ContextRingView viewContextRing;
@@ -158,14 +155,7 @@ public final class AgentAssistantController {
         this.layoutContextBar = workspaceRoot.findViewById(R.id.layoutAgentContextBar);
         this.tvContextText = workspaceRoot.findViewById(R.id.tvAgentContextText);
         this.btnClearContext = workspaceRoot.findViewById(R.id.btnAgentClearContext);
-        this.layoutPilgrimV01Strip = workspaceRoot.findViewById(R.id.layoutPilgrimV01Strip);
-        this.btnPilgrimHistory = workspaceRoot.findViewById(R.id.btnPilgrimHistory);
-        this.btnPilgrimNewChat = workspaceRoot.findViewById(R.id.btnPilgrimNewChat);
         this.tvPilgrimVisionFallbackBadge = workspaceRoot.findViewById(R.id.tvPilgrimVisionFallbackBadge);
-        this.btnPilgrimWorkCandidates = workspaceRoot.findViewById(R.id.btnPilgrimWorkCandidates);
-        this.btnPilgrimLayeredGuide = workspaceRoot.findViewById(R.id.btnPilgrimLayeredGuide);
-        this.btnPilgrimRouteDrafts = workspaceRoot.findViewById(R.id.btnPilgrimRouteDrafts);
-        this.btnPilgrimInTripMode = workspaceRoot.findViewById(R.id.btnPilgrimInTripMode);
         this.tvBridgeChip = workspaceRoot.findViewById(R.id.tvAgentBridgeChip);
         this.layoutContextStats = workspaceRoot.findViewById(R.id.layoutAgentContextStats);
         this.viewContextRing = workspaceRoot.findViewById(R.id.viewAgentContextRing);
@@ -216,6 +206,28 @@ public final class AgentAssistantController {
         return currentContext;
     }
 
+    public void setOnSidebarStateChanged(@Nullable Runnable listener) {
+        this.onSidebarStateChanged = listener;
+    }
+
+    @Nullable
+    public String getActiveSessionId() {
+        return sessionId == null || sessionId.trim().isEmpty() ? null : sessionId;
+    }
+
+    @NonNull
+    public AgentSessionStore getSessionStore() {
+        return sessionStore;
+    }
+
+    private void notifySidebarStateChanged() {
+        if (destroyed) return;
+        hostCallbacks.onSidebarStateChanged();
+        if (onSidebarStateChanged != null) {
+            onSidebarStateChanged.run();
+        }
+    }
+
     public void destroy() {
         destroyed = true;
         apiClient.cancelAll();
@@ -237,77 +249,15 @@ public final class AgentAssistantController {
             });
         }
 
-        if (btnPilgrimHistory != null) {
-            UiMotionHelper.attachSpringPress(btnPilgrimHistory);
-            btnPilgrimHistory.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                hideReasoningPopover();
-                hideContextPopover();
-                openSessionHistorySheet();
-            });
-        }
-        if (btnPilgrimNewChat != null) {
-            UiMotionHelper.attachSpringPress(btnPilgrimNewChat);
-            btnPilgrimNewChat.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                hideReasoningPopover();
-                hideContextPopover();
-                startFreshConversation(currentProjectId);
-            });
-        }
-
         if (tvPilgrimVisionFallbackBadge != null) {
             UiMotionHelper.attachSpringPress(tvPilgrimVisionFallbackBadge);
             tvPilgrimVisionFallbackBadge.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
-                String note;
-                if (currentContext.visionFallbackUsed) {
-                    String reason = currentContext.visionFallbackReason.trim();
-                    note = reason.isEmpty()
-                            ? "主识图通道繁忙，本次已自动切换至备用识图模型"
-                            : "本次已切换备用识图模型（" + reason + "）";
-                } else if (!currentContext.visionModelLabel.isEmpty()) {
-                    note = "本次画面识别由「" + currentContext.visionModelLabel + "」完成";
-                } else {
-                    note = "当前使用默认识图通道";
-                }
+                String reason = currentContext.visionFallbackReason.trim();
+                String note = reason.isEmpty()
+                        ? "主识图通道繁忙，本次已自动切换至备用识图模型"
+                        : "本次已切换备用识图模型（" + reason + "）";
                 Toast.makeText(activity, note, Toast.LENGTH_SHORT).show();
-            });
-        }
-        if (btnPilgrimWorkCandidates != null) {
-            UiMotionHelper.attachSpringPress(btnPilgrimWorkCandidates);
-            btnPilgrimWorkCandidates.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                hideReasoningPopover();
-                hideContextPopover();
-                openWorkCandidatesSheet();
-            });
-        }
-        if (btnPilgrimLayeredGuide != null) {
-            UiMotionHelper.attachSpringPress(btnPilgrimLayeredGuide);
-            btnPilgrimLayeredGuide.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                hideReasoningPopover();
-                hideContextPopover();
-                openLayeredGuideSheet();
-            });
-        }
-        if (btnPilgrimRouteDrafts != null) {
-            UiMotionHelper.attachSpringPress(btnPilgrimRouteDrafts);
-            btnPilgrimRouteDrafts.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                hideReasoningPopover();
-                hideContextPopover();
-                openRouteDraftsSheet();
-            });
-        }
-        if (btnPilgrimInTripMode != null) {
-            UiMotionHelper.attachSpringPress(btnPilgrimInTripMode);
-            btnPilgrimInTripMode.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                hideReasoningPopover();
-                hideContextPopover();
-                openInTripModeSheet();
             });
         }
 
@@ -1094,130 +1044,96 @@ public final class AgentAssistantController {
     }
 
     public void refreshPilgrimV01Strip() {
-        if (destroyed || layoutPilgrimV01Strip == null) return;
-        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        String appUserId = authSession.getCurrentAppUserId();
-
-        // 0. Session history & custom project chip + New chat chip
-        if (btnPilgrimHistory != null) {
-            AgentSessionStore.AgentProject activeProject = currentProjectId.isEmpty()
-                    ? null
-                    : sessionStore.findProject(appUserId, currentProjectId);
-            if (activeProject != null) {
-                btnPilgrimHistory.setText("历史 · " + activeProject.name);
-                styleStripChipSoftPrimary(btnPilgrimHistory, palette);
-            } else {
-                if (!currentProjectId.isEmpty()) {
-                    currentProjectId = "";
-                }
-                int totalCount = sessionStore.listSessions(appUserId).size();
-                if (totalCount > 0) {
-                    btnPilgrimHistory.setText("历史会话 (" + totalCount + ")");
-                    styleStripChipSoftPrimary(btnPilgrimHistory, palette);
-                } else {
-                    btnPilgrimHistory.setText("历史会话");
-                    styleStripChipNeutral(btnPilgrimHistory, palette);
-                }
-            }
-        }
-        if (btnPilgrimNewChat != null) {
-            btnPilgrimNewChat.setText("＋ 新对话");
-            if (!messages.isEmpty()) {
-                styleStripChipSoftPrimary(btnPilgrimNewChat, palette);
-            } else {
-                styleStripChipNeutral(btnPilgrimNewChat, palette);
-            }
-        }
-
-        // 1. Transparent vision fallback / model badge
+        if (destroyed) return;
         if (tvPilgrimVisionFallbackBadge != null) {
-            boolean showVisionBadge = currentContext.visionFallbackUsed || !currentContext.visionModelLabel.isEmpty();
-            tvPilgrimVisionFallbackBadge.setVisibility(showVisionBadge ? View.VISIBLE : View.GONE);
-            if (showVisionBadge) {
-                if (currentContext.visionFallbackUsed) {
-                    String label = currentContext.visionModelLabel.trim();
-                    String badgeText;
-                    if (label.isEmpty()) {
-                        badgeText = "⚡ 备用识图模型";
-                    } else if (label.contains("备用")) {
-                        badgeText = "⚡ " + label;
-                    } else {
-                        badgeText = "⚡ 备用识图 · " + label;
-                    }
-                    tvPilgrimVisionFallbackBadge.setText(badgeText);
-                    styleStripChipAmber(tvPilgrimVisionFallbackBadge, palette);
+            if (currentContext.visionFallbackUsed) {
+                AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+                String label = currentContext.visionModelLabel.trim();
+                String badgeText;
+                if (label.isEmpty()) {
+                    badgeText = "⚡ 备用识图模型";
+                } else if (label.contains("备用")) {
+                    badgeText = "⚡ " + label;
                 } else {
-                    tvPilgrimVisionFallbackBadge.setText("识图：" + currentContext.visionModelLabel);
-                    styleStripChipSoftPrimary(tvPilgrimVisionFallbackBadge, palette);
+                    badgeText = "⚡ 备用识图 · " + label;
                 }
-            }
-        }
-
-        // 2. Work candidates & manual correction chip
-        if (btnPilgrimWorkCandidates != null) {
-            btnPilgrimWorkCandidates.setText("作品 / 纠正");
-            PilgrimAssistantStore.CorrectionMemory existingMem = findExistingCorrectionForContext(appUserId);
-            boolean hasUnappliedMem = existingMem != null
-                    && !existingMem.correctedWork.isEmpty()
-                    && !existingMem.correctedWork.equalsIgnoreCase(currentContext.animeName);
-            if (hasUnappliedMem || !currentContext.workCandidates.isEmpty()) {
-                styleStripChipSoftPrimary(btnPilgrimWorkCandidates, palette);
+                tvPilgrimVisionFallbackBadge.setText(badgeText);
+                styleStripChipAmber(tvPilgrimVisionFallbackBadge, palette);
+                tvPilgrimVisionFallbackBadge.setVisibility(View.VISIBLE);
             } else {
-                styleStripChipNeutral(btnPilgrimWorkCandidates, palette);
+                tvPilgrimVisionFallbackBadge.setVisibility(View.GONE);
             }
         }
+        notifySidebarStateChanged();
+    }
 
-        // 3. Layered guide chip
-        if (btnPilgrimLayeredGuide != null) {
-            btnPilgrimLayeredGuide.setText("解说 / 详读");
-            if (spotConfirmed && !currentContext.animeName.isEmpty()) {
-                styleStripChipSoftPrimary(btnPilgrimLayeredGuide, palette);
-            } else {
-                styleStripChipNeutral(btnPilgrimLayeredGuide, palette);
-            }
+    @NonNull
+    public AgentSidebarController.ToolBadges buildSidebarToolBadges() {
+        if (destroyed) {
+            return AgentSidebarController.ToolBadges.empty();
+        }
+        String appUserId = authSession.getCurrentAppUserId();
+        if (!currentProjectId.isEmpty() && sessionStore.findProject(appUserId, currentProjectId) == null) {
+            currentProjectId = "";
         }
 
-        // 4. Multi-work route drafts & cross-work merge indicator
+        PilgrimAssistantStore.CorrectionMemory existingMem = findExistingCorrectionForContext(appUserId);
+        boolean hasUnappliedMem = existingMem != null
+                && !existingMem.correctedWork.isEmpty()
+                && !existingMem.correctedWork.equalsIgnoreCase(currentContext.animeName);
+        String workBadge;
+        if (hasUnappliedMem) {
+            workBadge = "待核对";
+        } else if (!currentContext.animeName.isEmpty()) {
+            workBadge = currentContext.animeName;
+        } else if (!currentContext.workCandidates.isEmpty()) {
+            workBadge = currentContext.workCandidates.size() + " 项候选";
+        } else {
+            workBadge = "";
+        }
+
+        String guideBadge;
+        if (spotConfirmed && !currentContext.animeName.isEmpty()) {
+            guideBadge = "已解锁";
+        } else if (!currentContext.animeName.isEmpty() || !currentContext.locationName.isEmpty()) {
+            guideBadge = "无剧透";
+        } else {
+            guideBadge = "";
+        }
+
         List<PilgrimAssistantStore.WorkRouteDraft> allDrafts = pilgrimStore.loadDrafts(appUserId);
         PilgrimAssistantStore.WorkRouteDraft activeDraft = resolveCurrentRouteDraft(allDrafts, false);
-        if (btnPilgrimRouteDrafts != null) {
-            int draftCount = allDrafts.size();
-            boolean nearbyMergeDetected = hasNearbyCrossWorkMerge(activeDraft, allDrafts);
-            if (draftCount > 0) {
-                btnPilgrimRouteDrafts.setText((nearbyMergeDetected ? "● " : "") + "路线草稿 (" + draftCount + ")");
-                if (nearbyMergeDetected) {
-                    styleStripChipAmber(btnPilgrimRouteDrafts, palette);
-                } else {
-                    styleStripChipSoftPrimary(btnPilgrimRouteDrafts, palette);
-                }
-            } else {
-                btnPilgrimRouteDrafts.setText("路线草稿");
-                styleStripChipNeutral(btnPilgrimRouteDrafts, palette);
-            }
+        int draftCount = allDrafts.size();
+        boolean nearbyMergeDetected = hasNearbyCrossWorkMerge(activeDraft, allDrafts);
+        String draftsBadge;
+        if (draftCount > 0) {
+            draftsBadge = nearbyMergeDetected ? ("可合并 · " + draftCount) : (draftCount + " 份草稿");
+        } else {
+            draftsBadge = "";
         }
 
-        // 5. User-opted "行程中" active risk alerts chip
-        if (btnPilgrimInTripMode != null) {
-            boolean inTripOn = pilgrimStore.isInTripModeEnabled(appUserId);
-            if (!inTripOn) {
-                btnPilgrimInTripMode.setText("行程中");
-                styleStripChipNeutral(btnPilgrimInTripMode, palette);
-            } else {
-                PilgrimAssistantStore.WorkRouteDraft monitoredDraft = activeDraft != null
-                        ? activeDraft
-                        : resolveCurrentRouteDraft(allDrafts, true);
-                int alertCount = monitoredDraft == null
-                        ? 0
-                        : PilgrimAssistantStore.evaluateInTripAlerts(monitoredDraft).size();
-                if (alertCount > 0) {
-                    btnPilgrimInTripMode.setText("● 行程中 (" + alertCount + ")");
-                    styleStripChipAmber(btnPilgrimInTripMode, palette);
-                } else {
-                    btnPilgrimInTripMode.setText("● 行程中");
-                    styleStripChipSoftPrimary(btnPilgrimInTripMode, palette);
-                }
-            }
+        boolean inTripOn = pilgrimStore.isInTripModeEnabled(appUserId);
+        String inTripBadge;
+        if (inTripOn) {
+            PilgrimAssistantStore.WorkRouteDraft monitoredDraft = activeDraft != null
+                    ? activeDraft
+                    : resolveCurrentRouteDraft(allDrafts, true);
+            int alertCount = monitoredDraft == null
+                    ? 0
+                    : PilgrimAssistantStore.evaluateInTripAlerts(monitoredDraft).size();
+            inTripBadge = alertCount > 0 ? (alertCount + " 项提醒") : "已开启";
+        } else {
+            inTripBadge = "";
         }
+
+        return new AgentSidebarController.ToolBadges(
+                workBadge,
+                guideBadge,
+                draftsBadge,
+                nearbyMergeDetected,
+                inTripBadge,
+                inTripOn
+        );
     }
 
     private boolean hasNearbyCrossWorkMerge(
@@ -1248,32 +1164,6 @@ public final class AgentAssistantController {
         return false;
     }
 
-    private void styleStripChipNeutral(@NonNull TextView chip, @NonNull AppThemeStyler.Palette palette) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(999));
-        bg.setColor(palette.surfaceElevated);
-        bg.setStroke(Math.max(1, dp(1)), palette.stroke);
-        chip.setBackground(bg);
-        chip.setTextColor(palette.textPrimary);
-    }
-
-    private void styleStripChipSoftPrimary(@NonNull TextView chip, @NonNull AppThemeStyler.Palette palette) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(999));
-        bg.setColor(palette.softPrimaryBg);
-        int borderAlpha = palette.isDark ? 130 : 90;
-        bg.setStroke(Math.max(1, dp(1)), Color.argb(
-                borderAlpha,
-                Color.red(palette.primary),
-                Color.green(palette.primary),
-                Color.blue(palette.primary)
-        ));
-        chip.setBackground(bg);
-        chip.setTextColor(palette.primary);
-    }
-
     private void styleStripChipAmber(@NonNull TextView chip, @NonNull AppThemeStyler.Palette palette) {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
@@ -1284,7 +1174,10 @@ public final class AgentAssistantController {
         chip.setTextColor(palette.isDark ? Color.parseColor("#FCD34D") : Color.parseColor("#9A5400"));
     }
 
-    private void openWorkCandidatesSheet() {
+    public void openWorkCandidatesSheet() {
+        if (destroyed) return;
+        hideReasoningPopover();
+        hideContextPopover();
         final String appUserId = authSession.getCurrentAppUserId();
         final List<PilgrimAssistantStore.WorkCandidate> candidates = buildEffectiveWorkCandidates();
         final PilgrimAssistantStore.CorrectionMemory existingMem = findExistingCorrectionForContext(appUserId);
@@ -1337,7 +1230,10 @@ public final class AgentAssistantController {
         );
     }
 
-    private void openLayeredGuideSheet() {
+    public void openLayeredGuideSheet() {
+        if (destroyed) return;
+        hideReasoningPopover();
+        hideContextPopover();
         PilgrimV01Sheets.showLayeredGuideSheet(
                 activity,
                 currentContext,
@@ -1376,7 +1272,10 @@ public final class AgentAssistantController {
         );
     }
 
-    private void openRouteDraftsSheet() {
+    public void openRouteDraftsSheet() {
+        if (destroyed) return;
+        hideReasoningPopover();
+        hideContextPopover();
         final String appUserId = authSession.getCurrentAppUserId();
         final List<PilgrimAssistantStore.WorkRouteDraft> allDrafts = pilgrimStore.loadDrafts(appUserId);
         final PilgrimAssistantStore.WorkRouteDraft currentDraft = resolveCurrentRouteDraft(allDrafts, true);
@@ -1403,7 +1302,10 @@ public final class AgentAssistantController {
         );
     }
 
-    private void openInTripModeSheet() {
+    public void openInTripAlertsSheet() {
+        if (destroyed) return;
+        hideReasoningPopover();
+        hideContextPopover();
         final String appUserId = authSession.getCurrentAppUserId();
         final List<PilgrimAssistantStore.WorkRouteDraft> allDrafts = pilgrimStore.loadDrafts(appUserId);
         final PilgrimAssistantStore.WorkRouteDraft currentDraft = resolveCurrentRouteDraft(allDrafts, true);
@@ -2553,57 +2455,39 @@ public final class AgentAssistantController {
     }
 
     // =========================================================================
-    // Session Persistence, History Sheet & Custom Project Lifecycle
+    // Session Persistence, Codex Sidebar Bridge & Custom Project Lifecycle
     // =========================================================================
 
-    private void openSessionHistorySheet() {
-        persistCurrentSessionIfNonEmpty();
-        final String appUserId = authSession.getCurrentAppUserId();
-        AgentSessionHistorySheet.show(
-                activity,
-                sessionStore,
-                appUserId,
-                sessionId,
-                new AgentSessionHistorySheet.SessionCallbacks() {
-                    @Override
-                    public void onSelectSession(@NonNull AgentSessionStore.SavedSession session) {
-                        restoreSavedSession(session);
-                    }
+    public void startNewChatFromSidebar(@NonNull String projectId) {
+        startFreshConversation(projectId);
+    }
 
-                    @Override
-                    public void onNewSession(@NonNull String initialProjectId) {
-                        startFreshConversation(initialProjectId);
-                    }
+    public void restoreSessionFromSidebar(@NonNull AgentSessionStore.SavedSession session) {
+        restoreSavedSession(session);
+    }
 
-                    @Override
-                    public void onActiveSessionChanged(@Nullable AgentSessionStore.SavedSession updatedOrNull) {
-                        if (destroyed) return;
-                        if (updatedOrNull == null) {
-                            if (isRequestRunning || isCompacting) {
-                                sessionId = "";
-                                currentSessionTitle = "";
-                                currentSessionCreatedAt = "";
-                                currentSessionPinned = false;
-                                refreshPilgrimV01Strip();
-                                return;
-                            }
-                            resetConversationWorkspace(currentProjectId, false);
-                        } else {
-                            currentSessionTitle = updatedOrNull.title;
-                            currentProjectId = updatedOrNull.projectId;
-                            currentSessionPinned = updatedOrNull.pinned;
-                            refreshPilgrimV01Strip();
-                        }
-                    }
-
-                    @Override
-                    public void onSheetDismissed() {
-                        if (!destroyed) {
-                            refreshPilgrimV01Strip();
-                        }
-                    }
-                }
-        );
+    public void handleActiveSessionMutatedFromSidebar(@Nullable AgentSessionStore.SavedSession updatedOrNull) {
+        if (destroyed) return;
+        if (updatedOrNull == null) {
+            if (isRequestRunning || isCompacting) {
+                sessionId = "";
+                currentSessionTitle = "";
+                currentSessionCreatedAt = "";
+                currentSessionPinned = false;
+                refreshPilgrimV01Strip();
+                return;
+            }
+            resetConversationWorkspace(currentProjectId, false);
+        } else {
+            String appUserId = authSession.getCurrentAppUserId();
+            currentSessionTitle = updatedOrNull.title;
+            currentProjectId = (!updatedOrNull.projectId.isEmpty()
+                    && sessionStore.findProject(appUserId, updatedOrNull.projectId) != null)
+                    ? updatedOrNull.projectId
+                    : "";
+            currentSessionPinned = updatedOrNull.pinned;
+            refreshPilgrimV01Strip();
+        }
     }
 
     public void startFreshConversation(@NonNull String initialProjectId) {

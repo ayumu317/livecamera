@@ -1,12 +1,14 @@
 package com.example.livecamera;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inspector.WindowInspector;
@@ -14,6 +16,8 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.GravityCompat;
+import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -236,6 +240,48 @@ public class AgentAssistantPresentationTest {
     @Test
     public void pilgrimV01ToolStrip_rendersFallbackBadgeAndOpensWorkAndGuideSheets() {
         Context appContext = ApplicationProvider.getApplicationContext();
+
+        // 1) Normal session (visionFallbackUsed = false): top fallback banner must stay GONE
+        TourAgentModels.AgentContextSnapshot normalSnapshot = new TourAgentModels.AgentContextSnapshot(
+                "home_result",
+                "孤独摇滚！",
+                328609,
+                "下北泽站北口",
+                "东京都世田谷区北泽 2 丁目",
+                35.6616,
+                139.6666,
+                0,
+                "",
+                null,
+                null,
+                "",
+                "",
+                "默认主识图模型",
+                false,
+                "",
+                false,
+                null
+        );
+        Intent normalIntent = new Intent(appContext, AgentAssistantActivity.class);
+        normalIntent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, normalSnapshot.toJsonString());
+        try (ActivityScenario<AgentAssistantActivity> normalScenario = ActivityScenario.launch(normalIntent)) {
+            normalScenario.onActivity(activity -> {
+                View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                View btnTopSettings = activity.findViewById(R.id.btnAgentTopSettings);
+                TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
+                assertNotNull(btnSidebar);
+                assertNotNull(btnTopSettings);
+                assertNotNull(tvFallback);
+                assertEquals(View.VISIBLE, btnSidebar.getVisibility());
+                assertTrue(btnSidebar.isClickable());
+                assertTrue("btnAgentSidebar should sit cleanly to the left of btnAgentTopSettings",
+                        btnSidebar.getRight() <= btnTopSettings.getLeft());
+                assertEquals("Fallback banner must be GONE when visionFallbackUsed is false",
+                        View.GONE, tvFallback.getVisibility());
+            });
+        }
+
+        // 2) Fallback session (visionFallbackUsed = true) + Codex left sidebar tools & sheets
         List<PilgrimAssistantStore.WorkCandidate> candidates = Arrays.asList(
                 new PilgrimAssistantStore.WorkCandidate(
                         "孤独摇滚！",
@@ -277,42 +323,99 @@ public class AgentAssistantPresentationTest {
 
         try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
             scenario.onActivity(activity -> {
-                View strip = activity.findViewById(R.id.layoutPilgrimV01Strip);
+                DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
                 TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
-                TextView btnCandidates = activity.findViewById(R.id.btnPilgrimWorkCandidates);
-                TextView btnGuide = activity.findViewById(R.id.btnPilgrimLayeredGuide);
-                TextView btnDrafts = activity.findViewById(R.id.btnPilgrimRouteDrafts);
-                TextView btnInTrip = activity.findViewById(R.id.btnPilgrimInTripMode);
 
-                assertNotNull(strip);
+                assertNotNull(drawer);
+                assertNotNull(btnSidebar);
                 assertNotNull(tvFallback);
-                assertNotNull(btnCandidates);
-                assertNotNull(btnGuide);
-                assertNotNull(btnDrafts);
-                assertNotNull(btnInTrip);
 
-                assertEquals(View.VISIBLE, strip.getVisibility());
+                assertEquals(View.VISIBLE, btnSidebar.getVisibility());
+                assertTrue(btnSidebar.isClickable());
+                assertFalse(drawer.isDrawerOpen(GravityCompat.START));
+
                 assertEquals(View.VISIBLE, tvFallback.getVisibility());
                 assertTrue("Expected fallback badge to contain 备用, got: " + tvFallback.getText(),
                         tvFallback.getText().toString().contains("备用"));
                 assertTrue(tvFallback.isClickable());
-
-                assertEquals(View.VISIBLE, btnCandidates.getVisibility());
-                assertTrue(btnCandidates.isClickable());
-                assertEquals(View.VISIBLE, btnGuide.getVisibility());
-                assertTrue(btnGuide.isClickable());
-                assertEquals(View.VISIBLE, btnDrafts.getVisibility());
-                assertTrue(btnDrafts.isClickable());
-                assertEquals(View.VISIBLE, btnInTrip.getVisibility());
-                assertTrue(btnInTrip.isClickable());
-
                 tvFallback.performClick();
+
+                btnSidebar.performClick();
+            });
+
+            waitForDrawerOpenState(scenario, true);
+
+            scenario.onActivity(activity -> {
+                DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                View btnNewChat = activity.findViewById(R.id.btnSidebarNewChat);
+                TextView tvNewChatLabel = activity.findViewById(R.id.tvSidebarNewChatLabel);
+                View btnCreateProject = activity.findViewById(R.id.btnSidebarCreateProject);
+                ViewGroup projectsTree = activity.findViewById(R.id.layoutSidebarProjectsTree);
+                View rowCandidates = activity.findViewById(R.id.rowSidebarWorkCandidates);
+                View rowGuide = activity.findViewById(R.id.rowSidebarLayeredGuide);
+                View rowDrafts = activity.findViewById(R.id.rowSidebarRouteDrafts);
+                View rowInTrip = activity.findViewById(R.id.rowSidebarInTripMode);
+                TextView tvWorkBadge = activity.findViewById(R.id.tvSidebarWorkBadge);
+                TextView tvGuideBadge = activity.findViewById(R.id.tvSidebarGuideBadge);
+
+                assertTrue("Drawer should be open after clicking btnAgentSidebar",
+                        drawer.isDrawerOpen(GravityCompat.START));
+                assertNotNull(btnNewChat);
+                assertNotNull(tvNewChatLabel);
+                assertNotNull(btnCreateProject);
+                assertNotNull(projectsTree);
+                assertNotNull(rowCandidates);
+                assertNotNull(rowGuide);
+                assertNotNull(rowDrafts);
+                assertNotNull(rowInTrip);
+
+                assertEquals(View.VISIBLE, btnNewChat.getVisibility());
+                assertTrue(btnNewChat.isClickable());
+                assertEquals("新聊天", tvNewChatLabel.getText().toString());
+                assertEquals(View.VISIBLE, btnCreateProject.getVisibility());
+                assertTrue(btnCreateProject.isClickable());
+                assertEquals(View.VISIBLE, projectsTree.getVisibility());
+
+                assertEquals(View.VISIBLE, rowCandidates.getVisibility());
+                assertTrue(rowCandidates.isClickable());
+                assertEquals(View.VISIBLE, rowGuide.getVisibility());
+                assertTrue(rowGuide.isClickable());
+                assertEquals(View.VISIBLE, rowDrafts.getVisibility());
+                assertTrue(rowDrafts.isClickable());
+                assertEquals(View.VISIBLE, rowInTrip.getVisibility());
+                assertTrue(rowInTrip.isClickable());
+
+                assertNotNull(tvWorkBadge);
+                assertEquals(View.VISIBLE, tvWorkBadge.getVisibility());
+                assertTrue(tvWorkBadge.getText().toString().contains("孤独摇滚"));
+                assertNotNull(tvGuideBadge);
+                assertEquals(View.VISIBLE, tvGuideBadge.getVisibility());
+
+                // Back press closes drawer instead of finishing activity
+                activity.getOnBackPressedDispatcher().onBackPressed();
+            });
+
+            waitForDrawerOpenState(scenario, false);
+
+            scenario.onActivity(activity -> {
+                DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                assertFalse(drawer.isDrawerOpen(GravityCompat.START));
+                assertFalse(activity.isFinishing());
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    btnGuide.performClick();
+                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                    btnSidebar.performClick();
                 }
             });
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                waitForDrawerOpenState(scenario, true);
+                scenario.onActivity(activity -> {
+                    View rowGuide = activity.findViewById(R.id.rowSidebarLayeredGuide);
+                    rowGuide.performClick();
+                });
+
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                 scenario.onActivity(activity -> {
                     View guideHeading = findInGlobalWindows("无剧透现场导游解说");
@@ -321,8 +424,14 @@ public class AgentAssistantPresentationTest {
                     assertNotNull("Confirm spot button should be visible when spotConfirmed is false", confirmSpotBtn);
                     confirmSpotBtn.performClick();
 
-                    TextView btnCandidates = activity.findViewById(R.id.btnPilgrimWorkCandidates);
-                    btnCandidates.performClick();
+                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                    btnSidebar.performClick();
+                });
+
+                waitForDrawerOpenState(scenario, true);
+                scenario.onActivity(activity -> {
+                    View rowCandidates = activity.findViewById(R.id.rowSidebarWorkCandidates);
+                    rowCandidates.performClick();
                 });
 
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
@@ -409,63 +518,103 @@ public class AgentAssistantPresentationTest {
             Intent intent = new Intent(appContext, AgentAssistantActivity.class);
             try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
                 scenario.onActivity(activity -> {
-                    TextView btnHistory = activity.findViewById(R.id.btnPilgrimHistory);
-                    TextView btnNewChat = activity.findViewById(R.id.btnPilgrimNewChat);
+                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                    TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
 
-                    assertNotNull(btnHistory);
-                    assertNotNull(btnNewChat);
-                    assertEquals(View.VISIBLE, btnHistory.getVisibility());
-                    assertEquals(View.VISIBLE, btnNewChat.getVisibility());
-                    assertTrue(btnHistory.isClickable());
-                    assertTrue(btnNewChat.isClickable());
-                    assertTrue("Expected btnPilgrimHistory to show 历史会话, got: " + btnHistory.getText(),
-                            btnHistory.getText().toString().contains("历史会话"));
+                    assertNotNull(btnSidebar);
+                    assertNotNull(tvFallback);
+                    assertEquals(View.VISIBLE, btnSidebar.getVisibility());
+                    assertTrue(btnSidebar.isClickable());
+                    assertEquals(View.GONE, tvFallback.getVisibility());
 
-                    btnHistory.performClick();
+                    btnSidebar.performClick();
                 });
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-                    scenario.onActivity(activity -> {
-                        View sheetHeading = findInGlobalWindows("历史会话与项目");
-                        View projectChip = findInGlobalWindows(testProjectName);
-                        View sessionTitleView = findInGlobalWindows("命运石之门秋叶原巡礼");
-                        assertNotNull("Session history sheet heading should be visible", sheetHeading);
-                        assertNotNull("Custom project chip should be visible", projectChip);
-                        assertNotNull("Saved session card should be visible", sessionTitleView);
+                waitForDrawerOpenState(scenario, true);
 
-                        assertTrue("Clicking saved session card should succeed",
-                                performClickOnSelfOrClickableParent(sessionTitleView));
-                    });
+                scenario.onActivity(activity -> {
+                    DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                    ViewGroup projectsTree = activity.findViewById(R.id.layoutSidebarProjectsTree);
 
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-                    scenario.onActivity(activity -> {
-                        View cardWelcome = activity.findViewById(R.id.cardAgentWelcome);
-                        ViewGroup layoutFeed = activity.findViewById(R.id.layoutAgentFeed);
-                        TextView btnHistory = activity.findViewById(R.id.btnPilgrimHistory);
-                        TextView btnNewChat = activity.findViewById(R.id.btnPilgrimNewChat);
-                        View contextBar = activity.findViewById(R.id.layoutAgentContextBar);
-                        TextView tvContext = activity.findViewById(R.id.tvAgentContextText);
+                    assertTrue("Sidebar drawer should be open", drawer.isDrawerOpen(GravityCompat.START));
+                    assertNotNull(projectsTree);
+                    assertEquals(View.VISIBLE, projectsTree.getVisibility());
 
-                        assertEquals(View.GONE, cardWelcome.getVisibility());
-                        assertTrue("Restored feed should contain user + assistant bubbles",
-                                layoutFeed.getChildCount() >= 2);
-                        assertEquals("历史 · " + testProjectName, btnHistory.getText().toString());
-                        assertEquals(View.VISIBLE, contextBar.getVisibility());
-                        assertTrue(tvContext.getText().toString().contains("秋叶原无线电会馆"));
+                    View projectFolderRow = findViewContainingText(projectsTree, testProjectName);
+                    View sessionTitleView = findViewContainingText(projectsTree, "命运石之门秋叶原巡礼");
+                    assertNotNull("Custom project folder should appear in layoutSidebarProjectsTree", projectFolderRow);
+                    assertNotNull("Saved session row should appear in layoutSidebarProjectsTree", sessionTitleView);
 
-                        btnNewChat.performClick();
-                        assertEquals(View.VISIBLE, cardWelcome.getVisibility());
-                        assertEquals(0, layoutFeed.getChildCount());
-                    });
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-                }
+                    assertTrue("Clicking saved session row in sidebar should succeed",
+                            performClickOnSelfOrClickableParent(sessionTitleView));
+                });
+
+                waitForDrawerOpenState(scenario, false);
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                    View cardWelcome = activity.findViewById(R.id.cardAgentWelcome);
+                    ViewGroup layoutFeed = activity.findViewById(R.id.layoutAgentFeed);
+                    View contextBar = activity.findViewById(R.id.layoutAgentContextBar);
+                    TextView tvContext = activity.findViewById(R.id.tvAgentContextText);
+                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+
+                    assertFalse(drawer.isDrawerOpen(GravityCompat.START));
+                    assertEquals(View.GONE, cardWelcome.getVisibility());
+                    assertTrue("Restored feed should contain user + assistant bubbles",
+                            layoutFeed.getChildCount() >= 2);
+                    assertEquals(View.VISIBLE, contextBar.getVisibility());
+                    assertTrue(tvContext.getText().toString().contains("秋叶原无线电会馆"));
+
+                    btnSidebar.performClick();
+                });
+
+                waitForDrawerOpenState(scenario, true);
+
+                scenario.onActivity(activity -> {
+                    View btnNewChat = activity.findViewById(R.id.btnSidebarNewChat);
+                    assertNotNull(btnNewChat);
+                    btnNewChat.performClick();
+                });
+
+                waitForDrawerOpenState(scenario, false);
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    View cardWelcome = activity.findViewById(R.id.cardAgentWelcome);
+                    ViewGroup layoutFeed = activity.findViewById(R.id.layoutAgentFeed);
+                    assertEquals(View.VISIBLE, cardWelcome.getVisibility());
+                    assertEquals(0, layoutFeed.getChildCount());
+                });
             }
         } finally {
             store.deleteSession(appUserId, testSessionId);
             if (!projectExistedBefore && createdProjectId != null) {
                 store.deleteProject(appUserId, createdProjectId);
             }
+        }
+    }
+
+    private static void waitForDrawerOpenState(
+            @NonNull ActivityScenario<AgentAssistantActivity> scenario,
+            boolean expectedOpen
+    ) {
+        long deadline = SystemClock.uptimeMillis() + 2000L;
+        final boolean[] matched = {false};
+        while (SystemClock.uptimeMillis() < deadline) {
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            scenario.onActivity(activity -> {
+                DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                if (drawer != null) {
+                    drawer.invalidate();
+                    matched[0] = drawer.isDrawerOpen(GravityCompat.START) == expectedOpen;
+                }
+            });
+            if (matched[0]) {
+                return;
+            }
+            SystemClock.sleep(35L);
         }
     }
 
