@@ -27,6 +27,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
@@ -594,6 +595,436 @@ public class AgentAssistantPresentationTest {
                 store.deleteProject(appUserId, createdProjectId);
             }
         }
+    }
+
+    @Test
+    public void myPaManagement_rendersEnrollmentTicketOnlineControlsAndThreeStageActions() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+        intent.putExtra(AgentAssistantActivity.EXTRA_INITIAL_TAB, AgentAssistantActivity.TAB_MY_PA);
+
+        try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+            // 1) Enrollment ticket onboarding (unpaired state)
+            scenario.onActivity(activity -> {
+                MyPaWorkspaceController controller = MyPaWorkspaceController.fromActivity(activity);
+                assertNotNull("MyPaWorkspaceController must be retrievable from the activity", controller);
+
+                assertEquals("我的 PA", ((TextView) activity.findViewById(R.id.tvSecondaryHeaderTitle)).getText().toString());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutMyPaWorkspace).getVisibility());
+
+                controller.renderEnrollmentTicketForTest(null);
+                View cardPairing = activity.findViewById(R.id.cardMyPaPairing);
+                View enrollBox = activity.findViewById(R.id.layoutMyPaEnrollmentBox);
+                TextView btnTicket = activity.findViewById(R.id.btnMyPaEnrollmentTicket);
+                View ticketResult = activity.findViewById(R.id.layoutMyPaEnrollmentTicketResult);
+                assertEquals(View.VISIBLE, cardPairing.getVisibility());
+                assertEquals(View.VISIBLE, enrollBox.getVisibility());
+                assertEquals(View.VISIBLE, btnTicket.getVisibility());
+                assertEquals("获取登记票据", btnTicket.getText().toString());
+                assertEquals("No ticket yet: result block must stay GONE", View.GONE, ticketResult.getVisibility());
+                assertEquals(View.GONE, activity.findViewById(R.id.layoutMyPaConnectedSection).getVisibility());
+                assertEquals(View.GONE, activity.findViewById(R.id.btnMyPaDispatch).getVisibility());
+
+                controller.renderEnrollmentTicketForTest(
+                        new PaMobileModels.EnrollmentTicket("ENR-DEMO-TICKET-0001", "", 0L));
+                TextView tvTicketValue = activity.findViewById(R.id.tvMyPaEnrollmentTicketValue);
+                TextView tvTicketHint = activity.findViewById(R.id.tvMyPaEnrollmentTicketHint);
+                assertEquals(View.VISIBLE, ticketResult.getVisibility());
+                assertEquals("ENR-DEMO-TICKET-0001", tvTicketValue.getText().toString());
+                assertEquals("将该登记票据提交给电脑端个人助手获取配对码，5 分钟内一次有效",
+                        tvTicketHint.getText().toString());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.btnMyPaCopyTicket).getVisibility());
+            });
+
+            // 2) Online task controls + 3-stage dispatch actions (paired / online)
+            scenario.onActivity(activity -> {
+                MyPaWorkspaceController controller = MyPaWorkspaceController.fromActivity(activity);
+                assertNotNull(controller);
+
+                PaMobileModels.PaTasksSnapshot tasks = new PaMobileModels.PaTasksSnapshot(
+                        true,
+                        7L,
+                        Collections.singletonList(new PaMobileModels.PaTaskProjection(
+                                "task-online-1",
+                                "修复登录页文案",
+                                PaMobileModels.PHASE_RUNNING,
+                                "2026-12-01T07:30:00Z",
+                                false,
+                                null
+                        ))
+                );
+                PaMobileModels.ActionPreview approvalPreview = new PaMobileModels.ActionPreview(
+                        "追加运行 lint 校验",
+                        "app/src/main/java/Foo.java",
+                        "./gradlew lint",
+                        "仅读取并校验，不改动文件",
+                        "abcdef1234567890",
+                        false,
+                        null,
+                        null
+                );
+                PaMobileModels.TaskControlItem control = new PaMobileModels.TaskControlItem(
+                        "task-online-1",
+                        "input-1",
+                        true,
+                        new PaMobileModels.TaskQuestion("q-1", "style", "是否保留旧版按钮样式？"),
+                        new PaMobileModels.TaskApproval("ap-1", "hash-ap-1", approvalPreview),
+                        null
+                );
+                PaMobileModels.AuthorizedProject project = new PaMobileModels.AuthorizedProject(
+                        "proj-1",
+                        "PA 手机端",
+                        "profile-hash-1",
+                        "abcdef1234567890",
+                        "app/src/main/java/Foo.java",
+                        "./gradlew test",
+                        true
+                );
+
+                PaMobileModels.ActionPreview confirmPreview = new PaMobileModels.ActionPreview(
+                        "修改单个文件",
+                        "app/src/main/java/Foo.java",
+                        "./gradlew test",
+                        "仅修改 Foo.java 一个文件",
+                        "1234567890abcdef",
+                        true,
+                        null,
+                        null
+                );
+                PaMobileModels.MobileActionRecord waiting = new PaMobileModels.MobileActionRecord(
+                        "req-waiting", PaMobileModels.ACTION_KIND_DISPATCH,
+                        PaMobileModels.ACTION_STATUS_WAITING_PC,
+                        "2026-12-01T08:00:00Z", 0L, "2026-12-01T07:30:00Z", "2026-12-01T07:30:00Z",
+                        null, null, null, null, null, null, null);
+                PaMobileModels.MobileActionRecord confirm = new PaMobileModels.MobileActionRecord(
+                        "req-confirm", PaMobileModels.ACTION_KIND_DISPATCH,
+                        PaMobileModels.ACTION_STATUS_REQUIRES_CONFIRMATION,
+                        "2026-12-01T08:00:00Z", 0L, "2026-12-01T07:30:00Z", "2026-12-01T07:31:00Z",
+                        confirmPreview, "preview-hash-1", null, null, null, null, null);
+                PaMobileModels.MobileActionRecord applied = new PaMobileModels.MobileActionRecord(
+                        "req-applied", PaMobileModels.ACTION_KIND_DISPATCH,
+                        PaMobileModels.ACTION_STATUS_APPLIED,
+                        "2026-12-01T08:00:00Z", 0L, "2026-12-01T07:30:00Z", "2026-12-01T07:32:00Z",
+                        null, null,
+                        new PaMobileModels.ActionReceipt(true, "DISPATCHED", "task-online-1", null),
+                        null, null, null, null);
+                PaMobileModels.MobileActionRecord replan = new PaMobileModels.MobileActionRecord(
+                        "req-replan", PaMobileModels.ACTION_KIND_DISPATCH,
+                        PaMobileModels.ACTION_STATUS_NEEDS_REPLAN,
+                        "2026-12-01T08:00:00Z", 0L, "2026-12-01T07:30:00Z", "2026-12-01T07:33:00Z",
+                        null, null, null, null,
+                        "aaaaaaaa11", "bbbbbbbb2222222222", "app 目录下有 3 个文件发生变化");
+
+                PaMobileModels.ManagementSnapshot management = new PaMobileModels.ManagementSnapshot(
+                        true,
+                        Collections.singletonList(project),
+                        Collections.singletonList(control),
+                        Arrays.asList(waiting, confirm, applied, replan),
+                        7L,
+                        1L,
+                        "2026-12-01T07:33:30Z"
+                );
+                controller.renderTasksAndManagementForTest(tasks, management);
+
+                // Header / connected section
+                assertEquals(View.GONE, activity.findViewById(R.id.cardMyPaPairing).getVisibility());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutMyPaConnectedSection).getVisibility());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.btnMyPaDispatch).getVisibility());
+                assertEquals("桌面 PA 在线", ((TextView) activity.findViewById(R.id.tvMyPaStatusTitle)).getText().toString());
+                assertEquals(View.GONE, activity.findViewById(R.id.cardMyPaEmpty).getVisibility());
+
+                // Online task card + controls
+                ViewGroup taskList = activity.findViewById(R.id.layoutMyPaTaskList);
+                assertEquals(1, taskList.getChildCount());
+                assertEquals("修复登录页文案", ((TextView) activity.findViewById(R.id.tvPaTaskTitle)).getText().toString());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutPaTaskControls).getVisibility());
+
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutPaTaskQuestion).getVisibility());
+                assertEquals("是否保留旧版按钮样式？",
+                        ((TextView) activity.findViewById(R.id.tvPaTaskQuestionPrompt)).getText().toString());
+                assertEquals("发送回答", ((TextView) activity.findViewById(R.id.btnPaTaskSendAnswer)).getText().toString());
+
+                ViewGroup approvals = activity.findViewById(R.id.layoutPaTaskApprovals);
+                assertEquals(View.VISIBLE, approvals.getVisibility());
+                assertEquals(1, approvals.getChildCount());
+                assertEquals("执行动作：追加运行 lint 校验",
+                        ((TextView) approvals.findViewById(R.id.tvPaApprovalPreviewAction)).getText().toString());
+                assertEquals("目标范围：app/src/main/java/Foo.java",
+                        ((TextView) approvals.findViewById(R.id.tvPaApprovalPreviewResource)).getText().toString());
+                assertEquals("校验指令：./gradlew lint",
+                        ((TextView) approvals.findViewById(R.id.tvPaApprovalPreviewCommand)).getText().toString());
+                assertEquals("变更影响：仅读取并校验，不改动文件",
+                        ((TextView) approvals.findViewById(R.id.tvPaApprovalPreviewImpact)).getText().toString());
+                assertEquals("本地提交：不创建本地提交",
+                        ((TextView) approvals.findViewById(R.id.tvPaApprovalPreviewCommit)).getText().toString());
+                assertEquals("同意校验", ((TextView) approvals.findViewById(R.id.btnPaTaskApproveAccept)).getText().toString());
+                assertEquals("拒绝", ((TextView) approvals.findViewById(R.id.btnPaTaskApproveReject)).getText().toString());
+
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutPaTaskStopRow).getVisibility());
+                assertEquals("停止任务", ((TextView) activity.findViewById(R.id.btnPaTaskStop)).getText().toString());
+
+                // Actions section
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.layoutMyPaActionsSection).getVisibility());
+                assertEquals("3 项待处理 / 同步中",
+                        ((TextView) activity.findViewById(R.id.tvMyPaActionsCount)).getText().toString());
+                ViewGroup actionList = activity.findViewById(R.id.layoutMyPaActionsList);
+                assertEquals(4, actionList.getChildCount());
+
+                // 2a) waiting_pc: 「等待电脑」
+                View cardWaiting = actionList.getChildAt(0);
+                assertEquals("等待电脑", ((TextView) cardWaiting.findViewById(R.id.tvPaActionStageBadge)).getText().toString());
+                assertEquals("远程受控派单", ((TextView) cardWaiting.findViewById(R.id.tvPaActionTitle)).getText().toString());
+                assertEquals(View.VISIBLE, cardWaiting.findViewById(R.id.layoutPaActionStepper).getVisibility());
+                assertEquals("等待电脑", ((TextView) cardWaiting.findViewById(R.id.tvPaActionStep1Label)).getText().toString());
+                assertEquals("请重新确认", ((TextView) cardWaiting.findViewById(R.id.tvPaActionStep2Label)).getText().toString());
+                assertEquals("已经应用", ((TextView) cardWaiting.findViewById(R.id.tvPaActionStep3Label)).getText().toString());
+                assertTrue(((TextView) cardWaiting.findViewById(R.id.tvPaActionSummary)).getText().toString()
+                        .contains("等待电脑上线"));
+                assertEquals(View.GONE, cardWaiting.findViewById(R.id.layoutPaActionPreviewBox).getVisibility());
+                assertEquals(View.GONE, cardWaiting.findViewById(R.id.layoutPaActionReplanBox).getVisibility());
+                assertEquals(View.GONE, cardWaiting.findViewById(R.id.layoutPaActionReceiptBox).getVisibility());
+
+                // 2b) requires_confirmation: 「请重新确认」+ preview + confirm button
+                View cardConfirm = actionList.getChildAt(1);
+                assertEquals("请重新确认", ((TextView) cardConfirm.findViewById(R.id.tvPaActionStageBadge)).getText().toString());
+                assertEquals(View.VISIBLE, cardConfirm.findViewById(R.id.layoutPaActionPreviewBox).getVisibility());
+                assertEquals("执行动作：修改单个文件",
+                        ((TextView) cardConfirm.findViewById(R.id.tvPaActionPreviewAction)).getText().toString());
+                assertEquals("目标范围：app/src/main/java/Foo.java",
+                        ((TextView) cardConfirm.findViewById(R.id.tvPaActionPreviewResource)).getText().toString());
+                assertEquals("校验指令：./gradlew test",
+                        ((TextView) cardConfirm.findViewById(R.id.tvPaActionPreviewCommand)).getText().toString());
+                assertEquals("变更影响：仅修改 Foo.java 一个文件",
+                        ((TextView) cardConfirm.findViewById(R.id.tvPaActionPreviewImpact)).getText().toString());
+                assertEquals("本地提交：允许（仅创建本地提交，不涉及推送或发布）",
+                        ((TextView) cardConfirm.findViewById(R.id.tvPaActionPreviewCommit)).getText().toString());
+                TextView btnConfirm = cardConfirm.findViewById(R.id.btnPaActionConfirm);
+                assertEquals(View.VISIBLE, btnConfirm.getVisibility());
+                assertTrue(btnConfirm.isEnabled());
+                assertEquals("核对预览并确认执行", btnConfirm.getText().toString());
+                assertEquals(View.GONE, cardConfirm.findViewById(R.id.layoutPaActionReplanBox).getVisibility());
+                assertEquals(View.GONE, cardConfirm.findViewById(R.id.layoutPaActionReceiptBox).getVisibility());
+
+                // 2c) applied: 「已经应用」+ receipt + view-task button
+                View cardApplied = actionList.getChildAt(2);
+                assertEquals("已经应用", ((TextView) cardApplied.findViewById(R.id.tvPaActionStageBadge)).getText().toString());
+                assertEquals(View.VISIBLE, cardApplied.findViewById(R.id.layoutPaActionReceiptBox).getVisibility());
+                String receipt = ((TextView) cardApplied.findViewById(R.id.tvPaActionReceipt)).getText().toString();
+                assertTrue(receipt, receipt.startsWith("电脑端已接收派单并创建任务"));
+                assertTrue(receipt, receipt.contains("最终人工验收与确认交付仍在电脑端完成"));
+                TextView btnViewTask = cardApplied.findViewById(R.id.btnPaActionViewTask);
+                assertEquals(View.VISIBLE, btnViewTask.getVisibility());
+                assertEquals("查看任务结果", btnViewTask.getText().toString());
+                assertEquals(View.GONE, cardApplied.findViewById(R.id.layoutPaActionPreviewBox).getVisibility());
+                assertEquals(View.GONE, cardApplied.findViewById(R.id.layoutPaActionReplanBox).getVisibility());
+
+                // 2d) needs_replan: old/new baseline + replan button
+                View cardReplan = actionList.getChildAt(3);
+                assertEquals("项目基线已变化，请重选范围",
+                        ((TextView) cardReplan.findViewById(R.id.tvPaActionStageBadge)).getText().toString());
+                assertEquals(View.VISIBLE, cardReplan.findViewById(R.id.layoutPaActionReplanBox).getVisibility());
+                assertEquals("旧基线：aaaaaaaa11",
+                        ((TextView) cardReplan.findViewById(R.id.tvPaActionOldBaseline)).getText().toString());
+                assertEquals("新基线：bbbbbbbb (bbbbbbbb2222222222)",
+                        ((TextView) cardReplan.findViewById(R.id.tvPaActionNewBaseline)).getText().toString());
+                TextView tvDiff = cardReplan.findViewById(R.id.tvPaActionBaselineDiff);
+                assertEquals(View.VISIBLE, tvDiff.getVisibility());
+                assertEquals("app 目录下有 3 个文件发生变化", tvDiff.getText().toString());
+                TextView btnReplan = cardReplan.findViewById(R.id.btnPaActionReplan);
+                assertEquals(View.VISIBLE, btnReplan.getVisibility());
+                assertEquals("刷新并重选范围", btnReplan.getText().toString());
+                assertEquals(View.GONE, cardReplan.findViewById(R.id.layoutPaActionPreviewBox).getVisibility());
+                assertEquals(View.GONE, cardReplan.findViewById(R.id.layoutPaActionReceiptBox).getVisibility());
+
+                // Desktop goes offline: online controls and stale task cards must disappear
+                controller.renderTasksAndManagementForTest(
+                        PaMobileModels.PaTasksSnapshot.offline(),
+                        PaMobileModels.ManagementSnapshot.offline());
+                assertEquals("桌面 PA 当前离线",
+                        ((TextView) activity.findViewById(R.id.tvMyPaStatusTitle)).getText().toString());
+                assertEquals(0, ((ViewGroup) activity.findViewById(R.id.layoutMyPaTaskList)).getChildCount());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.cardMyPaEmpty).getVisibility());
+                assertEquals(View.GONE, activity.findViewById(R.id.layoutMyPaActionsSection).getVisibility());
+            });
+        }
+    }
+
+    @Test
+    public void pilgrimModelPill_defaultsToServerChannelAndShowsVerifiedCandidates() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        AgentModelSettings settings = new AgentModelSettings(appContext);
+        boolean advancedBefore = settings.isAdvancedDirectModelEnabled();
+        settings.setAdvancedDirectModelEnabled(false);
+
+        try {
+            List<PilgrimAssistantStore.WorkCandidate> candidates = Arrays.asList(
+                    new PilgrimAssistantStore.WorkCandidate(
+                            "孤独摇滚！",
+                            328609,
+                            "下北泽 Shelter",
+                            true,
+                            "已核实实景地标",
+                            "https://example.invalid/source/shelter",
+                            "pt-shelter"
+                    ),
+                    new PilgrimAssistantStore.WorkCandidate(
+                            "路人女主的养成方法",
+                            0,
+                            "",
+                            false,
+                            "视觉特征相近"
+                    )
+            );
+            TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
+                    "home_result",
+                    "孤独摇滚！",
+                    328609,
+                    "下北泽站北口",
+                    "东京都世田谷区北泽 2 丁目",
+                    35.6616,
+                    139.6666,
+                    0,
+                    "",
+                    null,
+                    null,
+                    "",
+                    ""
+            );
+            Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+            intent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, snapshot.toJsonString());
+
+            try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+                scenario.onActivity(activity -> {
+                    TextView pill = activity.findViewById(R.id.btnAgentModelEffort);
+                    TextView popoverModel = activity.findViewById(R.id.btnEffortPopoverModel);
+                    assertNotNull(pill);
+                    assertNotNull(popoverModel);
+                    assertEquals(View.VISIBLE, pill.getVisibility());
+                    String pillText = pill.getText().toString();
+                    assertTrue("Default pill must show 巡礼服务端, got: " + pillText,
+                            pillText.contains("巡礼服务端"));
+                    assertFalse("Default pill must not show DeepSeek V4.1, got: " + pillText,
+                            pillText.contains("DeepSeek"));
+                    assertEquals("巡礼服务端（默认） ›", popoverModel.getText().toString());
+                    assertFalse(popoverModel.getText().toString().contains("DeepSeek"));
+                });
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    scenario.onActivity(activity -> PilgrimV01Sheets.showWorkCandidateAndCorrectionSheet(
+                            activity,
+                            snapshot,
+                            candidates,
+                            null,
+                            new PilgrimV01Sheets.WorkSelectionCallback() {
+                                @Override
+                                public void onSelectionApplied(
+                                        @NonNull String workName,
+                                        int subjectId,
+                                        @NonNull String spotName,
+                                        boolean spotConfirmed,
+                                        boolean saveLongTermMemory
+                                ) {
+                                }
+                            }
+                    ));
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                    scenario.onActivity(activity -> {
+                        assertNotNull("Candidate sheet heading", findInGlobalWindows("核对作品与取景机位"));
+                        View verifiedHeader = findTagInGlobalWindows(PilgrimV01Sheets.TAG_CANDIDATE_VERIFIED_SECTION);
+                        assertNotNull("Verified section must render", verifiedHeader);
+                        assertNotNull("已核实取景来源 header", findInGlobalWindows("已核实取景来源"));
+                        assertNotNull("Verified spot name must render", findInGlobalWindows("下北泽 Shelter"));
+                        assertNotNull("Verified source link action", findInGlobalWindows("查看来源 ↗"));
+
+                        View unverifiedToggle = findTagInGlobalWindows(PilgrimV01Sheets.TAG_CANDIDATE_UNVERIFIED_TOGGLE);
+                        assertNotNull("Unverified toggle must render", unverifiedToggle);
+                        assertNotNull(findInGlobalWindows("待核实线索 · 更多候选（1）"));
+                        View unverifiedWork = findInGlobalWindows("路人女主的养成方法");
+                        assertNotNull("Unverified candidate card exists", unverifiedWork);
+                        assertFalse("Unverified candidates must stay collapsed by default", unverifiedWork.isShown());
+                    });
+
+                    scenario.onActivity(activity -> PilgrimV01Sheets.showLayeredGuideSheet(
+                            activity,
+                            snapshot,
+                            true,
+                            null,
+                            new PilgrimV01Sheets.GuideActionCallback() {
+                                @Override
+                                public void onConfirmSpotRequested() {
+                                }
+
+                                @Override
+                                public void onNavigateSpotRequested() {
+                                }
+
+                                @Override
+                                public void onAskDetailedInChat(@NonNull String prompt) {
+                                }
+                            }
+                    ));
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                    scenario.onActivity(activity -> {
+                        assertNotNull("Layered guide heading", findInGlobalWindows("无剧透现场导游解说"));
+                        View note = findExactTextInGlobalWindows(PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE);
+                        assertNotNull("Unverified scene tag must render exactly", note);
+                        assertEquals("此点位对应的具体桥段待核实", ((TextView) note).getText().toString());
+                    });
+                }
+            }
+        } finally {
+            settings.setAdvancedDirectModelEnabled(advancedBefore);
+        }
+    }
+
+    @Nullable
+    private static View findTagInGlobalWindows(@NonNull String tag) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return null;
+        }
+        for (View windowRoot : WindowInspector.getGlobalWindowViews()) {
+            View found = windowRoot.findViewWithTag(tag);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static View findExactTextInGlobalWindows(@NonNull String exact) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return null;
+        }
+        for (View windowRoot : WindowInspector.getGlobalWindowViews()) {
+            View found = findViewWithExactText(windowRoot, exact);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static View findViewWithExactText(@NonNull View root, @NonNull String exact) {
+        if (root instanceof TextView) {
+            CharSequence text = ((TextView) root).getText();
+            if (text != null && exact.equals(text.toString())) {
+                return root;
+            }
+        }
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findViewWithExactText(group.getChildAt(i), exact);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     private static void waitForDrawerOpenState(

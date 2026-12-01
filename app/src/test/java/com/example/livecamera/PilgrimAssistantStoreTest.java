@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 import org.junit.Test;
@@ -16,12 +17,19 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
  * Unit tests covering PilgrimAssistantStore domain logic, DoubaoVisionClient gateway
- * fallback parsing, and TourAgentModels open hours / work route draft serialization.
+ * fallback parsing, TourAgentModels open hours / work route draft serialization,
+ * and Sites pilgrimage cloud draft / correction / scene_evidence / route_preview / reorder helpers.
  */
 public class PilgrimAssistantStoreTest {
+
+    private static final String[] BANNED_UI_TERMS = {
+            "SQLite", "ECDSA", "SSE", "Bearer", "Nonce",
+            "Anitabi", "Bangumi", "JSON", "API", "HTTP", "Valhalla"
+    };
 
     @Test
     public void doubaoVisionResponse_parses429FallbackModelAndMaintainsBackwardCompat() throws Exception {
@@ -514,8 +522,8 @@ public class PilgrimAssistantStoreTest {
         assertEquals(20, defaultItem.stayMinutes);
 
         JsonObject defaultJson = defaultItem.toJsonObject();
-        assertFalse(defaultJson.has("open_hours_status")); // verified is default, omitted
-        assertFalse(defaultJson.has("stay_minutes")); // 20 is default, omitted
+        assertFalse(defaultJson.has("open_hours_status"));
+        assertFalse(defaultJson.has("stay_minutes"));
 
         TourAgentModels.AgentStopItem restoredDefault = TourAgentModels.AgentStopItem.fromJson(defaultJson);
         assertNotNull(restoredDefault);
@@ -596,5 +604,453 @@ public class PilgrimAssistantStoreTest {
         assertEquals(12, key1.length());
         assertEquals(key1, key2);
         assertFalse(key1.equals(keyDifferent));
+    }
+
+    // =========================================================================
+    // New Sites Pilgrimage Contract Unit Tests
+    // =========================================================================
+
+    @Test
+    public void cloudDraftRevisionConflictAndMerge_stripsImagesAndResolves409Cleanly() {
+        TourAgentModels.AgentStopItem stopWithImage = new TourAgentModels.AgentStopItem(
+                "东京国际展示场正门",
+                "江东区有明",
+                "学园偶像同好会校舍外观",
+                35.6298,
+                139.7942,
+                "第1话",
+                "https://cdn.example.com/private-ref.jpg",
+                300,
+                4,
+                "proposed",
+                PilgrimAssistantStore.HOURS_VERIFIED,
+                "09:00 - 20:00",
+                "虹咲学园",
+                25,
+                "pt_bigsight_1",
+                296659,
+                "https://anitabi.cn/map?bangumiId=296659"
+        );
+        TourAgentModels.AgentStopItem backupUnknown = new TourAgentModels.AgentStopItem(
+                "台场海滨公园栈桥",
+                "港区台场",
+                "夜色看台",
+                35.6305,
+                139.7760,
+                "",
+                "https://cdn.example.com/should-never-sync.jpg",
+                500,
+                7,
+                "proposed",
+                PilgrimAssistantStore.HOURS_UNKNOWN,
+                PilgrimAssistantStore.UNKNOWN_HOURS_LABEL,
+                "虹咲学园",
+                20
+        );
+
+        PilgrimAssistantStore.Draft localSynced = new PilgrimAssistantStore.Draft(
+                "draft_nijigasaki",
+                "虹咲学园",
+                296659,
+                PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT,
+                180,
+                Collections.singletonList(stopWithImage),
+                Collections.singletonList(backupUnknown),
+                "2026-12-01T06:00:00Z",
+                "cloud_draft_01",
+                2
+        );
+        assertTrue(localSynced.isCloudSynced());
+        assertEquals("cloud_draft_01", localSynced.cloudId);
+        assertEquals(2, localSynced.cloudRevision);
+
+        // Round-trip local JSON preserves cloudId & cloudRevision
+        PilgrimAssistantStore.WorkRouteDraft restored =
+                PilgrimAssistantStore.WorkRouteDraft.fromJson(localSynced.toJson());
+        assertNotNull(restored);
+        assertEquals("cloud_draft_01", restored.cloudId);
+        assertEquals(2, restored.cloudRevision);
+        assertTrue(restored.isCloudSynced());
+
+        // Cloud write payload NEVER contains image_url
+        TourAgentModels.CloudDraft outboundCloud = localSynced.toCloudDraft(null);
+        JsonObject writeJson = outboundCloud.toWriteJsonObject(localSynced.cloudRevision);
+        String serializedWrite = new Gson().toJson(writeJson);
+        assertEquals(2, writeJson.get("revision").getAsInt());
+        assertFalse("Cloud draft payload must never emit image_url: " + serializedWrite,
+                serializedWrite.contains("image_url"));
+        assertFalse(serializedWrite.contains("should-never-sync.jpg"));
+
+        // Simulate 409 conflict: server has revision 3 with different stops
+        TourAgentModels.AgentStopItem cloudNewStop = new TourAgentModels.AgentStopItem(
+                "梦之大桥", "江东区青海", "插曲舞台", 35.6269, 139.7808, "第2话", "",
+                400, 5, "proposed", PilgrimAssistantStore.HOURS_VERIFIED, "", "虹咲学园", 20
+        );
+        TourAgentModels.CloudDraft serverRev3 = new TourAgentModels.CloudDraft(
+                "cloud_draft_01",
+                3,
+                "虹咲台场新版路线",
+                "虹咲学园",
+                296659,
+                "东京国际展示场正门",
+                "pt_bigsight_1",
+                "更新解说",
+                Arrays.asList(cloudNewStop, backupUnknown),
+                "2026-12-01T06:30:00Z"
+        );
+
+        PilgrimAssistantStore.DraftConflictComparison cmp =
+                PilgrimAssistantStore.buildDraftConflictComparison(localSynced, serverRev3);
+        assertEquals(2, cmp.localRevision);
+        assertEquals(3, cmp.cloudRevision);
+        assertTrue(cmp.localSummary.contains("东京国际展示场正门"));
+        assertTrue(cmp.cloudSummary.contains("梦之大桥"));
+
+        // Option A: 采用云端最新
+        PilgrimAssistantStore.WorkRouteDraft adoptedCloud =
+                PilgrimAssistantStore.resolveConflictUseCloud(localSynced, serverRev3);
+        assertEquals("cloud_draft_01", adoptedCloud.cloudId);
+        assertEquals(3, adoptedCloud.cloudRevision);
+        assertEquals(1, adoptedCloud.activeStops.size());
+        assertEquals("梦之大桥", adoptedCloud.activeStops.get(0).name);
+        assertEquals(1, adoptedCloud.backupStops.size());
+
+        // Option B: 基于最新版本覆盖保存 (keeps local stops, rebases revision to 3)
+        PilgrimAssistantStore.WorkRouteDraft rebasedOverwrite =
+                PilgrimAssistantStore.resolveConflictOverwriteWithLocal(localSynced, serverRev3);
+        assertEquals("cloud_draft_01", rebasedOverwrite.cloudId);
+        assertEquals(3, rebasedOverwrite.cloudRevision);
+        assertEquals(1, rebasedOverwrite.activeStops.size());
+        assertEquals("东京国际展示场正门", rebasedOverwrite.activeStops.get(0).name);
+
+        // Cloud merge selections preserve both original drafts and emit draft_id + revision + stop_names
+        PilgrimAssistantStore.WorkRouteDraft secondCloudDraft = new PilgrimAssistantStore.WorkRouteDraft(
+                "draft_second",
+                "孤独摇滚！",
+                328609,
+                PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT,
+                180,
+                Collections.singletonList(new TourAgentModels.AgentStopItem(
+                        "下北泽站北口", "", "", 35.6616, 139.6666, "", "", 100, 2, "proposed")),
+                Collections.emptyList(),
+                "2026-12-01T06:10:00Z",
+                "cloud_draft_02",
+                4
+        );
+        Set<String> mergePick = new HashSet<>(Arrays.asList("东京国际展示场正门", "下北泽站北口"));
+        List<TourAgentModels.DraftMergeSelection> selections =
+                PilgrimAssistantStore.buildCloudMergeSelections(localSynced, secondCloudDraft, mergePick);
+        assertEquals(2, selections.size());
+        assertEquals("cloud_draft_01", selections.get(0).draftId);
+        assertEquals(2, selections.get(0).revision);
+        assertEquals(Collections.singletonList("东京国际展示场正门"), selections.get(0).stopNames);
+        assertEquals("cloud_draft_02", selections.get(1).draftId);
+        assertEquals(4, selections.get(1).revision);
+        assertEquals(Collections.singletonList("下北泽站北口"), selections.get(1).stopNames);
+    }
+
+    @Test
+    public void canRememberCorrectionAndVisionPartition_enforceFingerprintGateAndSourceLinks() {
+        // Strict remember=true gating on user checkbox + non-empty imageFingerprint
+        assertFalse(PilgrimAssistantStore.canRememberCorrection(false, "fp_sha256_abc123"));
+        assertFalse(PilgrimAssistantStore.canRememberCorrection(true, null));
+        assertFalse(PilgrimAssistantStore.canRememberCorrection(true, ""));
+        assertFalse(PilgrimAssistantStore.canRememberCorrection(true, "   "));
+        assertTrue(PilgrimAssistantStore.canRememberCorrection(true, "fp_sha256_abc123"));
+
+        // VisionWorkCandidate partitioning into 已核实取景来源 vs 待核实线索
+        TourAgentModels.VisionWorkCandidate verifiedCand = new TourAgentModels.VisionWorkCandidate(
+                "LoveLive! 虹咲学园学园偶像同好会",
+                296659,
+                "东京国际展示场",
+                true,
+                "主角学园外观原型",
+                "https://example.org/evidence/nijigasaki"
+        );
+        TourAgentModels.VisionWorkCandidate unverifiedClue = new TourAgentModels.VisionWorkCandidate(
+                "命运石之门",
+                0,
+                "有明会展走廊",
+                false,
+                "建筑玻璃幕墙风格近似",
+                ""
+        );
+        PilgrimAssistantStore.VisionCandidatePartition part =
+                PilgrimAssistantStore.partitionVisionCandidates(
+                        Arrays.asList(verifiedCand, unverifiedClue),
+                        null
+                );
+        assertEquals(1, part.verifiedSources.size());
+        assertEquals("东京国际展示场", part.verifiedSources.get(0).spotName);
+        assertEquals("https://example.org/evidence/nijigasaki", part.verifiedSources.get(0).sourceUrl);
+        assertEquals(1, part.unverifiedClues.size());
+        assertEquals("命运石之门", part.unverifiedClues.get(0).workName);
+        assertFalse(part.unverifiedClues.get(0).verifiedSpotEvidence);
+    }
+
+    @Test
+    public void presentSceneEvidenceAndOutboundIntent_separateStatusesAndEnforceUnverifiedShotTag() {
+        TourAgentModels.AgentContextSnapshot sceneCtx = new TourAgentModels.AgentContextSnapshot(
+                "home_result", "孤独摇滚！", 328609, "下北泽 SHELTER", "", 35.6616, 139.6666, 0, "", null, null, "", ""
+        ).withSpotConfirmed(true, "pt_shelter");
+
+        assertEquals("ask_scene", PilgrimAssistantStore.resolveOutboundChatIntent("", "这里早上几点拍照光线最好？", sceneCtx));
+        assertEquals("explain_detail", PilgrimAssistantStore.resolveOutboundChatIntent("explain_detail", "查看详细解读", sceneCtx));
+        assertEquals("nearby_spots", PilgrimAssistantStore.resolveOutboundChatIntent("", "查一下附近同作机位", sceneCtx));
+        assertEquals("plan_route", PilgrimAssistantStore.resolveOutboundChatIntent("", "帮我排一条顺路路线", sceneCtx));
+
+        // 1. Verified work + spot + shot
+        TourAgentModels.SceneEvidence verifiedShot = new TourAgentModels.SceneEvidence(
+                "verified",
+                "verified",
+                "verified",
+                "孤独摇滚！",
+                "https://bgm.tv/subject/328609",
+                "2022-10-08",
+                "",
+                "下北泽 SHELTER",
+                "第8话",
+                1105,
+                "",
+                "https://example.org/scene/ep8",
+                "地下演出入口台阶"
+        );
+        PilgrimAssistantStore.SceneEvidencePresentation verifiedPres =
+                PilgrimAssistantStore.presentSceneEvidence(verifiedShot, sceneCtx, true);
+        assertTrue(verifiedPres.workVerified);
+        assertTrue(verifiedPres.spotVerified);
+        assertTrue(verifiedPres.sceneVerified);
+        assertEquals("第8话", verifiedPres.episodeLabel);
+        assertEquals("18:25", verifiedPres.timestampLabel);
+        assertEquals("https://example.org/scene/ep8", verifiedPres.sourceUrl);
+        assertEquals("", verifiedPres.unverifiedTag);
+
+        // 2. Verified work & spot, unverified shot -> MUST display exact 此点位对应的具体桥段待核实
+        TourAgentModels.SceneEvidence unverifiedShot = new TourAgentModels.SceneEvidence(
+                "verified",
+                "verified",
+                "unverified",
+                "孤独摇滚！",
+                "",
+                "",
+                "",
+                "下北泽 SHELTER",
+                "第8话",
+                1105,
+                "",
+                "https://example.org/should-hide-when-unverified",
+                ""
+        );
+        PilgrimAssistantStore.SceneEvidencePresentation unverifiedPres =
+                PilgrimAssistantStore.presentSceneEvidence(unverifiedShot, sceneCtx, true);
+        assertTrue(unverifiedPres.workVerified);
+        assertTrue(unverifiedPres.spotVerified);
+        assertFalse(unverifiedPres.sceneVerified);
+        assertEquals("", unverifiedPres.episodeLabel);
+        assertEquals("", unverifiedPres.sourceUrl);
+        assertEquals("此点位对应的具体桥段待核实", unverifiedPres.unverifiedTag);
+
+        // 3. Offline / null SceneEvidence -> also enforces exact 此点位对应的具体桥段待核实
+        PilgrimAssistantStore.SceneEvidencePresentation offlinePres =
+                PilgrimAssistantStore.presentSceneEvidence(null, sceneCtx, true);
+        assertFalse(offlinePres.sceneVerified);
+        assertEquals("此点位对应的具体桥段待核实", offlinePres.unverifiedTag);
+    }
+
+    @Test
+    public void routePreviewHelpers_enforceOptInCurrentLocationCapSixStopsAndRenderAllFiveStatuses() {
+        List<TourAgentModels.AgentStopItem> sevenStops = new ArrayList<>();
+        for (int i = 1; i <= 7; i++) {
+            sevenStops.add(new TourAgentModels.AgentStopItem(
+                    "机位" + i, "", "", 35.60 + i * 0.001, 139.70 + i * 0.001, "", "",
+                    200, 3, "proposed", PilgrimAssistantStore.HOURS_VERIFIED, "", "测试作品", 20
+            ));
+        }
+        PilgrimAssistantStore.WorkRouteDraft draft = new PilgrimAssistantStore.WorkRouteDraft(
+                "draft_7", "测试作品", 100, PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT, 180,
+                sevenStops, Collections.emptyList(), null
+        );
+        TimeZone tokyoTz = TimeZone.getTimeZone("GMT+09:00");
+        String departIso = PilgrimAssistantStore.formatIsoWithTimezone(1_764_570_000_000L, tokyoTz);
+        String returnIso = PilgrimAssistantStore.formatIsoPlusMinutes(1_764_570_000_000L, 180, tokyoTz);
+        assertTrue(departIso.endsWith("+09:00"));
+        assertTrue(returnIso.endsWith("+09:00"));
+
+        // Default (not opted in): confirmed_spot, use_current_location omitted/false, capped at 6 stops
+        TourAgentModels.RoutePreviewRequest defaultReq = PilgrimAssistantStore.buildRoutePreviewRequest(
+                draft, null, false, departIso, returnIso, null
+        );
+        assertEquals(TourAgentModels.RoutePreviewRequest.START_KIND_CONFIRMED_SPOT, defaultReq.startKind);
+        assertFalse(defaultReq.useCurrentLocation);
+        assertEquals(6, defaultReq.stops.size());
+
+        // Explicit user opt-in: current_location + use_current_location=true
+        TourAgentModels.RoutePreviewRequest optInReq = PilgrimAssistantStore.buildRoutePreviewRequest(
+                draft, null, true, departIso, null, Collections.singletonList("待确认神社")
+        );
+        JsonObject optInJson = optInReq.toJsonObject();
+        assertEquals("current_location", optInJson.get("start_kind").getAsString());
+        assertTrue(optInJson.get("use_current_location").getAsBoolean());
+        assertEquals(1, optInReq.includeUnverifiedNames.size());
+
+        // All 5 RoutePreviewResult statuses
+        TourAgentModels.AgentStopItem sampleStop = sevenStops.get(0);
+        TourAgentModels.RoutePreviewResult.ScheduledStop sched =
+                new TourAgentModels.RoutePreviewResult.ScheduledStop(
+                        sampleStop, "2026-12-01T10:00:00+09:00", "2026-12-01T10:25:00+09:00",
+                        PilgrimAssistantStore.HOURS_VERIFIED, "09:00-17:00", "", ""
+                );
+        TourAgentModels.RoutePreviewResult.AlternativeStop altUnknown =
+                new TourAgentModels.RoutePreviewResult.AlternativeStop(
+                        new TourAgentModels.AgentStopItem("未知营业纪念馆", "", "", 35.61, 139.71, "", "",
+                                300, 4, "proposed", PilgrimAssistantStore.HOURS_UNKNOWN, "开放时间待确认", "测试作品", 20),
+                        "开放时间待确认",
+                        PilgrimAssistantStore.HOURS_UNKNOWN,
+                        "开放时间待确认"
+                );
+
+        // 1) scheduled
+        PilgrimAssistantStore.RoutePreviewPresentation pScheduled =
+                PilgrimAssistantStore.presentRoutePreviewResult(new TourAgentModels.RoutePreviewResult(
+                        TourAgentModels.RoutePreviewResult.STATUS_SCHEDULED, "walk",
+                        Collections.singletonList(sched), Collections.emptyList(), "2026-12-01T11:00:00+09:00", null
+                ));
+        assertFalse(pScheduled.isNavigationFallback);
+        assertFalse(pScheduled.hasReturnConflict);
+        assertEquals(1, pScheduled.scheduledStops.size());
+        assertNoBannedTerms(pScheduled.noticeText);
+
+        // 2) navigation_unavailable
+        PilgrimAssistantStore.RoutePreviewPresentation pNavUnavail =
+                PilgrimAssistantStore.presentRoutePreviewResult(new TourAgentModels.RoutePreviewResult(
+                        TourAgentModels.RoutePreviewResult.STATUS_NAVIGATION_UNAVAILABLE, "",
+                        Collections.emptyList(), Collections.emptyList(), "", null
+                ));
+        assertTrue(pNavUnavail.isNavigationFallback);
+        assertNoBannedTerms(pNavUnavail.noticeText);
+
+        // 3) no_eligible_stops & 4) opening_hours_conflict -> move unknown alternatives to backup
+        PilgrimAssistantStore.RoutePreviewPresentation pNoEligible =
+                PilgrimAssistantStore.presentRoutePreviewResult(new TourAgentModels.RoutePreviewResult(
+                        TourAgentModels.RoutePreviewResult.STATUS_NO_ELIGIBLE_STOPS, "",
+                        Collections.emptyList(), Collections.singletonList(altUnknown), "", null
+                ));
+        assertTrue(pNoEligible.requiresUnverifiedSelection);
+        assertTrue(pNoEligible.noticeText.contains("备选（开放时间待确认）"));
+
+        PilgrimAssistantStore.RoutePreviewPresentation pHoursConflict =
+                PilgrimAssistantStore.presentRoutePreviewResult(new TourAgentModels.RoutePreviewResult(
+                        TourAgentModels.RoutePreviewResult.STATUS_OPENING_HOURS_CONFLICT, "",
+                        Collections.singletonList(sched), Collections.singletonList(altUnknown), "", null
+                ));
+        assertTrue(pHoursConflict.requiresUnverifiedSelection);
+        PilgrimAssistantStore.WorkRouteDraft withBackupMerged =
+                PilgrimAssistantStore.mergePreviewAlternativesIntoBackup(draft, pHoursConflict.unverifiedAlternatives);
+        assertEquals(1, withBackupMerged.backupStops.size());
+        assertEquals("未知营业纪念馆", withBackupMerged.backupStops.get(0).name);
+
+        // 5) return_conflict -> preserves draft stops until user explicitly accepts drop suggestion
+        TourAgentModels.RoutePreviewResult.DropSuggestion drop =
+                new TourAgentModels.RoutePreviewResult.DropSuggestion("机位6", 38, "2026-12-01T12:40:00+09:00", true);
+        PilgrimAssistantStore.RoutePreviewPresentation pReturnConflict =
+                PilgrimAssistantStore.presentRoutePreviewResult(new TourAgentModels.RoutePreviewResult(
+                        TourAgentModels.RoutePreviewResult.STATUS_RETURN_CONFLICT, "walk",
+                        Collections.singletonList(sched), Collections.emptyList(), "2026-12-01T13:18:00+09:00", drop
+                ));
+        assertTrue(pReturnConflict.hasReturnConflict);
+        assertNotNull(pReturnConflict.dropSuggestion);
+        assertEquals("机位6", pReturnConflict.dropSuggestion.stopName);
+        assertEquals(38, pReturnConflict.dropSuggestion.savedMinutes);
+        assertTrue(pReturnConflict.dropSuggestion.satisfiesReturn);
+        assertTrue(pReturnConflict.dropSuggestionText.contains("机位6"));
+        assertTrue(pReturnConflict.dropSuggestionText.contains("38"));
+        assertEquals(7, draft.activeStops.size()); // Unmutated!
+
+        PilgrimAssistantStore.WorkRouteDraft afterUserConfirmedDrop =
+                PilgrimAssistantStore.applyAcceptedDropSuggestion(draft, "机位6");
+        assertEquals(6, afterUserConfirmedDrop.activeStops.size());
+    }
+
+    @Test
+    public void actionPrepareReorderDiffAndFriendlyErrors_renderBeforeAfterAndDeEngineeredCopy() {
+        List<TourAgentModels.OrderedStopRef> prevOrder = Arrays.asList(
+                new TourAgentModels.OrderedStopRef(11, "秋叶原无线电会馆"),
+                new TourAgentModels.OrderedStopRef(12, "神田明神"),
+                new TourAgentModels.OrderedStopRef(13, "柳森神社")
+        );
+        List<TourAgentModels.OrderedStopRef> nextOrder = Arrays.asList(
+                new TourAgentModels.OrderedStopRef(13, "柳森神社"),
+                new TourAgentModels.OrderedStopRef(11, "秋叶原无线电会馆"),
+                new TourAgentModels.OrderedStopRef(12, "神田明神")
+        );
+
+        TourAgentModels.ActionPrepareResult reorderPrep = new TourAgentModels.ActionPrepareResult(
+                "card_reorder_1",
+                "prop_reorder_99",
+                "hash_reorder_99",
+                "travel_plan_reorder_stops",
+                "重排站点预览",
+                "",
+                "pending_confirmation",
+                42,
+                "秋叶原一日巡礼",
+                "东京",
+                "",
+                0,
+                false,
+                "确认调整顺序",
+                "暂不调整",
+                Collections.emptyList(),
+                prevOrder,
+                nextOrder
+        );
+
+        PilgrimAssistantStore.ReorderDiffPresentation reorderPres =
+                PilgrimAssistantStore.presentActionPrepare(reorderPrep);
+        assertTrue(reorderPres.hasReorderDiff);
+        assertEquals("秋叶原一日巡礼", reorderPres.targetPlanLabel);
+        assertEquals("1.秋叶原无线电会馆 → 2.神田明神 → 3.柳森神社", reorderPres.beforeOrderText);
+        assertEquals("1.柳森神社 → 2.秋叶原无线电会馆 → 3.神田明神", reorderPres.afterOrderText);
+        assertNoBannedTerms(reorderPres.countsSummary);
+
+        // Legacy route-missing 404 vs domain 404
+        TourAgentApiClient.SitesApiException legacyHtml404 =
+                new TourAgentApiClient.SitesApiException(404, "Not Found", "404", "<html>404 Not Found</html>");
+        TourAgentApiClient.SitesApiException domainPlan404 =
+                new TourAgentApiClient.SitesApiException(
+                        404,
+                        "行程不存在",
+                        "plan_not_found",
+                        "{\"success\":false,\"error_code\":\"plan_not_found\",\"message\":\"行程不存在\"}"
+                );
+        TourAgentApiClient.SitesApiException auth401 =
+                new TourAgentApiClient.SitesApiException(401, "未登录", "unauthorized", "{\"success\":false}");
+        TourAgentApiClient.SitesApiException conflict409 =
+                new TourAgentApiClient.SitesApiException(409, "预览已过期", "proposal_conflict", "{\"success\":false}");
+
+        assertTrue(PilgrimAssistantStore.isRouteMissingOnLegacyServer(legacyHtml404));
+        assertFalse(PilgrimAssistantStore.isRouteMissingOnLegacyServer(domainPlan404));
+
+        String msg401 = PilgrimAssistantStore.formatFriendlySitesError(auth401, "默认提示");
+        String msg404 = PilgrimAssistantStore.formatFriendlySitesError(domainPlan404, "默认提示");
+        String msg409 = PilgrimAssistantStore.formatFriendlySitesError(conflict409, "默认提示");
+        assertTrue(msg401.contains("登录"));
+        assertTrue(msg404.contains("不存在") || msg404.contains("不属于当前登录账号"));
+        assertTrue(msg409.contains("过期") || msg409.contains("变化"));
+
+        String scrubbed = PilgrimAssistantStore.scrubTechnicalJargon(
+                "来自 Bangumi 与 Anitabi 的 JSON API HTTP SSE SQLite Valhalla ECDSA Bearer Nonce 说明"
+        );
+        assertNoBannedTerms(scrubbed);
+        assertNoBannedTerms(msg401);
+        assertNoBannedTerms(msg404);
+        assertNoBannedTerms(msg409);
+    }
+
+    private static void assertNoBannedTerms(String text) {
+        for (String term : BANNED_UI_TERMS) {
+            assertFalse("UI copy must never expose '" + term + "' in: " + text,
+                    text.toLowerCase().contains(term.toLowerCase()));
+        }
     }
 }

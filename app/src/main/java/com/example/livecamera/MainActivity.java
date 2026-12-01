@@ -82,6 +82,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -303,6 +304,8 @@ public class MainActivity extends AppCompatActivity {
     private String lastVisionModelLabel;
     private boolean lastVisionFallbackUsed;
     private String lastVisionFallbackReason;
+    @Nullable private String lastVisionImageFingerprint;
+    @NonNull private List<TourAgentModels.VisionWorkCandidate> lastVisionWorkCandidates = Collections.emptyList();
     private final Set<String> currentUsageEventIds = new HashSet<>();
     private String lastManualCorrectedAnimeName;
     private String lastManualCorrectedLocationName;
@@ -1531,7 +1534,8 @@ public class MainActivity extends AppCompatActivity {
                 lastVisionFallbackReason,
                 spotConfirmed,
                 workCandidates
-        );
+        ).withImageFingerprint(chooseFirstNonBlank(lastVisionImageFingerprint, currentImageFingerprint))
+                .withVerifiedWorkCandidates(lastVisionWorkCandidates);
         if (asSheet) {
             AgentAssistantSheet.show(this, snapshot);
         } else {
@@ -2006,6 +2010,8 @@ public class MainActivity extends AppCompatActivity {
         lastVisionModelLabel = null;
         lastVisionFallbackUsed = false;
         lastVisionFallbackReason = null;
+        lastVisionImageFingerprint = null;
+        lastVisionWorkCandidates = Collections.emptyList();
         clearCurrentCandidateState();
         clearLocationRoutingState();
         int searchGeneration = beginNewSearchGeneration();
@@ -2420,6 +2426,8 @@ public class MainActivity extends AppCompatActivity {
         lastVisionModelLabel = null;
         lastVisionFallbackUsed = false;
         lastVisionFallbackReason = null;
+        lastVisionImageFingerprint = null;
+        lastVisionWorkCandidates = Collections.emptyList();
         clearCurrentResultSnapshot();
         clearCurrentCandidateState();
         clearLocationRoutingState();
@@ -8832,6 +8840,8 @@ public class MainActivity extends AppCompatActivity {
                 : chooseFirstNonBlank(response.actualModelLabel, response.modelName);
         lastVisionFallbackUsed = response != null && response.fallbackUsed;
         lastVisionFallbackReason = response == null ? null : response.fallbackReason;
+        lastVisionImageFingerprint = response == null ? null : response.getImageFingerprint();
+        lastVisionWorkCandidates = response == null ? Collections.emptyList() : response.getWorkCandidates();
         lastDoubaoUsageStats = response == null ? null : response.usageStats;
         lastDoubaoUsageEventId = response == null ? null : response.usageEventId;
         captureUsageEventId(lastDoubaoUsageEventId);
@@ -9473,6 +9483,8 @@ public class MainActivity extends AppCompatActivity {
         lastVisionModelLabel = null;
         lastVisionFallbackUsed = false;
         lastVisionFallbackReason = null;
+        lastVisionImageFingerprint = null;
+        lastVisionWorkCandidates = Collections.emptyList();
         currentUsageEventIds.clear();
     }
 

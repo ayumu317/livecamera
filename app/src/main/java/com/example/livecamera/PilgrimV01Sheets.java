@@ -2,10 +2,14 @@ package com.example.livecamera;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -22,6 +26,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.CompoundButtonCompat;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -30,20 +35,44 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
- * Theme-aware Material 3 BottomSheetDialog flows for Pilgrimage Assistant v0.1 (§2.1-§2.4):
- * 1. Work candidate selection & manual correction (verified primary vs unverified "更多候选", opt-in memory)
- * 2. Layered guide sheet (spoiler-free brief, spot confirmation / user-tapped navigation, opt-in detail)
- * 3. Multi-work editable route draft, backup pool, return-conflict advisor & cross-work selective merge
- * 4. Opt-in "行程中" active risk alerts with explicit user confirmation before replanning
+ * Theme-aware Material 3 BottomSheetDialog flows for Pilgrimage Assistant v0.1 & Sites integration:
+ * 1. Work candidate selection & manual correction (已核实取景来源 vs 待核实线索, source links, fingerprint-gated remember)
+ * 2. Layered guide sheet (spoiler-free brief, opt-in 查看详细解读 -> intent:"explain_detail" + SceneEvidence)
+ * 3. Cloud-synced route drafts (/drafts, 409 conflict compare dialog, /drafts/merge) & /routes/preview (5 statuses)
+ * 4. Formal travel plan prepare & confirm (/actions/prepare + /actions/{id}/confirm + reorder diff)
+ * 5. Opt-in "行程中" active risk alerts with explicit user confirmation before replanning
  */
 public final class PilgrimV01Sheets {
 
+    public static final String TAG_CANDIDATE_VERIFIED_SECTION = "pilgrim_verified_candidates_section";
+    public static final String TAG_CANDIDATE_UNVERIFIED_TOGGLE = "pilgrim_unverified_candidates_toggle";
+    public static final String TAG_CANDIDATE_REMEMBER_CHECKBOX = "pilgrim_remember_correction_checkbox";
+    public static final String TAG_GUIDE_EXPLAIN_DETAIL_BUTTON = "pilgrim_explain_detail_button";
+    public static final String TAG_GUIDE_SCENE_EVIDENCE_CARD = "pilgrim_scene_evidence_card";
+    public static final String TAG_DRAFT_SYNC_CLOUD_BUTTON = "pilgrim_draft_sync_cloud_button";
+    public static final String TAG_DRAFT_CONFLICT_USE_CLOUD = "pilgrim_draft_conflict_use_cloud";
+    public static final String TAG_DRAFT_CONFLICT_OVERWRITE = "pilgrim_draft_conflict_overwrite";
+    public static final String TAG_PREVIEW_CURRENT_LOCATION_OPT_IN = "pilgrim_preview_current_location_checkbox";
+    public static final String TAG_PREVIEW_RUN_BUTTON = "pilgrim_preview_run_button";
+    public static final String TAG_PREVIEW_RESULT_CONTAINER = "pilgrim_preview_result_container";
+    public static final String TAG_PREVIEW_DROP_ACCEPT_BUTTON = "pilgrim_preview_drop_accept_button";
+    public static final String TAG_PREVIEW_DROP_KEEP_BUTTON = "pilgrim_preview_drop_keep_button";
+    public static final String TAG_PREPARE_SWITCH_PLAN_BUTTON = "pilgrim_prepare_switch_plan_button";
+    public static final String TAG_PREPARE_CONFIRM_BUTTON = "pilgrim_prepare_confirm_button";
+    public static final String TAG_PREPARE_REORDER_DIFF_CARD = "pilgrim_prepare_reorder_diff_card";
+
     private static final int[] QUICK_REMAINING_MINUTES = {90, 120, 180, 240};
+    private static final int[] QUICK_DEPART_OFFSET_MINUTES = {0, 30, 60};
+    private static final String[] QUICK_DEPART_OFFSET_LABELS = {"现在出发", "30分钟后", "1小时后"};
+
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
     private PilgrimV01Sheets() {
     }
@@ -56,6 +85,17 @@ public final class PilgrimV01Sheets {
                 boolean spotConfirmed,
                 boolean saveLongTermMemory
         );
+
+        default void onSelectionApplied(
+                @NonNull String workName,
+                int subjectId,
+                @NonNull String spotName,
+                @NonNull String pointId,
+                boolean spotConfirmed,
+                boolean saveLongTermMemory
+        ) {
+            onSelectionApplied(workName, subjectId, spotName, spotConfirmed, saveLongTermMemory);
+        }
     }
 
     public interface GuideActionCallback {
@@ -64,12 +104,18 @@ public final class PilgrimV01Sheets {
         void onNavigateSpotRequested();
 
         void onAskDetailedInChat(@NonNull String prompt);
+
+        default void onDetailedAnalysisLoaded(@NonNull TourAgentModels.AgentTurnResult turnResult) {
+        }
     }
 
     public interface RouteDraftCallback {
         void onDraftUpdated(@NonNull PilgrimAssistantStore.WorkRouteDraft updated);
 
         void onRequestConfirmSaveToPlan(@NonNull PilgrimAssistantStore.WorkRouteDraft draft);
+
+        default void onRequestReorderExistingPlan(int planId, @NonNull String planTitle) {
+        }
     }
 
     public interface InTripCallback {
@@ -78,12 +124,16 @@ public final class PilgrimV01Sheets {
         void onApplySkipStopAndReplan(@NonNull PilgrimAssistantStore.WorkRouteDraft updatedDraft);
     }
 
+    public interface ActionConfirmedCallback {
+        void onConfirmed(@NonNull TourAgentModels.AgentActionConfirmResult confirmResult);
+    }
+
     private interface DraftConsumer {
         void accept(@NonNull PilgrimAssistantStore.WorkRouteDraft draft);
     }
 
     // =========================================================================
-    // 1. Work Candidate Selection & Manual Correction Sheet (§2.1, §2.2, §2.4)
+    // 1. Work Candidate Selection & Manual Correction Sheet
     // =========================================================================
 
     public static void showWorkCandidateAndCorrectionSheet(
@@ -100,8 +150,8 @@ public final class PilgrimV01Sheets {
                 ? TourAgentModels.AgentContextSnapshot.empty()
                 : contextSnapshot;
         final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        final PilgrimAssistantStore.CandidatePartition partition =
-                PilgrimAssistantStore.partitionCandidates(candidates);
+        final PilgrimAssistantStore.VisionCandidatePartition partition =
+                PilgrimAssistantStore.partitionVisionCandidates(ctx.verifiedWorkCandidates, candidates);
 
         final BottomSheetDialog dialog = new BottomSheetDialog(activity);
         final String subtitle = ctx.locationName.isEmpty()
@@ -112,6 +162,7 @@ public final class PilgrimV01Sheets {
 
         final int[] pickedSubjectId = {ctx.subjectId};
         final String[] pickedWorkName = {ctx.animeName};
+        final String[] pickedPointId = {ctx.pointId};
 
         final EditText etWorkName = createStyledInput(
                 activity,
@@ -126,11 +177,15 @@ public final class PilgrimV01Sheets {
                 ctx.locationName
         );
 
+        final boolean hasFingerprint = !ctx.imageFingerprint.trim().isEmpty();
         final CheckBox cbRemember = new CheckBox(activity);
-        cbRemember.setText("长期记住此次纠正（仅对本人账号生效）");
-        cbRemember.setTextColor(palette.textPrimary);
+        cbRemember.setTag(TAG_CANDIDATE_REMEMBER_CHECKBOX);
+        cbRemember.setContentDescription(TAG_CANDIDATE_REMEMBER_CHECKBOX);
+        cbRemember.setText("长期记住此次同图纠正（仅本人账号生效）");
+        cbRemember.setTextColor(hasFingerprint ? palette.textPrimary : palette.textSecondary);
         cbRemember.setTextSize(13.5f);
-        cbRemember.setChecked(false); // Strictly opt-in per §2.2 & §2.4
+        cbRemember.setChecked(false);
+        cbRemember.setEnabled(hasFingerprint);
         styleCheckBox(cbRemember, palette);
 
         // Existing correction memory pill (tap to apply immediately)
@@ -180,6 +235,7 @@ public final class PilgrimV01Sheets {
                         existingMemory.correctedWork,
                         0,
                         memSpot,
+                        "",
                         confirmed,
                         false
                 );
@@ -187,21 +243,23 @@ public final class PilgrimV01Sheets {
             content.addView(memoryCard);
         }
 
-        // Primary section: verified candidates side-by-side
-        content.addView(createSectionHeader(
+        // Primary section: 已核实取景来源 (verifiedSpotEvidence == true)
+        LinearLayout verifiedHeader = createSectionHeader(
                 activity,
                 palette,
-                "已核实候选作品",
-                partition.primaryVerified.isEmpty()
+                "已核实取景来源",
+                partition.verifiedSources.isEmpty()
                         ? "暂无"
-                        : partition.primaryVerified.size() + " 项 · 点击即选"
-        ));
+                        : partition.verifiedSources.size() + " 项 · 点击即选"
+        );
+        verifiedHeader.setTag(TAG_CANDIDATE_VERIFIED_SECTION);
+        content.addView(verifiedHeader);
 
-        if (partition.primaryVerified.isEmpty()) {
+        if (partition.verifiedSources.isEmpty()) {
             content.addView(createInfoBanner(
                     activity,
                     palette,
-                    "当前点位暂未匹配到已核实候选作品，可展开下方待核实线索或直接手动填写。"
+                    "当前点位暂未匹配到已核实取景来源，可展开下方待核实线索或直接手动填写。"
             ));
         } else {
             LinearLayout gridContainer = new LinearLayout(activity);
@@ -211,7 +269,7 @@ public final class PilgrimV01Sheets {
             gridLp.bottomMargin = dp(activity, 10);
             gridContainer.setLayoutParams(gridLp);
 
-            List<PilgrimAssistantStore.WorkCandidate> verified = partition.primaryVerified;
+            List<TourAgentModels.VisionWorkCandidate> verified = partition.verifiedSources;
             for (int i = 0; i < verified.size(); i += 2) {
                 LinearLayout row = new LinearLayout(activity);
                 row.setOrientation(LinearLayout.HORIZONTAL);
@@ -221,21 +279,26 @@ public final class PilgrimV01Sheets {
                 rowLp.bottomMargin = dp(activity, 8);
                 row.setLayoutParams(rowLp);
 
-                PilgrimAssistantStore.WorkCandidate left = verified.get(i);
-                View leftCard = createVerifiedCandidateCard(
-                        activity, palette, left,
+                TourAgentModels.VisionWorkCandidate left = verified.get(i);
+                View leftCard = createVerifiedVisionCandidateCard(
+                        activity,
+                        palette,
+                        left,
                         left.workName.equalsIgnoreCase(ctx.animeName),
                         v -> {
                             UiMotionHelper.confirm(v);
                             String resolvedSpot = left.spotName.isEmpty() ? ctx.locationName : left.spotName;
                             boolean confirmed = !left.spotName.isEmpty();
+                            boolean remember = PilgrimAssistantStore.canRememberCorrection(
+                                    cbRemember.isChecked(), ctx.imageFingerprint);
                             dialog.dismiss();
                             callback.onSelectionApplied(
                                     left.workName,
                                     left.subjectId,
                                     resolvedSpot,
+                                    "",
                                     confirmed,
-                                    cbRemember.isChecked()
+                                    remember
                             );
                         }
                 );
@@ -247,21 +310,26 @@ public final class PilgrimV01Sheets {
                 row.addView(leftCard, leftLp);
 
                 if (i + 1 < verified.size()) {
-                    PilgrimAssistantStore.WorkCandidate right = verified.get(i + 1);
-                    View rightCard = createVerifiedCandidateCard(
-                            activity, palette, right,
+                    TourAgentModels.VisionWorkCandidate right = verified.get(i + 1);
+                    View rightCard = createVerifiedVisionCandidateCard(
+                            activity,
+                            palette,
+                            right,
                             right.workName.equalsIgnoreCase(ctx.animeName),
                             v -> {
                                 UiMotionHelper.confirm(v);
                                 String resolvedSpot = right.spotName.isEmpty() ? ctx.locationName : right.spotName;
                                 boolean confirmed = !right.spotName.isEmpty();
+                                boolean remember = PilgrimAssistantStore.canRememberCorrection(
+                                        cbRemember.isChecked(), ctx.imageFingerprint);
                                 dialog.dismiss();
                                 callback.onSelectionApplied(
                                         right.workName,
                                         right.subjectId,
                                         resolvedSpot,
+                                        "",
                                         confirmed,
-                                        cbRemember.isChecked()
+                                        remember
                                 );
                             }
                     );
@@ -273,14 +341,15 @@ public final class PilgrimV01Sheets {
             content.addView(gridContainer);
         }
 
-        // Collapsible section: 更多候选（待核实）
-        if (!partition.moreUnverified.isEmpty()) {
+        // Collapsible section: 待核实线索 · 更多候选 (verifiedSpotEvidence == false)
+        if (!partition.unverifiedClues.isEmpty()) {
             MaterialCardView moreToggleCard = createTintedCard(
                     activity,
                     palette.surfaceElevated,
                     palette.stroke,
                     14
             );
+            moreToggleCard.setTag(TAG_CANDIDATE_UNVERIFIED_TOGGLE);
             LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             mtLp.bottomMargin = dp(activity, 8);
@@ -292,7 +361,7 @@ public final class PilgrimV01Sheets {
             toggleRow.setPadding(dp(activity, 14), dp(activity, 11), dp(activity, 14), dp(activity, 11));
 
             TextView tvMoreTitle = new TextView(activity);
-            tvMoreTitle.setText("更多候选（待核实 · " + partition.moreUnverified.size() + "）");
+            tvMoreTitle.setText("待核实线索 · 更多候选（" + partition.unverifiedClues.size() + "）");
             tvMoreTitle.setTextColor(palette.textPrimary);
             tvMoreTitle.setTextSize(13.5f);
             tvMoreTitle.setTypeface(null, Typeface.BOLD);
@@ -316,7 +385,7 @@ public final class PilgrimV01Sheets {
             moreListContainer.setLayoutParams(mlLp);
 
             final List<MaterialCardView> unverifiedCards = new ArrayList<>();
-            for (PilgrimAssistantStore.WorkCandidate cand : partition.moreUnverified) {
+            for (TourAgentModels.VisionWorkCandidate cand : partition.unverifiedClues) {
                 MaterialCardView card = createTintedCard(
                         activity,
                         palette.surfaceElevated,
@@ -346,7 +415,7 @@ public final class PilgrimV01Sheets {
 
                 TextView tvPending = createPillBadge(
                         activity,
-                        "线索待核实",
+                        "待核实线索",
                         amberTextColor(palette),
                         amberBgColor(palette)
                 );
@@ -356,15 +425,16 @@ public final class PilgrimV01Sheets {
                 topRow.addView(tvPending, pLp);
                 inner.addView(topRow);
 
-                if (!cand.spotName.isEmpty() || !cand.evidenceNote.isEmpty()) {
+                String cleanEvidence = PilgrimAssistantStore.scrubTechnicalJargon(cand.evidenceNote);
+                if (!cand.spotName.isEmpty() || !cleanEvidence.isEmpty()) {
                     TextView tvNote = new TextView(activity);
                     StringBuilder sb = new StringBuilder();
                     if (!cand.spotName.isEmpty()) {
                         sb.append("候选机位：").append(cand.spotName);
                     }
-                    if (!cand.evidenceNote.isEmpty()) {
+                    if (!cleanEvidence.isEmpty()) {
                         if (sb.length() > 0) sb.append(" · ");
-                        sb.append(cand.evidenceNote);
+                        sb.append(cleanEvidence);
                     }
                     tvNote.setText(sb.toString());
                     tvNote.setTextColor(palette.textSecondary);
@@ -375,6 +445,20 @@ public final class PilgrimV01Sheets {
                     inner.addView(tvNote, nLp);
                 }
 
+                if (!cand.sourceUrl.isEmpty()) {
+                    MaterialButton btnSrc = createCompactActionButton(
+                            activity, "查看来源 ↗", palette.primary, palette.softPrimaryBg);
+                    LinearLayout.LayoutParams srcLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    srcLp.topMargin = dp(activity, 6);
+                    btnSrc.setLayoutParams(srcLp);
+                    btnSrc.setOnClickListener(v -> {
+                        UiMotionHelper.tick(v);
+                        openExternalUrl(activity, cand.sourceUrl);
+                    });
+                    inner.addView(btnSrc);
+                }
+
                 card.addView(inner);
                 UiMotionHelper.attachSpringPress(card);
                 unverifiedCards.add(card);
@@ -382,6 +466,7 @@ public final class PilgrimV01Sheets {
                     UiMotionHelper.tick(v);
                     pickedWorkName[0] = cand.workName;
                     pickedSubjectId[0] = cand.subjectId;
+                    pickedPointId[0] = "";
                     etWorkName.setText(cand.workName);
                     etWorkName.setSelection(cand.workName.length());
                     if (!cand.spotName.isEmpty()) {
@@ -442,7 +527,9 @@ public final class PilgrimV01Sheets {
         manualInner.addView(cbRemember);
 
         TextView tvMemHint = new TextView(activity);
-        tvMemHint.setText("默认仅本次生效；勾选后下次回到同一地点会自动提示你的纠正结果。");
+        tvMemHint.setText(hasFingerprint
+                ? "默认仅本次生效；勾选后遇到同一画面会自动应用你的纠正记录（仅本人账号可见）。"
+                : "当前未携带画面特征记录，本次纠正仅在当前会话生效；从识图页进入后可勾选同图长期记忆。");
         tvMemHint.setTextColor(palette.textSecondary);
         tvMemHint.setTextSize(11.5f);
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
@@ -468,20 +555,30 @@ public final class PilgrimV01Sheets {
                 return;
             }
             int finalSubjectId = 0;
+            String finalPointId = "";
             if (enteredWork.equalsIgnoreCase(pickedWorkName[0])) {
                 finalSubjectId = pickedSubjectId[0];
+                if (enteredSpot.equalsIgnoreCase(ctx.locationName)) {
+                    finalPointId = pickedPointId[0];
+                }
             } else if (enteredWork.equalsIgnoreCase(ctx.animeName)) {
                 finalSubjectId = ctx.subjectId;
+                if (enteredSpot.equalsIgnoreCase(ctx.locationName)) {
+                    finalPointId = ctx.pointId;
+                }
             }
             boolean confirmed = !enteredSpot.isEmpty();
+            boolean remember = PilgrimAssistantStore.canRememberCorrection(
+                    cbRemember.isChecked(), ctx.imageFingerprint);
             UiMotionHelper.confirm(v);
             dialog.dismiss();
             callback.onSelectionApplied(
                     enteredWork,
                     finalSubjectId,
                     enteredSpot,
+                    finalPointId,
                     confirmed,
-                    cbRemember.isChecked()
+                    remember
             );
         });
         root.addView(btnApply);
@@ -493,40 +590,40 @@ public final class PilgrimV01Sheets {
         AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
-    private static View createVerifiedCandidateCard(
-            @NonNull Context context,
+    private static View createVerifiedVisionCandidateCard(
+            @NonNull Activity activity,
             @NonNull AppThemeStyler.Palette palette,
-            @NonNull PilgrimAssistantStore.WorkCandidate cand,
+            @NonNull TourAgentModels.VisionWorkCandidate cand,
             boolean isCurrent,
             @NonNull View.OnClickListener onClick
     ) {
         MaterialCardView card = createTintedCard(
-                context,
+                activity,
                 isCurrent ? palette.softPrimaryBg : palette.surfaceElevated,
                 isCurrent ? palette.primary : palette.stroke,
                 16
         );
-        card.setStrokeWidth(dp(context, isCurrent ? 2 : 1));
+        card.setStrokeWidth(dp(activity, isCurrent ? 2 : 1));
 
-        LinearLayout inner = new LinearLayout(context);
+        LinearLayout inner = new LinearLayout(activity);
         inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setMinimumHeight(dp(context, 86));
-        inner.setPadding(dp(context, 12), dp(context, 11), dp(context, 12), dp(context, 11));
+        inner.setMinimumHeight(dp(activity, 92));
+        inner.setPadding(dp(activity, 12), dp(activity, 11), dp(activity, 12), dp(activity, 11));
 
-        LinearLayout badgeRow = new LinearLayout(context);
+        LinearLayout badgeRow = new LinearLayout(activity);
         badgeRow.setOrientation(LinearLayout.HORIZONTAL);
         badgeRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView tvBadge = createPillBadge(
-                context,
-                isCurrent ? "✦ 当前作品" : "已核实",
+                activity,
+                isCurrent ? "✦ 当前作品" : "已核实来源",
                 isCurrent ? Color.WHITE : emeraldTextColor(palette),
                 isCurrent ? palette.primary : emeraldBgColor(palette)
         );
         badgeRow.addView(tvBadge);
         inner.addView(badgeRow);
 
-        TextView tvTitle = new TextView(context);
+        TextView tvTitle = new TextView(activity);
         tvTitle.setText(cand.workName);
         tvTitle.setTextColor(isCurrent ? palette.primary : palette.textPrimary);
         tvTitle.setTextSize(14.5f);
@@ -535,11 +632,11 @@ public final class PilgrimV01Sheets {
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tLp.topMargin = dp(context, 6);
+        tLp.topMargin = dp(activity, 6);
         inner.addView(tvTitle, tLp);
 
         if (!cand.spotName.isEmpty()) {
-            TextView tvSpot = new TextView(context);
+            TextView tvSpot = new TextView(activity);
             tvSpot.setText("机位：" + cand.spotName);
             tvSpot.setTextColor(palette.textBody);
             tvSpot.setTextSize(12f);
@@ -547,21 +644,36 @@ public final class PilgrimV01Sheets {
             tvSpot.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            sLp.topMargin = dp(context, 3);
+            sLp.topMargin = dp(activity, 3);
             inner.addView(tvSpot, sLp);
         }
 
-        if (!cand.evidenceNote.isEmpty()) {
-            TextView tvEvidence = new TextView(context);
-            tvEvidence.setText(cand.evidenceNote);
+        String cleanEvidence = PilgrimAssistantStore.scrubTechnicalJargon(cand.evidenceNote);
+        if (!cleanEvidence.isEmpty()) {
+            TextView tvEvidence = new TextView(activity);
+            tvEvidence.setText(cleanEvidence);
             tvEvidence.setTextColor(palette.textSecondary);
             tvEvidence.setTextSize(11.5f);
             tvEvidence.setMaxLines(2);
             tvEvidence.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            eLp.topMargin = dp(context, 3);
+            eLp.topMargin = dp(activity, 3);
             inner.addView(tvEvidence, eLp);
+        }
+
+        if (!cand.sourceUrl.isEmpty()) {
+            MaterialButton btnSource = createCompactActionButton(
+                    activity, "查看来源 ↗", palette.primary, palette.softPrimaryBg);
+            LinearLayout.LayoutParams srcLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            srcLp.topMargin = dp(activity, 6);
+            btnSource.setLayoutParams(srcLp);
+            btnSource.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                openExternalUrl(activity, cand.sourceUrl);
+            });
+            inner.addView(btnSource);
         }
 
         card.addView(inner);
@@ -571,7 +683,7 @@ public final class PilgrimV01Sheets {
     }
 
     // =========================================================================
-    // 2. Layered Guide Sheet (§2.1, §2.2)
+    // 2. Layered Guide Sheet + Opt-In Detailed Analysis ("explain_detail" + SceneEvidence)
     // =========================================================================
 
     public static void showLayeredGuideSheet(
@@ -579,6 +691,34 @@ public final class PilgrimV01Sheets {
             @Nullable TourAgentModels.AgentContextSnapshot contextSnapshot,
             boolean spotConfirmed,
             @Nullable String verifiedEpisodeCitation,
+            @NonNull GuideActionCallback callback
+    ) {
+        TourAuthSession authSession = new TourAuthSession(activity);
+        String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
+        showLayeredGuideSheet(
+                activity,
+                contextSnapshot,
+                spotConfirmed,
+                verifiedEpisodeCitation,
+                new TourAgentApiClient(activity),
+                authCred,
+                authSession.getCurrentAppUserId(),
+                null,
+                Collections.emptyList(),
+                callback
+        );
+    }
+
+    public static void showLayeredGuideSheet(
+            @NonNull Activity activity,
+            @Nullable TourAgentModels.AgentContextSnapshot contextSnapshot,
+            boolean spotConfirmed,
+            @Nullable String verifiedEpisodeCitation,
+            @Nullable TourAgentApiClient apiClient,
+            @Nullable String authCred,
+            @Nullable String appUserId,
+            @Nullable String sessionId,
+            @Nullable List<TourAgentModels.AgentChatMessage> history,
             @NonNull GuideActionCallback callback
     ) {
         if (isActivityUnavailable(activity)) {
@@ -624,7 +764,7 @@ public final class PilgrimV01Sheets {
             ));
             TextView beatBadge = createPillBadge(
                     activity,
-                    guide.hasVerifiedSceneBeat ? "已核实画面线索" : "具体桥段待核实",
+                    guide.hasVerifiedSceneBeat ? "已核实画面线索" : PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE,
                     guide.hasVerifiedSceneBeat ? palette.primary : amberTextColor(palette),
                     guide.hasVerifiedSceneBeat ? palette.softPrimaryBg : amberBgColor(palette)
             );
@@ -674,7 +814,7 @@ public final class PilgrimV01Sheets {
         briefCard.addView(briefInner);
         content.addView(briefCard);
 
-        // Primary contextual action (confirm spot OR user-tapped navigation per §2.1)
+        // Primary contextual action (confirm spot OR user-tapped navigation)
         if (!spotConfirmed && !ctx.animeName.isEmpty()) {
             MaterialButton btnConfirmSpot = createPrimaryButton(
                     activity, palette, "确认当前机位，解锁场景解说与导航");
@@ -702,9 +842,11 @@ public final class PilgrimV01Sheets {
             content.addView(btnNavigate);
         }
 
-        // Collapsible Detailed Analysis section (default COLLAPSED)
+        // Opt-In Detailed Analysis button ("查看详细解读") -> requests intent:"explain_detail"
         final MaterialButton btnToggleDetail = createSoftButton(
-                activity, palette, "生成详细解读（含角色与场景意义）");
+                activity, palette, "查看详细解读");
+        btnToggleDetail.setTag(TAG_GUIDE_EXPLAIN_DETAIL_BUTTON);
+        btnToggleDetail.setContentDescription(TAG_GUIDE_EXPLAIN_DETAIL_BUTTON);
         LinearLayout.LayoutParams tdLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tdLp.bottomMargin = dp(activity, 10);
@@ -723,41 +865,16 @@ public final class PilgrimV01Sheets {
         dcLp.bottomMargin = dp(activity, 10);
         detailCard.setLayoutParams(dcLp);
 
-        LinearLayout detailInner = new LinearLayout(activity);
+        final LinearLayout detailInner = new LinearLayout(activity);
         detailInner.setOrientation(LinearLayout.VERTICAL);
         detailInner.setPadding(dp(activity, 16), dp(activity, 14), dp(activity, 16), dp(activity, 14));
 
-        // Explicit verification notice banner inside detailed section
-        if (!guide.hasVerifiedSceneBeat) {
-            TextView tvUnverified = createPillBadge(
-                    activity,
-                    PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE,
-                    amberTextColor(palette),
-                    amberBgColor(palette)
-            );
-            LinearLayout.LayoutParams uvLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            uvLp.bottomMargin = dp(activity, 8);
-            detailInner.addView(tvUnverified, uvLp);
-        } else if (!guide.sceneCitation.isEmpty()) {
-            TextView tvCited = createPillBadge(
-                    activity,
-                    "已核实画面：" + guide.sceneCitation,
-                    emeraldTextColor(palette),
-                    emeraldBgColor(palette)
-            );
-            LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ctLp.bottomMargin = dp(activity, 8);
-            detailInner.addView(tvCited, ctLp);
-        }
+        final LinearLayout evidenceHolder = new LinearLayout(activity);
+        evidenceHolder.setOrientation(LinearLayout.VERTICAL);
+        evidenceHolder.setTag(TAG_GUIDE_SCENE_EVIDENCE_CARD);
+        detailInner.addView(evidenceHolder);
 
-        TextView tvDetailBody = new TextView(activity);
-        String detailText = guide.detailedAnalysis;
-        if (!guide.hasVerifiedSceneBeat && !detailText.contains(PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE)) {
-            detailText = detailText + "\n• " + PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE;
-        }
-        tvDetailBody.setText(detailText);
+        final TextView tvDetailBody = new TextView(activity);
         tvDetailBody.setTextColor(palette.textBody);
         tvDetailBody.setTextSize(13.8f);
         tvDetailBody.setLineSpacing(dp(activity, 4), 1f);
@@ -771,14 +888,7 @@ public final class PilgrimV01Sheets {
         btnAskChat.setLayoutParams(askLp);
         btnAskChat.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
-            String prompt;
-            if (ctx.animeName.isEmpty()) {
-                prompt = "请帮我介绍当前地点的巡礼看点、构图角度和周边延伸路线。";
-            } else {
-                String placePart = ctx.locationName.isEmpty() ? "" : "在「" + ctx.locationName + "」";
-                prompt = "请继续为我详细解读《" + ctx.animeName + "》" + placePart
-                        + "的角色关系、场景意义与拍摄建议；若具体动画桥段暂无确凿记录，请如实注明待核实。";
-            }
+            String prompt = buildExplainDetailPrompt(ctx);
             dialog.dismiss();
             callback.onAskDetailedInChat(prompt);
         });
@@ -787,21 +897,268 @@ public final class PilgrimV01Sheets {
         detailCard.addView(detailInner);
         content.addView(detailCard);
 
+        final boolean[] detailFetchedOnce = {false};
+        final boolean[] detailLoading = {false};
+
+        final Runnable renderFallbackDetail = () -> {
+            evidenceHolder.removeAllViews();
+            evidenceHolder.addView(createSceneEvidenceBlockView(
+                    activity, palette, ctx.sceneEvidence, ctx, spotConfirmed));
+            String fallbackBody = guide.detailedAnalysis;
+            if ((ctx.sceneEvidence == null || !ctx.sceneEvidence.isSceneVerified())
+                    && !fallbackBody.contains(PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE)) {
+                fallbackBody = fallbackBody + "\n• " + PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE;
+            }
+            tvDetailBody.setText(fallbackBody);
+        };
+
+        renderFallbackDetail.run();
+
         btnToggleDetail.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             boolean reveal = detailCard.getVisibility() != View.VISIBLE;
             detailCard.setVisibility(reveal ? View.VISIBLE : View.GONE);
-            btnToggleDetail.setText(reveal ? "收起详细解读" : "生成详细解读（含角色与场景意义）");
-            if (reveal) {
-                UiMotionHelper.softFadeSlideIn(detailCard, dp(activity, 10));
+            btnToggleDetail.setText(reveal ? "收起详细解读" : "查看详细解读");
+            if (!reveal) {
+                return;
             }
+            UiMotionHelper.softFadeSlideIn(detailCard, dp(activity, 10));
+            if (detailFetchedOnce[0] || detailLoading[0] || apiClient == null
+                    || (ctx.animeName.isEmpty() && ctx.locationName.isEmpty())) {
+                return;
+            }
+            detailLoading[0] = true;
+            tvDetailBody.setText("正在获取作品、机位与分镜核实详情…");
+            TourAgentModels.AgentContextSnapshot outboundSnapshot =
+                    ctx.withSpotConfirmed(spotConfirmed, spotConfirmed ? ctx.pointId : "");
+            List<TourAgentModels.AgentChatMessage> safeHistory =
+                    history == null ? Collections.emptyList() : history;
+            apiClient.chat(
+                    sessionId,
+                    buildExplainDetailPrompt(ctx),
+                    "explain_detail",
+                    safeHistory,
+                    outboundSnapshot,
+                    authCred,
+                    appUserId,
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.AgentTurnResult>() {
+                        @Override
+                        public void onSuccess(@NonNull TourAgentModels.AgentTurnResult result) {
+                            MAIN_HANDLER.post(() -> {
+                                detailLoading[0] = false;
+                                detailFetchedOnce[0] = true;
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) {
+                                    return;
+                                }
+                                callback.onDetailedAnalysisLoaded(result);
+                                TourAgentModels.SceneEvidence ev = result.sceneEvidence != null
+                                        ? result.sceneEvidence
+                                        : ctx.sceneEvidence;
+                                evidenceHolder.removeAllViews();
+                                evidenceHolder.addView(createSceneEvidenceBlockView(
+                                        activity, palette, ev, ctx, spotConfirmed));
+                                String replyText = PilgrimAssistantStore.scrubTechnicalJargon(result.reply);
+                                if (replyText.isEmpty()) {
+                                    replyText = guide.detailedAnalysis;
+                                }
+                                if ((ev == null || !ev.isSceneVerified())
+                                        && !replyText.contains(PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE)) {
+                                    replyText = replyText + "\n• " + PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE;
+                                }
+                                tvDetailBody.setText(replyText);
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            MAIN_HANDLER.post(() -> {
+                                detailLoading[0] = false;
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) {
+                                    return;
+                                }
+                                renderFallbackDetail.run();
+                            });
+                        }
+                    }
+            );
         });
 
         AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
+    @NonNull
+    private static String buildExplainDetailPrompt(@NonNull TourAgentModels.AgentContextSnapshot ctx) {
+        if (ctx.animeName.isEmpty()) {
+            return "请帮我介绍当前地点的巡礼看点、构图角度和周边延伸路线。";
+        }
+        String placePart = ctx.locationName.isEmpty() ? "" : "在「" + ctx.locationName + "」";
+        return "请继续为我详细解读《" + ctx.animeName + "》" + placePart
+                + "的角色关系、场景意义与拍摄建议；若具体动画桥段暂无确凿记录，请如实注明待核实。";
+    }
+
+    /**
+     * Reusable SceneEvidence verification view used both in Layered Guide Sheet and AgentAssistantController chat feed.
+     */
+    @NonNull
+    public static View createSceneEvidenceBlockView(
+            @NonNull Activity activity,
+            @NonNull AppThemeStyler.Palette palette,
+            @Nullable TourAgentModels.SceneEvidence evidence,
+            @Nullable TourAgentModels.AgentContextSnapshot ctx,
+            boolean spotConfirmed
+    ) {
+        PilgrimAssistantStore.SceneEvidencePresentation pres =
+                PilgrimAssistantStore.presentSceneEvidence(evidence, ctx, spotConfirmed);
+
+        MaterialCardView card = createTintedCard(
+                activity,
+                palette.surface,
+                palette.stroke,
+                14
+        );
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.bottomMargin = dp(activity, 10);
+        card.setLayoutParams(cLp);
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+
+        TextView tvHead = new TextView(activity);
+        tvHead.setText("取景核实状态");
+        tvHead.setTextColor(palette.textSecondary);
+        tvHead.setTextSize(11.5f);
+        tvHead.setTypeface(null, Typeface.BOLD);
+        inner.addView(tvHead);
+
+        // Separate verification status pills for Work / Spot / Shot
+        HorizontalScrollView statusScroll = new HorizontalScrollView(activity);
+        statusScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ssLp.topMargin = dp(activity, 6);
+        statusScroll.setLayoutParams(ssLp);
+
+        LinearLayout pillRow = new LinearLayout(activity);
+        pillRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView workPill = createPillBadge(
+                activity,
+                pres.workStatusLabel,
+                pres.workVerified ? emeraldTextColor(palette) : amberTextColor(palette),
+                pres.workVerified ? emeraldBgColor(palette) : amberBgColor(palette)
+        );
+        LinearLayout.LayoutParams wpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wpLp.setMarginEnd(dp(activity, 6));
+        pillRow.addView(workPill, wpLp);
+
+        TextView spotPill = createPillBadge(
+                activity,
+                pres.spotStatusLabel,
+                pres.spotVerified ? emeraldTextColor(palette) : amberTextColor(palette),
+                pres.spotVerified ? emeraldBgColor(palette) : amberBgColor(palette)
+        );
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.setMarginEnd(dp(activity, 6));
+        pillRow.addView(spotPill, spLp);
+
+        TextView scenePill = createPillBadge(
+                activity,
+                pres.sceneStatusLabel,
+                pres.sceneVerified ? emeraldTextColor(palette) : amberTextColor(palette),
+                pres.sceneVerified ? emeraldBgColor(palette) : amberBgColor(palette)
+        );
+        pillRow.addView(scenePill);
+        statusScroll.addView(pillRow);
+        inner.addView(statusScroll);
+
+        if (pres.sceneVerified) {
+            StringBuilder beatLine = new StringBuilder("已核实分镜：");
+            if (!pres.episodeLabel.isEmpty()) {
+                beatLine.append(pres.episodeLabel);
+            }
+            if (!pres.timestampLabel.isEmpty()) {
+                if (!pres.episodeLabel.isEmpty()) beatLine.append(" · ");
+                beatLine.append("时码 ").append(pres.timestampLabel);
+            }
+            if (!pres.noteText.isEmpty()) {
+                beatLine.append(" · ").append(pres.noteText);
+            }
+            TextView tvBeat = new TextView(activity);
+            tvBeat.setText(beatLine.toString());
+            tvBeat.setTextColor(emeraldTextColor(palette));
+            tvBeat.setTextSize(12.5f);
+            tvBeat.setTypeface(null, Typeface.BOLD);
+            LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bLp.topMargin = dp(activity, 8);
+            inner.addView(tvBeat, bLp);
+
+            if (!pres.sourceUrl.isEmpty() || !pres.workUrl.isEmpty()) {
+                LinearLayout linkRow = new LinearLayout(activity);
+                linkRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams lrLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lrLp.topMargin = dp(activity, 6);
+                linkRow.setLayoutParams(lrLp);
+
+                if (!pres.sourceUrl.isEmpty()) {
+                    MaterialButton btnSceneSrc = createCompactActionButton(
+                            activity, "查看分镜来源 ↗", palette.primary, palette.softPrimaryBg);
+                    LinearLayout.LayoutParams s1Lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    s1Lp.setMarginEnd(dp(activity, 8));
+                    btnSceneSrc.setLayoutParams(s1Lp);
+                    btnSceneSrc.setOnClickListener(v -> {
+                        UiMotionHelper.tick(v);
+                        openExternalUrl(activity, pres.sourceUrl);
+                    });
+                    linkRow.addView(btnSceneSrc);
+                }
+                if (!pres.workUrl.isEmpty()) {
+                    MaterialButton btnWorkSrc = createCompactActionButton(
+                            activity, "作品资料 ↗", palette.primary, palette.softPrimaryBg);
+                    btnWorkSrc.setOnClickListener(v -> {
+                        UiMotionHelper.tick(v);
+                        openExternalUrl(activity, pres.workUrl);
+                    });
+                    linkRow.addView(btnWorkSrc);
+                }
+                inner.addView(linkRow);
+            }
+        } else {
+            TextView tvUnverifiedTag = createPillBadge(
+                    activity,
+                    PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE,
+                    amberTextColor(palette),
+                    amberBgColor(palette)
+            );
+            LinearLayout.LayoutParams uvLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            uvLp.topMargin = dp(activity, 8);
+            inner.addView(tvUnverifiedTag, uvLp);
+
+            if (!pres.noteText.isEmpty()) {
+                TextView tvNote = new TextView(activity);
+                tvNote.setText(pres.noteText);
+                tvNote.setTextColor(palette.textSecondary);
+                tvNote.setTextSize(12f);
+                LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                nLp.topMargin = dp(activity, 4);
+                inner.addView(tvNote, nLp);
+            }
+        }
+
+        card.addView(inner);
+        return card;
+    }
+
     // =========================================================================
-    // 3. Multi-Work Editable Route Draft & Cross-Work Merge Sheet (§2.3, §2.4)
+    // 3. Cloud Drafts, 409 Conflict Compare, Cross-Work Merge & Route Preview Sheet
     // =========================================================================
 
     public static void showRouteDraftAndMergeSheet(
@@ -812,22 +1169,48 @@ public final class PilgrimV01Sheets {
             @Nullable List<PilgrimAssistantStore.WorkRouteDraft> allDrafts,
             @NonNull RouteDraftCallback callback
     ) {
+        TourAuthSession authSession = new TourAuthSession(activity);
+        String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
+        showRouteDraftAndMergeSheet(
+                activity,
+                store,
+                appUserId,
+                currentDraft,
+                allDrafts,
+                null,
+                new TourAgentApiClient(activity),
+                authCred,
+                callback
+        );
+    }
+
+    public static void showRouteDraftAndMergeSheet(
+            @NonNull Activity activity,
+            @NonNull PilgrimAssistantStore store,
+            @Nullable String appUserId,
+            @Nullable PilgrimAssistantStore.WorkRouteDraft currentDraft,
+            @Nullable List<PilgrimAssistantStore.WorkRouteDraft> allDrafts,
+            @Nullable TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable TourAgentApiClient apiClient,
+            @Nullable String authCred,
+            @NonNull RouteDraftCallback callback
+    ) {
         if (isActivityUnavailable(activity)) {
             return;
         }
+        final TourAgentModels.AgentContextSnapshot ctx = contextSnapshot == null
+                ? TourAgentModels.AgentContextSnapshot.empty()
+                : contextSnapshot;
+        final boolean isLoggedIn = authCred != null && !authCred.trim().isEmpty();
         final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         final List<PilgrimAssistantStore.WorkRouteDraft> draftList = new ArrayList<>();
         if (allDrafts != null) {
             for (PilgrimAssistantStore.WorkRouteDraft d : allDrafts) {
-                if (d != null) {
-                    upsertDraft(draftList, d, false);
-                }
+                if (d != null) upsertDraft(draftList, d, false);
             }
         } else {
             for (PilgrimAssistantStore.WorkRouteDraft d : store.loadDrafts(appUserId)) {
-                if (d != null) {
-                    upsertDraft(draftList, d, false);
-                }
+                if (d != null) upsertDraft(draftList, d, false);
             }
         }
         if (currentDraft != null) {
@@ -838,13 +1221,21 @@ public final class PilgrimV01Sheets {
                 currentDraft != null ? currentDraft : (draftList.isEmpty() ? null : draftList.get(0))
         };
         final boolean[] mergePickerExpanded = {false};
+        final boolean[] optInCurrentLocation = {false};
+        final boolean[] limitReturnDeadline = {true};
+        final int[] selectedDepartOffsetIdx = {0};
+        final TourAgentModels.RoutePreviewResult[] lastPreviewResult = {null};
+        final String[] lastPreviewOfflineNotice = {""};
+        final Set<String> checkedUnverifiedNames = new LinkedHashSet<>();
 
         final BottomSheetDialog dialog = new BottomSheetDialog(activity);
         final LinearLayout root = createStyledSheetRoot(
                 activity,
                 palette,
                 "巡礼路线草稿与合并试排",
-                "多作品草稿互不覆盖，调整顺序与时间后再确认写入正式行程"
+                isLoggedIn
+                        ? "支持云端版本同步、跨作合并、时间轴试排与正式行程确认"
+                        : "多作品草稿互不覆盖，调整顺序与时间后再确认写入正式行程"
         );
         final LinearLayout content = AppThemeStyler.createSheetScrollContainer(activity, root);
 
@@ -857,11 +1248,59 @@ public final class PilgrimV01Sheets {
         root.addView(btnConfirmPlan);
 
         final Runnable[] renderRef = new Runnable[1];
+
+        // Auto-sync cloud drafts when logged in (graceful silent fallback when unswitched/offline)
+        if (isLoggedIn && apiClient != null) {
+            apiClient.listDrafts(authCred, new TourAgentApiClient.ApiCallback<List<TourAgentModels.CloudDraft>>() {
+                @Override
+                public void onSuccess(@NonNull List<TourAgentModels.CloudDraft> cloudDrafts) {
+                    MAIN_HANDLER.post(() -> {
+                        if (isActivityUnavailable(activity) || !dialog.isShowing() || cloudDrafts.isEmpty()) {
+                            return;
+                        }
+                        boolean updatedAny = false;
+                        for (TourAgentModels.CloudDraft cd : cloudDrafts) {
+                            PilgrimAssistantStore.WorkRouteDraft matchedLocal = findMatchingLocalDraft(draftList, cd);
+                            if (matchedLocal == null) {
+                                PilgrimAssistantStore.WorkRouteDraft imported =
+                                        PilgrimAssistantStore.WorkRouteDraft.fromCloudDraft(cd, null);
+                                upsertDraft(draftList, imported, false);
+                                store.saveDraft(appUserId, imported);
+                                updatedAny = true;
+                            } else if (matchedLocal.cloudId.isEmpty()) {
+                                // Link cloudId & revision while preserving local edits if any, or sync if identical
+                                PilgrimAssistantStore.WorkRouteDraft linked =
+                                        matchedLocal.withCloudSync(cd.id, cd.revision, cd.updatedAt);
+                                upsertDraft(draftList, linked, false);
+                                store.saveDraft(appUserId, linked);
+                                if (activeRef[0] != null && activeRef[0].draftKey.equals(linked.draftKey)) {
+                                    activeRef[0] = linked;
+                                }
+                                updatedAny = true;
+                            }
+                        }
+                        if (activeRef[0] == null && !draftList.isEmpty()) {
+                            activeRef[0] = draftList.get(0);
+                            updatedAny = true;
+                        }
+                        if (updatedAny && renderRef[0] != null) {
+                            renderRef[0].run();
+                        }
+                    });
+                }
+
+                @Override
+                public void onFailure(@NonNull Exception error) {
+                    // Online Sites may not have switched yet; silently retain local drafts.
+                }
+            });
+        }
+
         renderRef[0] = () -> {
             content.removeAllViews();
             final PilgrimAssistantStore.WorkRouteDraft active = activeRef[0];
 
-            // Multi-work draft tabs/chips (switching works never loses prior drafts)
+            // Multi-work draft tabs/chips
             if (draftList.size() > 1) {
                 content.addView(createSectionHeader(
                         activity, palette, "已保存的作品草稿", "切换作品不丢失进度"));
@@ -876,10 +1315,11 @@ public final class PilgrimV01Sheets {
                 tabRow.setOrientation(LinearLayout.HORIZONTAL);
                 for (PilgrimAssistantStore.WorkRouteDraft item : draftList) {
                     boolean selected = active != null && item.draftKey.equals(active.draftKey);
+                    String revTag = item.isCloudSynced() ? (" · v" + item.cloudRevision) : "";
                     TextView chip = createSelectableChip(
                             activity,
                             palette,
-                            item.workName + " · " + item.activeStops.size() + "站",
+                            item.workName + " · " + item.activeStops.size() + "站" + revTag,
                             selected
                     );
                     LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
@@ -890,6 +1330,9 @@ public final class PilgrimV01Sheets {
                         UiMotionHelper.tick(v);
                         activeRef[0] = item;
                         mergePickerExpanded[0] = false;
+                        lastPreviewResult[0] = null;
+                        lastPreviewOfflineNotice[0] = "";
+                        checkedUnverifiedNames.clear();
                         renderRef[0].run();
                     });
                     tabRow.addView(chip);
@@ -932,7 +1375,102 @@ public final class PilgrimV01Sheets {
                 renderRef[0].run();
             };
 
-            // Departure mode toggle pills (§2.3 / §2.4: confirmed spot default vs opt-in my location)
+            // Cloud Draft Sync Bar (when logged in)
+            if (isLoggedIn && apiClient != null) {
+                MaterialCardView cloudCard = createTintedCard(
+                        activity,
+                        palette.surfaceElevated,
+                        palette.stroke,
+                        14
+                );
+                LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clLp.bottomMargin = dp(activity, 12);
+                cloudCard.setLayoutParams(clLp);
+
+                LinearLayout cloudRow = new LinearLayout(activity);
+                cloudRow.setOrientation(LinearLayout.HORIZONTAL);
+                cloudRow.setGravity(Gravity.CENTER_VERTICAL);
+                cloudRow.setPadding(dp(activity, 13), dp(activity, 10), dp(activity, 13), dp(activity, 10));
+
+                LinearLayout cloudTexts = new LinearLayout(activity);
+                cloudTexts.setOrientation(LinearLayout.VERTICAL);
+
+                TextView tvCloudStatus = new TextView(activity);
+                tvCloudStatus.setText(active.isCloudSynced()
+                        ? "云端草稿 · 第 " + active.cloudRevision + " 版"
+                        : "本机草稿 · 尚未同步到云端");
+                tvCloudStatus.setTextColor(active.isCloudSynced() ? emeraldTextColor(palette) : palette.textPrimary);
+                tvCloudStatus.setTextSize(13f);
+                tvCloudStatus.setTypeface(null, Typeface.BOLD);
+                cloudTexts.addView(tvCloudStatus);
+
+                TextView tvCloudSub = new TextView(activity);
+                tvCloudSub.setText("仅同步站点与文字说明，不同步本地图片链接");
+                tvCloudSub.setTextColor(palette.textSecondary);
+                tvCloudSub.setTextSize(11.5f);
+                cloudTexts.addView(tvCloudSub);
+
+                cloudRow.addView(cloudTexts, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                MaterialButton btnSyncCloud = createCompactActionButton(
+                        activity,
+                        active.isCloudSynced() ? "保存云端修改" : "上传到云端",
+                        Color.WHITE,
+                        palette.primary
+                );
+                btnSyncCloud.setTag(TAG_DRAFT_SYNC_CLOUD_BUTTON);
+                btnSyncCloud.setContentDescription(TAG_DRAFT_SYNC_CLOUD_BUTTON);
+                LinearLayout.LayoutParams bsLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                bsLp.setMarginStart(dp(activity, 8));
+                btnSyncCloud.setLayoutParams(bsLp);
+                btnSyncCloud.setOnClickListener(v -> {
+                    UiMotionHelper.tick(v);
+                    btnSyncCloud.setEnabled(false);
+                    btnSyncCloud.setText("同步中…");
+                    saveDraftToCloudWithConflictHandling(
+                            activity,
+                            palette,
+                            apiClient,
+                            authCred,
+                            active,
+                            ctx,
+                            syncedDraft -> applyUpdate.accept(syncedDraft),
+                            () -> {
+                                if (!isActivityUnavailable(activity) && dialog.isShowing()) {
+                                    btnSyncCloud.setEnabled(true);
+                                    btnSyncCloud.setText(active.isCloudSynced() ? "保存云端修改" : "上传到云端");
+                                }
+                            }
+                    );
+                });
+                cloudRow.addView(btnSyncCloud);
+                cloudCard.addView(cloudRow);
+                content.addView(cloudCard);
+            }
+
+            // Reorder existing formal travel plan shortcut if context carries travelPlanId > 0
+            if (isLoggedIn && ctx.travelPlanId > 0) {
+                MaterialButton btnOpenReorder = createSoftButton(
+                        activity,
+                        palette,
+                        "调整当前正式行程「" + (ctx.travelPlanTitle.isEmpty() ? ("#" + ctx.travelPlanId) : ctx.travelPlanTitle) + "」站点顺序"
+                );
+                LinearLayout.LayoutParams roLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                roLp.bottomMargin = dp(activity, 12);
+                btnOpenReorder.setLayoutParams(roLp);
+                btnOpenReorder.setOnClickListener(v -> {
+                    UiMotionHelper.tick(v);
+                    dialog.dismiss();
+                    callback.onRequestReorderExistingPlan(ctx.travelPlanId, ctx.travelPlanTitle);
+                });
+                content.addView(btnOpenReorder);
+            }
+
+            // Departure mode toggle pills
             content.addView(createSectionHeader(activity, palette, "出发起点", "默认从已确认机位出发"));
             LinearLayout depRow = new LinearLayout(activity);
             depRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -951,6 +1489,7 @@ public final class PilgrimV01Sheets {
             pillConfirmedSpot.setOnClickListener(v -> {
                 if (!isMyLocation) return;
                 UiMotionHelper.tick(v);
+                optInCurrentLocation[0] = false;
                 applyUpdate.accept(copyDraft(
                         active,
                         PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT,
@@ -967,6 +1506,7 @@ public final class PilgrimV01Sheets {
             pillMyLocation.setOnClickListener(v -> {
                 if (isMyLocation) return;
                 UiMotionHelper.tick(v);
+                optInCurrentLocation[0] = true;
                 applyUpdate.accept(copyDraft(
                         active,
                         PilgrimAssistantStore.DEPARTURE_MY_LOCATION,
@@ -1020,10 +1560,32 @@ public final class PilgrimV01Sheets {
             }
             content.addView(timeRow);
 
-            // Return-conflict advisor (keeps original stops intact per §2.3)
+            // =========================================================
+            // Cloud Route Preview Section (/api/app/agent/routes/preview)
+            // =========================================================
+            content.addView(createRoutePreviewSectionCard(
+                    activity,
+                    palette,
+                    active,
+                    ctx,
+                    apiClient,
+                    authCred,
+                    optInCurrentLocation,
+                    limitReturnDeadline,
+                    selectedDepartOffsetIdx,
+                    checkedUnverifiedNames,
+                    lastPreviewResult,
+                    lastPreviewOfflineNotice,
+                    applyUpdate,
+                    renderRef[0]
+            ));
+
+            // Local Return-conflict advisor (shown when no cloud preview return_conflict is active)
             PilgrimAssistantStore.ReturnConflictAdvice conflict =
                     PilgrimAssistantStore.evaluateReturnConflict(active);
-            if (conflict.hasConflict) {
+            boolean cloudHasReturnConflict = lastPreviewResult[0] != null
+                    && TourAgentModels.RoutePreviewResult.STATUS_RETURN_CONFLICT.equals(lastPreviewResult[0].status);
+            if (conflict.hasConflict && !cloudHasReturnConflict) {
                 MaterialCardView conflictCard = createTintedCard(
                         activity,
                         amberBgColor(palette),
@@ -1072,7 +1634,7 @@ public final class PilgrimV01Sheets {
 
                 if (conflict.recommendedDropStop != null) {
                     final TourAgentModels.AgentStopItem dropTarget = conflict.recommendedDropStop;
-                    MaterialButton btnDrop = createAmberButton(activity, "确认舍弃该站并重排");
+                    MaterialButton btnDrop = createAmberButton(activity, "按建议移除并重排");
                     LinearLayout.LayoutParams bdLp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                     bdLp.topMargin = dp(activity, 10);
@@ -1087,7 +1649,7 @@ public final class PilgrimV01Sheets {
                                 nextActive,
                                 active.backupStops
                         ));
-                        Toast.makeText(activity, "已舍弃「" + dropTarget.name + "」并重排", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(activity, "已移除「" + dropTarget.name + "」并重排", Toast.LENGTH_SHORT).show();
                     });
                     cInner.addView(btnDrop);
                 }
@@ -1096,16 +1658,18 @@ public final class PilgrimV01Sheets {
                 content.addView(conflictCard);
             }
 
-            // Cross-work merge advisor
+            // Cross-work merge advisor (supports both nearby auto-recommended AND any 2+ drafts)
             PilgrimAssistantStore.CrossWorkMergeRecommendation bestMerge = findBestMergeRecommendation(
                     active, draftList, active.remainingMinutes);
-            if (bestMerge != null && bestMerge.worthMerging) {
+            if (bestMerge != null) {
                 content.addView(createCrossWorkMergeCard(
                         activity,
                         palette,
                         bestMerge,
                         active.remainingMinutes,
                         mergePickerExpanded,
+                        apiClient,
+                        authCred,
                         merged -> {
                             mergePickerExpanded[0] = false;
                             upsertDraft(draftList, merged, true);
@@ -1183,12 +1747,12 @@ public final class PilgrimV01Sheets {
                 }
             }
 
-            // Backup stops section (unknown opening hours per §2.3)
+            // Backup stops section (备选（开放时间待确认）)
             if (!active.backupStops.isEmpty()) {
                 content.addView(createSectionHeader(
                         activity,
                         palette,
-                        "备选机位 · 开放时间待确认",
+                        PilgrimAssistantStore.BACKUP_UNKNOWN_SECTION_TITLE,
                         active.backupStops.size() + " 站"
                 ));
 
@@ -1266,6 +1830,7 @@ public final class PilgrimV01Sheets {
                         List<TourAgentModels.AgentStopItem> nextBackup = new ArrayList<>(active.backupStops);
                         TourAgentModels.AgentStopItem promoted = nextBackup.remove(backupIndex);
                         nextActive.add(promoted);
+                        checkedUnverifiedNames.add(promoted.name);
                         applyUpdate.accept(copyDraft(
                                 active,
                                 active.departureMode,
@@ -1286,24 +1851,753 @@ public final class PilgrimV01Sheets {
         AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
+    private static void saveDraftToCloudWithConflictHandling(
+            @NonNull Activity activity,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull TourAgentApiClient apiClient,
+            @NonNull String authCred,
+            @NonNull PilgrimAssistantStore.WorkRouteDraft draft,
+            @NonNull TourAgentModels.AgentContextSnapshot ctx,
+            @NonNull DraftConsumer onSynced,
+            @NonNull Runnable onFinished
+    ) {
+        TourAgentModels.CloudDraft outbound = draft.toCloudDraft(ctx);
+        if (!draft.isCloudSynced()) {
+            apiClient.createDraft(authCred, outbound, new TourAgentApiClient.ApiCallback<TourAgentModels.CloudDraft>() {
+                @Override
+                public void onSuccess(@NonNull TourAgentModels.CloudDraft result) {
+                    MAIN_HANDLER.post(() -> {
+                        onFinished.run();
+                        if (isActivityUnavailable(activity)) return;
+                        PilgrimAssistantStore.WorkRouteDraft synced =
+                                draft.withCloudSync(result.id, result.revision, result.updatedAt);
+                        onSynced.accept(synced);
+                        Toast.makeText(activity, "已保存到云端草稿（第 " + result.revision + " 版）", Toast.LENGTH_SHORT).show();
+                    });
+                }
+
+                @Override
+                public void onFailure(@NonNull Exception error) {
+                    MAIN_HANDLER.post(() -> {
+                        onFinished.run();
+                        if (isActivityUnavailable(activity)) return;
+                        if (PilgrimAssistantStore.isRouteMissingOnLegacyServer(error)) {
+                            Toast.makeText(activity, "已保存在本机草稿（云端同步服务尚未开启）", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(
+                                    activity,
+                                    PilgrimAssistantStore.formatFriendlySitesError(error, "已保存在本机草稿，云端暂未连接"),
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                        }
+                    });
+                }
+            });
+            return;
+        }
+
+        apiClient.updateDraft(
+                authCred,
+                draft.cloudId,
+                draft.cloudRevision,
+                outbound,
+                new TourAgentApiClient.ApiCallback<TourAgentModels.CloudDraft>() {
+                    @Override
+                    public void onSuccess(@NonNull TourAgentModels.CloudDraft result) {
+                        MAIN_HANDLER.post(() -> {
+                            onFinished.run();
+                            if (isActivityUnavailable(activity)) return;
+                            PilgrimAssistantStore.WorkRouteDraft synced =
+                                    draft.withCloudSync(result.id, result.revision, result.updatedAt);
+                            onSynced.accept(synced);
+                            Toast.makeText(activity, "云端草稿已更新至第 " + result.revision + " 版", Toast.LENGTH_SHORT).show();
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception error) {
+                        MAIN_HANDLER.post(() -> {
+                            if (isActivityUnavailable(activity)) {
+                                onFinished.run();
+                                return;
+                            }
+                            if (error instanceof TourAgentApiClient.SitesApiException
+                                    && ((TourAgentApiClient.SitesApiException) error).isConflict()) {
+                                // HTTP 409 revision conflict -> fetch latest cloud version and compare!
+                                apiClient.getDraft(authCred, draft.cloudId, new TourAgentApiClient.ApiCallback<TourAgentModels.CloudDraft>() {
+                                    @Override
+                                    public void onSuccess(@NonNull TourAgentModels.CloudDraft latestCloud) {
+                                        MAIN_HANDLER.post(() -> {
+                                            onFinished.run();
+                                            if (isActivityUnavailable(activity)) return;
+                                            showDraftConflictComparisonDialog(
+                                                    activity,
+                                                    palette,
+                                                    apiClient,
+                                                    authCred,
+                                                    draft,
+                                                    latestCloud,
+                                                    ctx,
+                                                    onSynced
+                                            );
+                                        });
+                                    }
+
+                                    @Override
+                                    public void onFailure(@NonNull Exception fetchErr) {
+                                        MAIN_HANDLER.post(() -> {
+                                            onFinished.run();
+                                            if (isActivityUnavailable(activity)) return;
+                                            Toast.makeText(
+                                                    activity,
+                                                    "云端草稿版本已更新，请稍后重新打开草稿面板核对最新版本",
+                                                    Toast.LENGTH_LONG
+                                            ).show();
+                                        });
+                                    }
+                                });
+                                return;
+                            }
+                            onFinished.run();
+                            Toast.makeText(
+                                    activity,
+                                    PilgrimAssistantStore.formatFriendlySitesError(error, "云端同步暂未成功，本机修改已保留"),
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                        });
+                    }
+                }
+        );
+    }
+
+    public static void showDraftConflictComparisonDialog(
+            @NonNull Activity activity,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull TourAgentApiClient apiClient,
+            @NonNull String authCred,
+            @NonNull PilgrimAssistantStore.WorkRouteDraft localDraft,
+            @NonNull TourAgentModels.CloudDraft latestCloud,
+            @NonNull TourAgentModels.AgentContextSnapshot ctx,
+            @NonNull DraftConsumer onResolved
+    ) {
+        if (isActivityUnavailable(activity)) return;
+        PilgrimAssistantStore.DraftConflictComparison cmp =
+                PilgrimAssistantStore.buildDraftConflictComparison(localDraft, latestCloud);
+
+        BottomSheetDialog conflictDialog = new BottomSheetDialog(activity);
+        LinearLayout root = createStyledSheetRoot(
+                activity,
+                palette,
+                "发现草稿版本冲突",
+                "云端已有更新版本，请核对两份站点后选择保留方式"
+        );
+        LinearLayout body = AppThemeStyler.createSheetScrollContainer(activity, root);
+
+        // Local version card
+        MaterialCardView localCard = createTintedCard(activity, palette.surfaceElevated, palette.stroke, 16);
+        LinearLayout.LayoutParams lcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lcLp.bottomMargin = dp(activity, 10);
+        localCard.setLayoutParams(lcLp);
+        LinearLayout localInner = new LinearLayout(activity);
+        localInner.setOrientation(LinearLayout.VERTICAL);
+        localInner.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+        localInner.addView(createPillBadge(
+                activity, "本机当前修改 · 基于第 " + Math.max(1, cmp.localRevision) + " 版", palette.primary, palette.softPrimaryBg));
+        TextView tvLocalSum = new TextView(activity);
+        tvLocalSum.setText(cmp.localSummary);
+        tvLocalSum.setTextColor(palette.textPrimary);
+        tvLocalSum.setTextSize(13.5f);
+        tvLocalSum.setLineSpacing(dp(activity, 3), 1f);
+        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lsLp.topMargin = dp(activity, 8);
+        localInner.addView(tvLocalSum, lsLp);
+        localCard.addView(localInner);
+        body.addView(localCard);
+
+        // Cloud latest card
+        MaterialCardView cloudCard = createTintedCard(
+                activity, emeraldBgColor(palette), emeraldStrokeColor(palette), 16);
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ccLp.bottomMargin = dp(activity, 14);
+        cloudCard.setLayoutParams(ccLp);
+        LinearLayout cloudInner = new LinearLayout(activity);
+        cloudInner.setOrientation(LinearLayout.VERTICAL);
+        cloudInner.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+        cloudInner.addView(createPillBadge(
+                activity, "云端最新版本 · 第 " + Math.max(1, cmp.cloudRevision) + " 版", emeraldTextColor(palette), Color.WHITE));
+        TextView tvCloudSum = new TextView(activity);
+        tvCloudSum.setText(cmp.cloudSummary);
+        tvCloudSum.setTextColor(emeraldBodyColor(palette));
+        tvCloudSum.setTextSize(13.5f);
+        tvCloudSum.setLineSpacing(dp(activity, 3), 1f);
+        LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        csLp.topMargin = dp(activity, 8);
+        cloudInner.addView(tvCloudSum, csLp);
+        cloudCard.addView(cloudInner);
+        body.addView(cloudCard);
+
+        // Action 1: 采用云端最新
+        MaterialButton btnUseCloud = createOutlinedButton(activity, palette, "采用云端最新");
+        btnUseCloud.setTag(TAG_DRAFT_CONFLICT_USE_CLOUD);
+        btnUseCloud.setContentDescription(TAG_DRAFT_CONFLICT_USE_CLOUD);
+        LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        b1Lp.bottomMargin = dp(activity, 8);
+        btnUseCloud.setLayoutParams(b1Lp);
+        btnUseCloud.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            conflictDialog.dismiss();
+            PilgrimAssistantStore.WorkRouteDraft adopted =
+                    PilgrimAssistantStore.resolveConflictUseCloud(localDraft, latestCloud);
+            onResolved.accept(adopted);
+            Toast.makeText(activity, "已采用云端第 " + latestCloud.revision + " 版草稿", Toast.LENGTH_SHORT).show();
+        });
+        root.addView(btnUseCloud);
+
+        // Action 2: 基于最新版本覆盖保存
+        MaterialButton btnOverwrite = createPrimaryButton(activity, palette, "基于最新版本覆盖保存");
+        btnOverwrite.setTag(TAG_DRAFT_CONFLICT_OVERWRITE);
+        btnOverwrite.setContentDescription(TAG_DRAFT_CONFLICT_OVERWRITE);
+        btnOverwrite.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            btnOverwrite.setEnabled(false);
+            btnUseCloud.setEnabled(false);
+            btnOverwrite.setText("正在覆盖保存…");
+            PilgrimAssistantStore.WorkRouteDraft rebased =
+                    PilgrimAssistantStore.resolveConflictOverwriteWithLocal(localDraft, latestCloud);
+            apiClient.updateDraft(
+                    authCred,
+                    latestCloud.id,
+                    latestCloud.revision,
+                    rebased.toCloudDraft(ctx),
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.CloudDraft>() {
+                        @Override
+                        public void onSuccess(@NonNull TourAgentModels.CloudDraft saved) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity)) return;
+                                conflictDialog.dismiss();
+                                onResolved.accept(rebased.withCloudSync(saved.id, saved.revision, saved.updatedAt));
+                                Toast.makeText(activity, "已基于最新版本保存（第 " + saved.revision + " 版）", Toast.LENGTH_SHORT).show();
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity)) return;
+                                btnOverwrite.setEnabled(true);
+                                btnUseCloud.setEnabled(true);
+                                btnOverwrite.setText("基于最新版本覆盖保存");
+                                Toast.makeText(
+                                        activity,
+                                        PilgrimAssistantStore.formatFriendlySitesError(error, "覆盖保存未成功，请重试"),
+                                        Toast.LENGTH_SHORT
+                                ).show();
+                            });
+                        }
+                    }
+            );
+        });
+        root.addView(btnOverwrite);
+
+        AppThemeStyler.presentBottomSheet(conflictDialog, root);
+    }
+
+    @NonNull
+    private static View createRoutePreviewSectionCard(
+            @NonNull Activity activity,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull PilgrimAssistantStore.WorkRouteDraft active,
+            @NonNull TourAgentModels.AgentContextSnapshot ctx,
+            @Nullable TourAgentApiClient apiClient,
+            @Nullable String authCred,
+            @NonNull boolean[] optInCurrentLocation,
+            @NonNull boolean[] limitReturnDeadline,
+            @NonNull int[] selectedDepartOffsetIdx,
+            @NonNull Set<String> checkedUnverifiedNames,
+            @NonNull TourAgentModels.RoutePreviewResult[] lastPreviewResult,
+            @NonNull String[] lastPreviewOfflineNotice,
+            @NonNull DraftConsumer applyUpdate,
+            @NonNull Runnable triggerSheetRerender
+    ) {
+        MaterialCardView card = createTintedCard(activity, palette.surfaceElevated, palette.stroke, 16);
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.bottomMargin = dp(activity, 12);
+        card.setLayoutParams(cLp);
+
+        LinearLayout inner = new LinearLayout(activity);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+
+        inner.addView(createSectionHeader(
+                activity,
+                palette,
+                "路线时间轴试排",
+                "单次最多试排 " + PilgrimAssistantStore.MAX_ROUTE_PREVIEW_STOPS + " 站"
+        ));
+
+        // Explicit user opt-in checkbox for current_location
+        final CheckBox cbOptInLoc = new CheckBox(activity);
+        cbOptInLoc.setTag(TAG_PREVIEW_CURRENT_LOCATION_OPT_IN);
+        cbOptInLoc.setContentDescription(TAG_PREVIEW_CURRENT_LOCATION_OPT_IN);
+        cbOptInLoc.setText("允许使用我当前所在位置作为出发起点（未勾选时从已确认机位出发）");
+        cbOptInLoc.setTextColor(palette.textPrimary);
+        cbOptInLoc.setTextSize(12.8f);
+        cbOptInLoc.setChecked(optInCurrentLocation[0]);
+        styleCheckBox(cbOptInLoc, palette);
+        cbOptInLoc.setOnCheckedChangeListener((btn, checked) -> optInCurrentLocation[0] = checked);
+        inner.addView(cbOptInLoc);
+
+        // Optional return_by deadline checkbox
+        final CheckBox cbReturnDeadline = new CheckBox(activity);
+        cbReturnDeadline.setText("附带最晚返程限制（按上方 " + active.remainingMinutes + " 分钟预算计算返程时间）");
+        cbReturnDeadline.setTextColor(palette.textPrimary);
+        cbReturnDeadline.setTextSize(12.8f);
+        cbReturnDeadline.setChecked(limitReturnDeadline[0]);
+        styleCheckBox(cbReturnDeadline, palette);
+        cbReturnDeadline.setOnCheckedChangeListener((btn, checked) -> limitReturnDeadline[0] = checked);
+        inner.addView(cbReturnDeadline);
+
+        // Departure preset chips
+        LinearLayout offsetRow = new LinearLayout(activity);
+        offsetRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams orLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        orLp.topMargin = dp(activity, 6);
+        orLp.bottomMargin = dp(activity, 8);
+        offsetRow.setLayoutParams(orLp);
+
+        for (int i = 0; i < QUICK_DEPART_OFFSET_LABELS.length; i++) {
+            final int idx = i;
+            boolean sel = selectedDepartOffsetIdx[0] == idx;
+            TextView pill = createTogglePill(activity, palette, QUICK_DEPART_OFFSET_LABELS[i], sel);
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < QUICK_DEPART_OFFSET_LABELS.length - 1) pLp.setMarginEnd(dp(activity, 6));
+            pill.setLayoutParams(pLp);
+            pill.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                selectedDepartOffsetIdx[0] = idx;
+                triggerSheetRerender.run();
+            });
+            offsetRow.addView(pill);
+        }
+        inner.addView(offsetRow);
+
+        final MaterialButton btnRunPreview = createSoftButton(activity, palette, "开始路线时间轴试排");
+        btnRunPreview.setTag(TAG_PREVIEW_RUN_BUTTON);
+        btnRunPreview.setContentDescription(TAG_PREVIEW_RUN_BUTTON);
+        inner.addView(btnRunPreview);
+
+        final LinearLayout resultContainer = new LinearLayout(activity);
+        resultContainer.setOrientation(LinearLayout.VERTICAL);
+        resultContainer.setTag(TAG_PREVIEW_RESULT_CONTAINER);
+        LinearLayout.LayoutParams rcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rcLp.topMargin = dp(activity, 8);
+        resultContainer.setLayoutParams(rcLp);
+        inner.addView(resultContainer);
+
+        final Runnable executePreviewCall = new Runnable() {
+            @Override
+            public void run() {
+                if (active.activeStops.isEmpty() && active.backupStops.isEmpty()) {
+                    Toast.makeText(activity, "当前草稿暂无可试排的机位", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (apiClient == null) {
+                    lastPreviewResult[0] = null;
+                    lastPreviewOfflineNotice[0] = "当前处于本地试排模式，已为你估算步行与停留总时长（约 "
+                            + active.estimateTotalMinutes() + " 分钟）。";
+                    triggerSheetRerender.run();
+                    return;
+                }
+                TimeZone tz = TimeZone.getDefault();
+                long baseNow = System.currentTimeMillis()
+                        + QUICK_DEPART_OFFSET_MINUTES[selectedDepartOffsetIdx[0]] * 60_000L;
+                String departAtIso = PilgrimAssistantStore.formatIsoWithTimezone(baseNow, tz);
+                String returnByIso = limitReturnDeadline[0]
+                        ? PilgrimAssistantStore.formatIsoPlusMinutes(baseNow, active.remainingMinutes, tz)
+                        : null;
+
+                TourAgentModels.RoutePreviewRequest req = PilgrimAssistantStore.buildRoutePreviewRequest(
+                        active,
+                        ctx,
+                        optInCurrentLocation[0],
+                        departAtIso,
+                        returnByIso,
+                        new ArrayList<>(checkedUnverifiedNames)
+                );
+
+                btnRunPreview.setEnabled(false);
+                btnRunPreview.setText("正在测算路线时间轴…");
+                apiClient.previewRoute(
+                        authCred,
+                        req,
+                        new TourAgentApiClient.ApiCallback<TourAgentModels.RoutePreviewResult>() {
+                            @Override
+                            public void onSuccess(@NonNull TourAgentModels.RoutePreviewResult result) {
+                                MAIN_HANDLER.post(() -> {
+                                    if (isActivityUnavailable(activity)) return;
+                                    btnRunPreview.setEnabled(true);
+                                    btnRunPreview.setText("重新试排路线时间轴");
+                                    lastPreviewResult[0] = result;
+                                    lastPreviewOfflineNotice[0] = "";
+                                    if (TourAgentModels.RoutePreviewResult.STATUS_NO_ELIGIBLE_STOPS.equals(result.status)
+                                            || TourAgentModels.RoutePreviewResult.STATUS_OPENING_HOURS_CONFLICT.equals(result.status)) {
+                                        PilgrimAssistantStore.WorkRouteDraft partitioned =
+                                                PilgrimAssistantStore.mergePreviewAlternativesIntoBackup(active, result.alternatives);
+                                        if (partitioned != active) {
+                                            applyUpdate.accept(partitioned);
+                                            return;
+                                        }
+                                    }
+                                    triggerSheetRerender.run();
+                                });
+                            }
+
+                            @Override
+                            public void onFailure(@NonNull Exception error) {
+                                MAIN_HANDLER.post(() -> {
+                                    if (isActivityUnavailable(activity)) return;
+                                    btnRunPreview.setEnabled(true);
+                                    btnRunPreview.setText("开始路线时间轴试排");
+                                    lastPreviewResult[0] = null;
+                                    lastPreviewOfflineNotice[0] = "云端时间轴服务暂未连接，已为你切换本地耗时估算：共 "
+                                            + active.activeStops.size() + " 站，预计约 " + active.estimateTotalMinutes() + " 分钟。";
+                                    triggerSheetRerender.run();
+                                });
+                            }
+                        }
+                );
+            }
+        };
+
+        btnRunPreview.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            executePreviewCall.run();
+        });
+
+        // Render active RoutePreviewResult (all 5 statuses) or offline fallback notice
+        if (lastPreviewResult[0] != null) {
+            renderRoutePreviewOutcome(
+                    activity,
+                    palette,
+                    resultContainer,
+                    active,
+                    lastPreviewResult[0],
+                    checkedUnverifiedNames,
+                    executePreviewCall,
+                    updatedAfterDrop -> {
+                        lastPreviewResult[0] = null;
+                        applyUpdate.accept(updatedAfterDrop);
+                    },
+                    () -> {
+                        Toast.makeText(activity, "已保留原站点不变", Toast.LENGTH_SHORT).show();
+                    }
+            );
+        } else if (!lastPreviewOfflineNotice[0].isEmpty()) {
+            resultContainer.addView(createInfoBanner(activity, palette, lastPreviewOfflineNotice[0]));
+        }
+
+        card.addView(inner);
+        return card;
+    }
+
+    private static void renderRoutePreviewOutcome(
+            @NonNull Activity activity,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull LinearLayout container,
+            @NonNull PilgrimAssistantStore.WorkRouteDraft activeDraft,
+            @NonNull TourAgentModels.RoutePreviewResult previewResult,
+            @NonNull Set<String> checkedUnverifiedNames,
+            @NonNull Runnable onRerunPreview,
+            @NonNull DraftConsumer onAcceptDropAndReplan,
+            @NonNull Runnable onKeepOriginalStops
+    ) {
+        PilgrimAssistantStore.RoutePreviewPresentation pres =
+                PilgrimAssistantStore.presentRoutePreviewResult(previewResult);
+
+        boolean isWarn = pres.hasReturnConflict || pres.requiresUnverifiedSelection || pres.isNavigationFallback;
+        MaterialCardView statusCard = createTintedCard(
+                activity,
+                isWarn ? amberBgColor(palette) : emeraldBgColor(palette),
+                isWarn ? amberStrokeColor(palette) : emeraldStrokeColor(palette),
+                14
+        );
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.bottomMargin = dp(activity, 8);
+        statusCard.setLayoutParams(scLp);
+
+        LinearLayout sInner = new LinearLayout(activity);
+        sInner.setOrientation(LinearLayout.VERTICAL);
+        sInner.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+
+        LinearLayout sHead = new LinearLayout(activity);
+        sHead.setOrientation(LinearLayout.HORIZONTAL);
+        sHead.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvHeadline = new TextView(activity);
+        tvHeadline.setText(pres.headline);
+        tvHeadline.setTextColor(isWarn ? amberTextColor(palette) : emeraldTextColor(palette));
+        tvHeadline.setTextSize(13.5f);
+        tvHeadline.setTypeface(null, Typeface.BOLD);
+        sHead.addView(tvHeadline, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        sHead.addView(createPillBadge(
+                activity,
+                pres.statusBadge,
+                Color.WHITE,
+                isWarn ? 0xFFD97706 : 0xFF059669
+        ));
+        sInner.addView(sHead);
+
+        if (!pres.noticeText.isEmpty()) {
+            TextView tvNotice = new TextView(activity);
+            tvNotice.setText(pres.noticeText);
+            tvNotice.setTextColor(isWarn ? amberBodyColor(palette) : emeraldBodyColor(palette));
+            tvNotice.setTextSize(12.5f);
+            tvNotice.setLineSpacing(dp(activity, 3), 1f);
+            LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            nLp.topMargin = dp(activity, 5);
+            sInner.addView(tvNotice, nLp);
+        }
+
+        // Status: return_conflict -> explicit user confirmation buttons ("按建议移除并重排" vs "保留原站点")
+        if (pres.hasReturnConflict && pres.dropSuggestion != null && !pres.dropSuggestion.stopName.isEmpty()) {
+            final String dropName = pres.dropSuggestion.stopName;
+            LinearLayout dropActions = new LinearLayout(activity);
+            dropActions.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams daLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            daLp.topMargin = dp(activity, 10);
+            dropActions.setLayoutParams(daLp);
+
+            MaterialButton btnKeep = createOutlinedButton(activity, palette, "保留原站点");
+            btnKeep.setTag(TAG_PREVIEW_DROP_KEEP_BUTTON);
+            btnKeep.setContentDescription(TAG_PREVIEW_DROP_KEEP_BUTTON);
+            LinearLayout.LayoutParams bkLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            bkLp.setMarginEnd(dp(activity, 8));
+            btnKeep.setLayoutParams(bkLp);
+            btnKeep.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                onKeepOriginalStops.run();
+            });
+            dropActions.addView(btnKeep);
+
+            MaterialButton btnAcceptDrop = createAmberButton(activity, "按建议移除并重排");
+            btnAcceptDrop.setTag(TAG_PREVIEW_DROP_ACCEPT_BUTTON);
+            btnAcceptDrop.setContentDescription(TAG_PREVIEW_DROP_ACCEPT_BUTTON);
+            btnAcceptDrop.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f));
+            btnAcceptDrop.setOnClickListener(v -> {
+                UiMotionHelper.confirm(v);
+                PilgrimAssistantStore.WorkRouteDraft updated =
+                        PilgrimAssistantStore.applyAcceptedDropSuggestion(activeDraft, dropName);
+                onAcceptDropAndReplan.accept(updated);
+                onRerunPreview.run();
+            });
+            dropActions.addView(btnAcceptDrop);
+            sInner.addView(dropActions);
+        }
+
+        statusCard.addView(sInner);
+        container.addView(statusCard);
+
+        // Scheduled timeline rows
+        for (int i = 0; i < pres.scheduledStops.size(); i++) {
+            TourAgentModels.RoutePreviewResult.ScheduledStop sched = pres.scheduledStops.get(i);
+            MaterialCardView rowCard = createTintedCard(activity, palette.surface, palette.stroke, 12);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = dp(activity, 6);
+            rowCard.setLayoutParams(rLp);
+
+            LinearLayout rInner = new LinearLayout(activity);
+            rInner.setOrientation(LinearLayout.VERTICAL);
+            rInner.setPadding(dp(activity, 11), dp(activity, 9), dp(activity, 11), dp(activity, 9));
+
+            LinearLayout top = new LinearLayout(activity);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView tvStopTitle = new TextView(activity);
+            tvStopTitle.setText((i + 1) + ". " + sched.stop.name);
+            tvStopTitle.setTextColor(palette.textPrimary);
+            tvStopTitle.setTextSize(13.5f);
+            tvStopTitle.setTypeface(null, Typeface.BOLD);
+            top.addView(tvStopTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            String arrClock = PilgrimAssistantStore.formatFriendlyClock(sched.arriveAt);
+            String depClock = PilgrimAssistantStore.formatFriendlyClock(sched.departAt);
+            if (!arrClock.isEmpty() || !depClock.isEmpty()) {
+                TextView tvClock = createPillBadge(
+                        activity,
+                        arrClock + (depClock.isEmpty() ? "" : " ~ " + depClock),
+                        palette.primary,
+                        palette.softPrimaryBg
+                );
+                top.addView(tvClock);
+            }
+            rInner.addView(top);
+
+            String hrsStatus = sched.openHoursStatus;
+            String hrsLabel = !sched.openHoursLabel.isEmpty()
+                    ? sched.openHoursLabel
+                    : (PilgrimAssistantStore.HOURS_UNKNOWN.equals(hrsStatus)
+                    ? PilgrimAssistantStore.UNKNOWN_HOURS_LABEL
+                    : (PilgrimAssistantStore.HOURS_CLOSING_SOON.equals(hrsStatus) ? "临近闭馆" : "开放时段正常"));
+            StringBuilder subLine = new StringBuilder(hrsLabel);
+            if (!sched.risk.isEmpty()) {
+                subLine.append(" · ").append(PilgrimAssistantStore.scrubTechnicalJargon(sched.risk));
+            }
+            TextView tvSub = new TextView(activity);
+            tvSub.setText(subLine.toString());
+            tvSub.setTextColor(PilgrimAssistantStore.HOURS_CLOSING_SOON.equals(hrsStatus)
+                    || PilgrimAssistantStore.HOURS_UNKNOWN.equals(hrsStatus)
+                    ? amberTextColor(palette)
+                    : palette.textSecondary);
+            tvSub.setTextSize(11.8f);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(activity, 3);
+            rInner.addView(tvSub, subLp);
+
+            if (!sched.openingSourceUrl.isEmpty()) {
+                MaterialButton btnHoursSrc = createCompactActionButton(
+                        activity, "营业信息来源 ↗", palette.primary, palette.softPrimaryBg);
+                LinearLayout.LayoutParams hsLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                hsLp.topMargin = dp(activity, 5);
+                btnHoursSrc.setLayoutParams(hsLp);
+                btnHoursSrc.setOnClickListener(v -> openExternalUrl(activity, sched.openingSourceUrl));
+                rInner.addView(btnHoursSrc);
+            }
+
+            rowCard.addView(rInner);
+            container.addView(rowCard);
+        }
+
+        // Unverified / alternative stops pool with checkboxes to re-run via include_unverified_names
+        if (!pres.unverifiedAlternatives.isEmpty()) {
+            MaterialCardView altCard = createTintedCard(activity, palette.surface, palette.stroke, 14);
+            LinearLayout altInner = new LinearLayout(activity);
+            altInner.setOrientation(LinearLayout.VERTICAL);
+            altInner.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+
+            TextView tvAltHead = new TextView(activity);
+            tvAltHead.setText(PilgrimAssistantStore.BACKUP_UNKNOWN_SECTION_TITLE);
+            tvAltHead.setTextColor(palette.textPrimary);
+            tvAltHead.setTextSize(13f);
+            tvAltHead.setTypeface(null, Typeface.BOLD);
+            altInner.addView(tvAltHead);
+
+            final List<CheckBox> boxes = new ArrayList<>();
+            final List<String> names = new ArrayList<>();
+            for (TourAgentModels.RoutePreviewResult.AlternativeStop alt : pres.unverifiedAlternatives) {
+                CheckBox cb = new CheckBox(activity);
+                String reasonPart = alt.reason.isEmpty()
+                        ? PilgrimAssistantStore.UNKNOWN_HOURS_LABEL
+                        : PilgrimAssistantStore.scrubTechnicalJargon(alt.reason);
+                cb.setText(alt.stop.name + "（" + reasonPart + "）");
+                cb.setTextColor(palette.textBody);
+                cb.setTextSize(12.8f);
+                cb.setChecked(checkedUnverifiedNames.contains(alt.stop.name));
+                styleCheckBox(cb, palette);
+                altInner.addView(cb);
+                boxes.add(cb);
+                names.add(alt.stop.name);
+            }
+
+            MaterialButton btnRerunWithUnverified = createSoftButton(
+                    activity, palette, "纳入勾选备选机位并重新试排");
+            LinearLayout.LayoutParams rrLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rrLp.topMargin = dp(activity, 8);
+            btnRerunWithUnverified.setLayoutParams(rrLp);
+            btnRerunWithUnverified.setOnClickListener(v -> {
+                checkedUnverifiedNames.clear();
+                for (int i = 0; i < boxes.size(); i++) {
+                    if (boxes.get(i).isChecked()) {
+                        checkedUnverifiedNames.add(names.get(i));
+                    }
+                }
+                if (checkedUnverifiedNames.isEmpty()) {
+                    Toast.makeText(activity, "请先勾选至少 1 处已确认开放的机位", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                UiMotionHelper.confirm(v);
+                onRerunPreview.run();
+            });
+            altInner.addView(btnRerunWithUnverified);
+
+            altCard.addView(altInner);
+            container.addView(altCard);
+        }
+    }
+
+    @Nullable
+    private static PilgrimAssistantStore.WorkRouteDraft findMatchingLocalDraft(
+            @NonNull List<PilgrimAssistantStore.WorkRouteDraft> list,
+            @NonNull TourAgentModels.CloudDraft cloud
+    ) {
+        for (PilgrimAssistantStore.WorkRouteDraft local : list) {
+            if (!cloud.id.isEmpty() && cloud.id.equals(local.cloudId)) {
+                return local;
+            }
+        }
+        for (PilgrimAssistantStore.WorkRouteDraft local : list) {
+            if (!cloud.confirmedWork.isEmpty() && cloud.confirmedWork.equalsIgnoreCase(local.workName)) {
+                return local;
+            }
+        }
+        return null;
+    }
+
     @Nullable
     private static PilgrimAssistantStore.CrossWorkMergeRecommendation findBestMergeRecommendation(
             @NonNull PilgrimAssistantStore.WorkRouteDraft active,
             @NonNull List<PilgrimAssistantStore.WorkRouteDraft> allDrafts,
             int remainingMinutes
     ) {
-        PilgrimAssistantStore.CrossWorkMergeRecommendation best = null;
+        PilgrimAssistantStore.CrossWorkMergeRecommendation bestNearby = null;
+        PilgrimAssistantStore.WorkRouteDraft fallbackOther = null;
         for (PilgrimAssistantStore.WorkRouteDraft other : allDrafts) {
-            if (other == null || other.draftKey.equals(active.draftKey)) {
+            if (other == null || other.draftKey.equals(active.draftKey)
+                    || other.workName.equalsIgnoreCase(active.workName)
+                    || other.activeStops.isEmpty()) {
                 continue;
+            }
+            if (fallbackOther == null) {
+                fallbackOther = other;
             }
             PilgrimAssistantStore.CrossWorkMergeRecommendation rec =
                     PilgrimAssistantStore.evaluateCrossWorkMerge(active, other, remainingMinutes);
-            if (rec.worthMerging && (best == null || rec.transferMinutes < best.transferMinutes)) {
-                best = rec;
+            if (rec.worthMerging && (bestNearby == null || rec.transferMinutes < bestNearby.transferMinutes)) {
+                bestNearby = rec;
             }
         }
-        return best;
+        if (bestNearby != null) {
+            return bestNearby;
+        }
+        if (fallbackOther != null && !active.activeStops.isEmpty()) {
+            return new PilgrimAssistantStore.CrossWorkMergeRecommendation(
+                    true,
+                    active,
+                    fallbackOther,
+                    25,
+                    "可从《" + active.workName + "》与《" + fallbackOther.workName + "》中勾选机位合并为新草稿，原草稿将独立保留。"
+            );
+        }
+        return null;
     }
 
     private static View createCrossWorkMergeCard(
@@ -1312,6 +2606,8 @@ public final class PilgrimV01Sheets {
             @NonNull PilgrimAssistantStore.CrossWorkMergeRecommendation rec,
             int remainingMinutes,
             @NonNull boolean[] expandedState,
+            @Nullable TourAgentApiClient apiClient,
+            @Nullable String authCred,
             @NonNull DraftConsumer onMergedCreated
     ) {
         MaterialCardView card = createTintedCard(
@@ -1370,7 +2666,6 @@ public final class PilgrimV01Sheets {
         btnTogglePicker.setLayoutParams(tpLp);
         inner.addView(btnTogglePicker);
 
-        // Inline selective checkbox picker over both works' stops
         LinearLayout pickerBox = new LinearLayout(activity);
         pickerBox.setOrientation(LinearLayout.VERTICAL);
         pickerBox.setVisibility(expandedState[0] ? View.VISIBLE : View.GONE);
@@ -1385,13 +2680,13 @@ public final class PilgrimV01Sheets {
         addMergeWorkStopGroup(activity, palette, pickerBox, rec.draftA, stopCheckBoxes, stopCheckboxNames);
         addMergeWorkStopGroup(activity, palette, pickerBox, rec.draftB, stopCheckBoxes, stopCheckboxNames);
 
-        MaterialButton btnBuildMerge = createPrimaryButton(activity, palette, "生成合并试排路线");
+        final MaterialButton btnBuildMerge = createPrimaryButton(activity, palette, "生成合并试排路线");
         LinearLayout.LayoutParams bmLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bmLp.topMargin = dp(activity, 8);
         btnBuildMerge.setLayoutParams(bmLp);
         btnBuildMerge.setOnClickListener(v -> {
-            Set<String> selectedNames = new LinkedHashSet<>();
+            final Set<String> selectedNames = new LinkedHashSet<>();
             for (int i = 0; i < stopCheckBoxes.size(); i++) {
                 if (stopCheckBoxes.get(i).isChecked()) {
                     selectedNames.add(stopCheckboxNames.get(i));
@@ -1403,6 +2698,57 @@ public final class PilgrimV01Sheets {
                 return;
             }
             UiMotionHelper.confirm(v);
+            String mergeTitle = rec.draftA.workName + " × " + rec.draftB.workName + " 合并路线";
+            List<TourAgentModels.DraftMergeSelection> cloudSelections =
+                    PilgrimAssistantStore.buildCloudMergeSelections(rec.draftA, rec.draftB, selectedNames);
+
+            if (apiClient != null && authCred != null && !authCred.trim().isEmpty() && !cloudSelections.isEmpty()) {
+                btnBuildMerge.setEnabled(false);
+                btnBuildMerge.setText("正在合并云端草稿…");
+                apiClient.mergeDrafts(
+                        authCred,
+                        mergeTitle,
+                        cloudSelections,
+                        new TourAgentApiClient.ApiCallback<TourAgentModels.CloudDraft>() {
+                            @Override
+                            public void onSuccess(@NonNull TourAgentModels.CloudDraft mergedCloud) {
+                                MAIN_HANDLER.post(() -> {
+                                    if (isActivityUnavailable(activity)) return;
+                                    btnBuildMerge.setEnabled(true);
+                                    btnBuildMerge.setText("生成合并试排路线");
+                                    PilgrimAssistantStore.WorkRouteDraft converted =
+                                            PilgrimAssistantStore.WorkRouteDraft.fromCloudDraft(mergedCloud, null);
+                                    onMergedCreated.accept(converted);
+                                });
+                            }
+
+                            @Override
+                            public void onFailure(@NonNull Exception error) {
+                                MAIN_HANDLER.post(() -> {
+                                    if (isActivityUnavailable(activity)) return;
+                                    btnBuildMerge.setEnabled(true);
+                                    btnBuildMerge.setText("生成合并试排路线");
+                                    if (error instanceof TourAgentApiClient.SitesApiException
+                                            && ((TourAgentApiClient.SitesApiException) error).isConflict()) {
+                                        Toast.makeText(
+                                                activity,
+                                                "原草稿在云端已有新版本，请先同步最新草稿后再执行云端合并",
+                                                Toast.LENGTH_LONG
+                                        ).show();
+                                        return;
+                                    }
+                                    // Graceful offline / unswitched fallback to local merge preserving originals
+                                    PilgrimAssistantStore.WorkRouteDraft localMerged =
+                                            PilgrimAssistantStore.buildMergedDraft(
+                                                    rec.draftA, rec.draftB, selectedNames, remainingMinutes);
+                                    onMergedCreated.accept(localMerged);
+                                });
+                            }
+                        }
+                );
+                return;
+            }
+
             PilgrimAssistantStore.WorkRouteDraft merged = PilgrimAssistantStore.buildMergedDraft(
                     rec.draftA,
                     rec.draftB,
@@ -1537,7 +2883,6 @@ public final class PilgrimV01Sheets {
 
         inner.addView(topRow);
 
-        // Action bar: move up, move down, remove
         LinearLayout actionRow = new LinearLayout(context);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         actionRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -1597,7 +2942,837 @@ public final class PilgrimV01Sheets {
     }
 
     // =========================================================================
-    // 4. Opt-in "行程中" Active Risk Alerts Sheet (§2.4)
+    // 4. Formal Travel Plan Prepare & Confirm + Reorder Diff Sheet
+    // =========================================================================
+
+    /**
+     * Reusable Reorder Diff view rendering clear 调整前 (previousOrder) → 调整后 (proposedOrder) lists.
+     */
+    @NonNull
+    public static View createReorderDiffCardView(
+            @NonNull Context context,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull List<TourAgentModels.OrderedStopRef> previousOrder,
+            @NonNull List<TourAgentModels.OrderedStopRef> proposedOrder
+    ) {
+        MaterialCardView diffCard = createTintedCard(context, palette.surfaceElevated, palette.stroke, 14);
+        diffCard.setTag(TAG_PREPARE_REORDER_DIFF_CARD);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(context, 6);
+        dLp.bottomMargin = dp(context, 8);
+        diffCard.setLayoutParams(dLp);
+
+        LinearLayout inner = new LinearLayout(context);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding(dp(context, 13), dp(context, 11), dp(context, 13), dp(context, 11));
+
+        TextView tvBeforeLabel = new TextView(context);
+        tvBeforeLabel.setText("调整前");
+        tvBeforeLabel.setTextColor(palette.textSecondary);
+        tvBeforeLabel.setTextSize(12f);
+        tvBeforeLabel.setTypeface(null, Typeface.BOLD);
+        inner.addView(tvBeforeLabel);
+
+        TextView tvBeforeChain = new TextView(context);
+        tvBeforeChain.setText(PilgrimAssistantStore.formatOrderedStopChain(previousOrder));
+        tvBeforeChain.setTextColor(palette.textBody);
+        tvBeforeChain.setTextSize(13f);
+        tvBeforeChain.setLineSpacing(dp(context, 3), 1f);
+        LinearLayout.LayoutParams bcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bcLp.topMargin = dp(context, 3);
+        bcLp.bottomMargin = dp(context, 8);
+        inner.addView(tvBeforeChain, bcLp);
+
+        TextView tvAfterLabel = new TextView(context);
+        tvAfterLabel.setText("调整后");
+        tvAfterLabel.setTextColor(palette.primary);
+        tvAfterLabel.setTextSize(12f);
+        tvAfterLabel.setTypeface(null, Typeface.BOLD);
+        inner.addView(tvAfterLabel);
+
+        TextView tvAfterChain = new TextView(context);
+        tvAfterChain.setText(PilgrimAssistantStore.formatOrderedStopChain(proposedOrder));
+        tvAfterChain.setTextColor(palette.textPrimary);
+        tvAfterChain.setTextSize(13.5f);
+        tvAfterChain.setTypeface(null, Typeface.BOLD);
+        tvAfterChain.setLineSpacing(dp(context, 3), 1f);
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.topMargin = dp(context, 3);
+        inner.addView(tvAfterChain, acLp);
+
+        diffCard.addView(inner);
+        return diffCard;
+    }
+
+    /**
+     * Opens a formal travel plan prepare & confirm sheet supporting:
+     * - New travel plan creation (target_plan_id = 0, plan_name + destination_name)
+     * - Appending/merging into existing travel plan (target_plan_id > 0)
+     * - Cloud draft source (draft_id + draft_revision) OR stop items source
+     * - Automatic re-prepare whenever target plan changes or 409 conflict occurs
+     * - Graceful fallback to legacy confirmAction when unswitched legacy server returns 404 on /actions/prepare
+     */
+    public static void showActionPrepareConfirmSheet(
+            @NonNull AppCompatActivity activity,
+            @NonNull TourAgentApiClient apiClient,
+            @Nullable String authCred,
+            @Nullable PilgrimAssistantStore.WorkRouteDraft sourceDraft,
+            @NonNull List<TourAgentModels.AgentStopItem> fallbackItems,
+            int initialTargetPlanId,
+            @Nullable String initialTargetPlanName,
+            @Nullable String defaultDestinationName,
+            @NonNull ActionConfirmedCallback callback
+    ) {
+        if (isActivityUnavailable(activity)) return;
+        if (authCred == null || authCred.trim().isEmpty()) {
+            Toast.makeText(activity, "请先登录账号后再写入正式待出行计划", Toast.LENGTH_SHORT).show();
+            activity.startActivity(new Intent(activity, AccountActivity.class));
+            return;
+        }
+
+        final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        final BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        final LinearLayout root = createStyledSheetRoot(
+                activity,
+                palette,
+                "写入正式待出行计划预览",
+                "先核对目标行程与站点变更，确认后才会正式写入"
+        );
+        final LinearLayout body = AppThemeStyler.createSheetScrollContainer(activity, root);
+
+        final int[] targetPlanIdRef = {Math.max(0, initialTargetPlanId)};
+        final String[] targetPlanTitleRef = {TourAgentModels.safeText(initialTargetPlanName)};
+        final String[] cloudDraftIdRef = {sourceDraft != null && sourceDraft.isCloudSynced() ? sourceDraft.cloudId : ""};
+        final int[] cloudDraftRevRef = {sourceDraft != null && sourceDraft.isCloudSynced() ? sourceDraft.cloudRevision : 0};
+        final TourAgentModels.ActionPrepareResult[] preparedRef = {null};
+        final boolean[] legacyPrepareFallback = {false};
+        final String[] statusBannerMsg = {"正在生成写入预览…"};
+
+        String initialNewName = sourceDraft != null && !sourceDraft.title.isEmpty()
+                ? sourceDraft.title
+                : (!targetPlanTitleRef[0].isEmpty() ? targetPlanTitleRef[0] : "圣地巡礼行程");
+        String initialDest = !TourAgentModels.safeText(defaultDestinationName).isEmpty()
+                ? TourAgentModels.safeText(defaultDestinationName)
+                : (!fallbackItems.isEmpty() && !fallbackItems.get(0).address.isEmpty()
+                ? fallbackItems.get(0).address
+                : (sourceDraft != null && !sourceDraft.workName.isEmpty() ? sourceDraft.workName + " 取景地" : "巡礼目的地"));
+
+        final EditText etNewPlanName = createStyledInput(activity, palette, "新建行程名称", initialNewName);
+        final EditText etNewDestName = createStyledInput(activity, palette, "目的地名称", initialDest);
+
+        final MaterialButton btnConfirm = createPrimaryButton(activity, palette, "确认写入正式行程");
+        btnConfirm.setTag(TAG_PREPARE_CONFIRM_BUTTON);
+        btnConfirm.setContentDescription(TAG_PREPARE_CONFIRM_BUTTON);
+        LinearLayout.LayoutParams cfLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cfLp.topMargin = dp(activity, 10);
+        btnConfirm.setLayoutParams(cfLp);
+        root.addView(btnConfirm);
+
+        final Runnable[] renderSheet = new Runnable[1];
+        final Runnable[] runPrepare = new Runnable[1];
+
+        runPrepare[0] = () -> {
+            preparedRef[0] = null;
+            legacyPrepareFallback[0] = false;
+            statusBannerMsg[0] = "正在向服务端生成写入预览…";
+            btnConfirm.setEnabled(false);
+            applyPrimaryButtonState(btnConfirm, palette, false);
+            if (renderSheet[0] != null) renderSheet[0].run();
+
+            final int targetId = targetPlanIdRef[0];
+            final String newPlanName = readTrimmed(etNewPlanName).isEmpty() ? "圣地巡礼行程" : readTrimmed(etNewPlanName);
+            final String newDestName = readTrimmed(etNewDestName).isEmpty() ? "巡礼目的地" : readTrimmed(etNewDestName);
+            final boolean useDraft = !cloudDraftIdRef[0].isEmpty() && cloudDraftRevRef[0] > 0;
+
+            TourAgentApiClient.ApiCallback<TourAgentModels.ActionPrepareResult> prepCb =
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.ActionPrepareResult>() {
+                        @Override
+                        public void onSuccess(@NonNull TourAgentModels.ActionPrepareResult result) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                                preparedRef[0] = result;
+                                statusBannerMsg[0] = "";
+                                btnConfirm.setEnabled(true);
+                                applyPrimaryButtonState(btnConfirm, palette, true);
+                                renderSheet[0].run();
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                                if (PilgrimAssistantStore.isRouteMissingOnLegacyServer(error) && targetId > 0) {
+                                    legacyPrepareFallback[0] = true;
+                                    statusBannerMsg[0] = "当前服务端使用兼容确认通道：核对下方 "
+                                            + fallbackItems.size() + " 处站点后即可确认加入行程。";
+                                    btnConfirm.setEnabled(!fallbackItems.isEmpty());
+                                    applyPrimaryButtonState(btnConfirm, palette, !fallbackItems.isEmpty());
+                                    renderSheet[0].run();
+                                    return;
+                                }
+                                if (error instanceof TourAgentApiClient.SitesApiException
+                                        && ((TourAgentApiClient.SitesApiException) error).isAuthRequired()) {
+                                    Toast.makeText(activity, "登录状态已过期，请重新登录", Toast.LENGTH_SHORT).show();
+                                    dialog.dismiss();
+                                    activity.startActivity(new Intent(activity, AccountActivity.class));
+                                    return;
+                                }
+                                if (error instanceof TourAgentApiClient.SitesApiException
+                                        && ((TourAgentApiClient.SitesApiException) error).isConflict()
+                                        && useDraft) {
+                                    // Draft revision changed on server -> fetch latest draft revision & re-prepare
+                                    apiClient.getDraft(authCred, cloudDraftIdRef[0], new TourAgentApiClient.ApiCallback<TourAgentModels.CloudDraft>() {
+                                        @Override
+                                        public void onSuccess(@NonNull TourAgentModels.CloudDraft latest) {
+                                            MAIN_HANDLER.post(() -> {
+                                                if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                                                cloudDraftRevRef[0] = latest.revision;
+                                                Toast.makeText(activity, "草稿版本已刷新，正在重新生成行程预览", Toast.LENGTH_SHORT).show();
+                                                runPrepare[0].run();
+                                            });
+                                        }
+
+                                        @Override
+                                        public void onFailure(@NonNull Exception ignored) {
+                                            MAIN_HANDLER.post(() -> {
+                                                statusBannerMsg[0] = PilgrimAssistantStore.formatFriendlySitesError(
+                                                        error, "草稿版本已变化，请先刷新草稿后重试");
+                                                renderSheet[0].run();
+                                            });
+                                        }
+                                    });
+                                    return;
+                                }
+                                statusBannerMsg[0] = PilgrimAssistantStore.formatFriendlySitesError(
+                                        error, "暂时无法生成写入预览，请切换目标行程或稍后重试");
+                                renderSheet[0].run();
+                            });
+                        }
+                    };
+
+            if (targetId == 0) {
+                if (useDraft) {
+                    apiClient.prepareCreatePlanFromDraftAction(
+                            authCred, newPlanName, newDestName, cloudDraftIdRef[0], cloudDraftRevRef[0], prepCb);
+                } else {
+                    apiClient.prepareCreatePlanAction(
+                            authCred, newPlanName, newDestName, fallbackItems, prepCb);
+                }
+            } else {
+                if (useDraft) {
+                    apiClient.prepareAppendDraftAction(
+                            authCred, targetId, cloudDraftIdRef[0], cloudDraftRevRef[0], prepCb);
+                } else {
+                    apiClient.prepareAppendStopsAction(
+                            authCred, targetId, fallbackItems, prepCb);
+                }
+            }
+        };
+
+        renderSheet[0] = () -> {
+            body.removeAllViews();
+
+            // Target plan switcher card
+            MaterialCardView planCard = createTintedCard(activity, palette.surfaceElevated, palette.stroke, 16);
+            LinearLayout.LayoutParams pcLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pcLp.bottomMargin = dp(activity, 12);
+            planCard.setLayoutParams(pcLp);
+
+            LinearLayout pInner = new LinearLayout(activity);
+            pInner.setOrientation(LinearLayout.VERTICAL);
+            pInner.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+
+            LinearLayout pTop = new LinearLayout(activity);
+            pTop.setOrientation(LinearLayout.HORIZONTAL);
+            pTop.setGravity(Gravity.CENTER_VERTICAL);
+
+            String currentPlanDesc = targetPlanIdRef[0] == 0
+                    ? "➕ 新建待出行计划"
+                    : ("已有行程：" + (targetPlanTitleRef[0].isEmpty() ? ("#" + targetPlanIdRef[0]) : targetPlanTitleRef[0]));
+            TextView tvTargetPlan = new TextView(activity);
+            tvTargetPlan.setText(currentPlanDesc);
+            tvTargetPlan.setTextColor(palette.textPrimary);
+            tvTargetPlan.setTextSize(14f);
+            tvTargetPlan.setTypeface(null, Typeface.BOLD);
+            pTop.addView(tvTargetPlan, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            MaterialButton btnSwitchTarget = createCompactActionButton(
+                    activity, "切换目标行程", palette.primary, palette.softPrimaryBg);
+            btnSwitchTarget.setTag(TAG_PREPARE_SWITCH_PLAN_BUTTON);
+            btnSwitchTarget.setContentDescription(TAG_PREPARE_SWITCH_PLAN_BUTTON);
+            btnSwitchTarget.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                pickTargetTravelPlanIncludingCreateNew(
+                        activity,
+                        authCred,
+                        targetPlanIdRef[0],
+                        (chosenId, chosenTitle) -> {
+                            targetPlanIdRef[0] = chosenId;
+                            targetPlanTitleRef[0] = chosenTitle;
+                            runPrepare[0].run();
+                        }
+                );
+            });
+            pTop.addView(btnSwitchTarget);
+            pInner.addView(pTop);
+
+            if (targetPlanIdRef[0] == 0) {
+                LinearLayout.LayoutParams f1 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                f1.topMargin = dp(activity, 10);
+                pInner.addView(createFieldLabel(activity, palette, "新建行程名称"), f1);
+                LinearLayout.LayoutParams e1 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                e1.topMargin = dp(activity, 4);
+                pInner.addView(etNewPlanName, e1);
+
+                LinearLayout.LayoutParams f2 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                f2.topMargin = dp(activity, 8);
+                pInner.addView(createFieldLabel(activity, palette, "目的地"), f2);
+                LinearLayout.LayoutParams e2 = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                e2.topMargin = dp(activity, 4);
+                pInner.addView(etNewDestName, e2);
+
+                MaterialButton btnRefreshNewPrep = createSoftButton(activity, palette, "按新名称刷新写入预览");
+                LinearLayout.LayoutParams rnLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rnLp.topMargin = dp(activity, 8);
+                btnRefreshNewPrep.setLayoutParams(rnLp);
+                btnRefreshNewPrep.setOnClickListener(v -> {
+                    UiMotionHelper.tick(v);
+                    runPrepare[0].run();
+                });
+                pInner.addView(btnRefreshNewPrep);
+            }
+
+            planCard.addView(pInner);
+            body.addView(planCard);
+
+            if (!statusBannerMsg[0].isEmpty()) {
+                body.addView(createInfoBanner(activity, palette, statusBannerMsg[0]));
+            }
+
+            TourAgentModels.ActionPrepareResult prep = preparedRef[0];
+            if (prep != null) {
+                PilgrimAssistantStore.ReorderDiffPresentation diffPres =
+                        PilgrimAssistantStore.presentActionPrepare(prep);
+
+                MaterialCardView summaryCard = createTintedCard(
+                        activity, emeraldBgColor(palette), emeraldStrokeColor(palette), 14);
+                LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                scLp.bottomMargin = dp(activity, 10);
+                summaryCard.setLayoutParams(scLp);
+                TextView tvSum = new TextView(activity);
+                tvSum.setText(diffPres.countsSummary);
+                tvSum.setTextColor(emeraldTextColor(palette));
+                tvSum.setTextSize(13.2f);
+                tvSum.setTypeface(null, Typeface.BOLD);
+                tvSum.setPadding(dp(activity, 13), dp(activity, 11), dp(activity, 13), dp(activity, 11));
+                summaryCard.addView(tvSum);
+                body.addView(summaryCard);
+
+                if (diffPres.hasReorderDiff) {
+                    body.addView(createReorderDiffCardView(
+                            activity, palette, prep.previousOrder, prep.proposedOrder));
+                }
+
+                List<TourAgentModels.AgentStopItem> stopsToList = !prep.items.isEmpty() ? prep.items : fallbackItems;
+                for (int i = 0; i < stopsToList.size(); i++) {
+                    TourAgentModels.AgentStopItem item = stopsToList.get(i);
+                    MaterialCardView itemCard = createTintedCard(activity, palette.surfaceElevated, palette.stroke, 12);
+                    LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    icLp.bottomMargin = dp(activity, 6);
+                    itemCard.setLayoutParams(icLp);
+                    TextView tvItem = new TextView(activity);
+                    tvItem.setText((i + 1) + ". " + item.name + (item.address.isEmpty() ? "" : " · " + item.address));
+                    tvItem.setTextColor(palette.textPrimary);
+                    tvItem.setTextSize(13.5f);
+                    tvItem.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+                    itemCard.addView(tvItem);
+                    body.addView(itemCard);
+                }
+            }
+        };
+
+        btnConfirm.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            if (legacyPrepareFallback[0] && targetPlanIdRef[0] > 0) {
+                btnConfirm.setEnabled(false);
+                btnConfirm.setText("正在确认写入…");
+                TourAgentModels.AgentCard legacyCard = new TourAgentModels.AgentCard(
+                        "action_proposal",
+                        "legacy_prep_" + System.currentTimeMillis(),
+                        "",
+                        TourAgentModels.computeProposalHash(targetPlanIdRef[0], fallbackItems),
+                        "travel_plan_add_stops",
+                        "行程更新提案",
+                        "",
+                        "pending_confirmation",
+                        targetPlanIdRef[0],
+                        targetPlanTitleRef[0],
+                        false,
+                        "确认写入正式行程",
+                        "暂不写入",
+                        null,
+                        null,
+                        fallbackItems,
+                        "",
+                        ""
+                );
+                apiClient.confirmAction(legacyCard, targetPlanIdRef[0], targetPlanTitleRef[0], authCred, new TourAgentApiClient.ConfirmCallback() {
+                    @Override
+                    public void onSuccess(@NonNull TourAgentModels.AgentActionConfirmResult result) {
+                        MAIN_HANDLER.post(() -> {
+                            if (isActivityUnavailable(activity)) return;
+                            dialog.dismiss();
+                            callback.onConfirmed(result);
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception error) {
+                        MAIN_HANDLER.post(() -> {
+                            if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                            btnConfirm.setEnabled(true);
+                            btnConfirm.setText("确认写入正式行程");
+                            Toast.makeText(
+                                    activity,
+                                    PilgrimAssistantStore.formatFriendlySitesError(error, "写入行程未成功，请稍后重试"),
+                                    Toast.LENGTH_LONG
+                            ).show();
+                        });
+                    }
+                });
+                return;
+            }
+
+            TourAgentModels.ActionPrepareResult prep = preparedRef[0];
+            if (prep == null || prep.proposalId.isEmpty()) {
+                runPrepare[0].run();
+                return;
+            }
+            btnConfirm.setEnabled(false);
+            btnConfirm.setText("正在确认写入…");
+            apiClient.confirmPreparedAction(
+                    authCred,
+                    prep.proposalId,
+                    prep.targetPlanId,
+                    prep.proposalHash,
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.ActionConfirmReceipt>() {
+                        @Override
+                        public void onSuccess(@NonNull TourAgentModels.ActionConfirmReceipt receipt) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity)) return;
+                                dialog.dismiss();
+                                callback.onConfirmed(receipt.toLegacyConfirmResult());
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                                btnConfirm.setText("确认写入正式行程");
+                                if (error instanceof TourAgentApiClient.SitesApiException) {
+                                    TourAgentApiClient.SitesApiException ex = (TourAgentApiClient.SitesApiException) error;
+                                    if (ex.isAuthRequired()) {
+                                        Toast.makeText(activity, "登录状态已失效，请先登录账号", Toast.LENGTH_SHORT).show();
+                                        dialog.dismiss();
+                                        activity.startActivity(new Intent(activity, AccountActivity.class));
+                                        return;
+                                    }
+                                    if (ex.isConflict()) {
+                                        Toast.makeText(
+                                                activity,
+                                                "预览已过期或目标行程已变化，已为你重新生成最新预览，请核对后再确认",
+                                                Toast.LENGTH_LONG
+                                        ).show();
+                                        runPrepare[0].run();
+                                        return;
+                                    }
+                                }
+                                btnConfirm.setEnabled(true);
+                                Toast.makeText(
+                                        activity,
+                                        PilgrimAssistantStore.formatFriendlySitesError(error, "确认写入未成功，请稍后重试"),
+                                        Toast.LENGTH_LONG
+                                ).show();
+                            });
+                        }
+                    }
+            );
+        });
+
+        runPrepare[0].run();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    /**
+     * Opens a sheet to reorder stops of an existing formal Travel Plan via
+     * action_type:"travel_plan_reorder_stops", showing 调整前 (previousOrder) → 调整后 (proposedOrder)
+     * before confirming via /actions/{proposal_id}/confirm.
+     */
+    public static void showPlanReorderPrepareSheet(
+            @NonNull AppCompatActivity activity,
+            @NonNull TourAgentApiClient apiClient,
+            @Nullable String authCred,
+            int targetPlanId,
+            @Nullable String targetPlanTitle,
+            @NonNull ActionConfirmedCallback callback
+    ) {
+        if (isActivityUnavailable(activity)) return;
+        if (authCred == null || authCred.trim().isEmpty()) {
+            Toast.makeText(activity, "请先登录账号后再调整正式行程顺序", Toast.LENGTH_SHORT).show();
+            activity.startActivity(new Intent(activity, AccountActivity.class));
+            return;
+        }
+        if (targetPlanId <= 0) {
+            Toast.makeText(activity, "请先选择一个待出行计划", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        final BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        final String cleanTitle = TourAgentModels.safeText(targetPlanTitle);
+        final LinearLayout root = createStyledSheetRoot(
+                activity,
+                palette,
+                "调整行程站点顺序",
+                (cleanTitle.isEmpty() ? ("行程 #" + targetPlanId) : cleanTitle) + " · 预览变化后确认生效"
+        );
+        final LinearLayout body = AppThemeStyler.createSheetScrollContainer(activity, root);
+
+        final List<TourAgentModels.OrderedStopRef> workingStops = new ArrayList<>();
+        final TourAgentModels.ActionPrepareResult[] preparedReorder = {null};
+        final String[] bannerText = {"正在读取行程站点顺序…"};
+
+        final MaterialButton btnAction = createPrimaryButton(activity, palette, "生成顺序变更预览");
+        LinearLayout.LayoutParams baLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        baLp.topMargin = dp(activity, 10);
+        btnAction.setLayoutParams(baLp);
+        btnAction.setEnabled(false);
+        applyPrimaryButtonState(btnAction, palette, false);
+        root.addView(btnAction);
+
+        final Runnable[] renderBody = new Runnable[1];
+        final Runnable[] runPrepareReorder = new Runnable[1];
+
+        final Runnable loadLatestPlanStops = () -> {
+            bannerText[0] = "正在读取最新行程站点…";
+            preparedReorder[0] = null;
+            if (renderBody[0] != null) renderBody[0].run();
+            TourInfoApiClient tourClient = TourManagementBackendConfig.newClient(activity);
+            tourClient.getTravelPlanOverview(targetPlanId, authCred, new TourInfoApiClient.ApiCallback<TourTravelPlanOverviewResult>() {
+                @Override
+                public void onSuccess(TourTravelPlanOverviewResult data) {
+                    MAIN_HANDLER.post(() -> {
+                        if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                        workingStops.clear();
+                        if (data != null && data.getAttractions() != null) {
+                            for (TourTravelAttractionResult a : data.getAttractions()) {
+                                if (a != null && a.getId() > 0) {
+                                    workingStops.add(new TourAgentModels.OrderedStopRef(
+                                            a.getId(), a.getAttractionName()));
+                                }
+                            }
+                        }
+                        bannerText[0] = workingStops.size() < 2
+                                ? "当前行程少于 2 处站点，暂无需调整顺序。"
+                                : "上下移动站点后点击下方生成预览，核对「调整前 → 调整后」再确认。";
+                        btnAction.setEnabled(workingStops.size() >= 2);
+                        applyPrimaryButtonState(btnAction, palette, workingStops.size() >= 2);
+                        btnAction.setText("生成顺序变更预览");
+                        renderBody[0].run();
+                    });
+                }
+
+                @Override
+                public void onFailure(@NonNull Exception exception) {
+                    MAIN_HANDLER.post(() -> {
+                        if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                        bannerText[0] = "暂时无法读取该行程的站点列表，请确认行程属于当前登录账号。";
+                        renderBody[0].run();
+                    });
+                }
+            });
+        };
+
+        runPrepareReorder[0] = () -> {
+            List<Integer> stopIds = new ArrayList<>();
+            for (TourAgentModels.OrderedStopRef ref : workingStops) {
+                stopIds.add(ref.id);
+            }
+            btnAction.setEnabled(false);
+            btnAction.setText("正在生成重排预览…");
+            apiClient.prepareReorderStopsAction(
+                    authCred,
+                    targetPlanId,
+                    stopIds,
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.ActionPrepareResult>() {
+                        @Override
+                        public void onSuccess(@NonNull TourAgentModels.ActionPrepareResult result) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                                preparedReorder[0] = result;
+                                bannerText[0] = "请核对下方「调整前 → 调整后」站点顺序，确认后正式生效。";
+                                btnAction.setEnabled(true);
+                                applyPrimaryButtonState(btnAction, palette, true);
+                                btnAction.setText("确认应用新站点顺序");
+                                renderBody[0].run();
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                                btnAction.setEnabled(workingStops.size() >= 2);
+                                applyPrimaryButtonState(btnAction, palette, workingStops.size() >= 2);
+                                btnAction.setText("生成顺序变更预览");
+                                if (error instanceof TourAgentApiClient.SitesApiException
+                                        && ((TourAgentApiClient.SitesApiException) error).isConflict()) {
+                                    Toast.makeText(activity, "云端行程站点已变化，已为你重新同步最新站点顺序", Toast.LENGTH_LONG).show();
+                                    loadLatestPlanStops.run();
+                                    return;
+                                }
+                                bannerText[0] = PilgrimAssistantStore.formatFriendlySitesError(
+                                        error, "暂时无法生成站点重排预览");
+                                renderBody[0].run();
+                            });
+                        }
+                    }
+            );
+        };
+
+        renderBody[0] = () -> {
+            body.removeAllViews();
+            if (!bannerText[0].isEmpty()) {
+                body.addView(createInfoBanner(activity, palette, bannerText[0]));
+            }
+            if (preparedReorder[0] != null) {
+                body.addView(createReorderDiffCardView(
+                        activity,
+                        palette,
+                        preparedReorder[0].previousOrder,
+                        preparedReorder[0].proposedOrder
+                ));
+            }
+            for (int i = 0; i < workingStops.size(); i++) {
+                final int idx = i;
+                TourAgentModels.OrderedStopRef ref = workingStops.get(i);
+                MaterialCardView rowCard = createTintedCard(activity, palette.surfaceElevated, palette.stroke, 12);
+                LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rLp.bottomMargin = dp(activity, 6);
+                rowCard.setLayoutParams(rLp);
+
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+
+                TextView tvName = new TextView(activity);
+                tvName.setText((idx + 1) + ". " + ref.name);
+                tvName.setTextColor(palette.textPrimary);
+                tvName.setTextSize(14f);
+                tvName.setTypeface(null, Typeface.BOLD);
+                row.addView(tvName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                MaterialButton bUp = createCompactActionButton(
+                        activity, "上移", idx > 0 ? palette.primary : palette.disabledText,
+                        idx > 0 ? palette.softPrimaryBg : palette.disabledBg);
+                bUp.setEnabled(idx > 0);
+                bUp.setOnClickListener(v -> {
+                    if (idx <= 0) return;
+                    TourAgentModels.OrderedStopRef moved = workingStops.remove(idx);
+                    workingStops.add(idx - 1, moved);
+                    preparedReorder[0] = null;
+                    btnAction.setText("生成顺序变更预览");
+                    renderBody[0].run();
+                });
+                LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                upLp.setMarginEnd(dp(activity, 6));
+                row.addView(bUp, upLp);
+
+                boolean canDown = idx < workingStops.size() - 1;
+                MaterialButton bDown = createCompactActionButton(
+                        activity, "下移", canDown ? palette.primary : palette.disabledText,
+                        canDown ? palette.softPrimaryBg : palette.disabledBg);
+                bDown.setEnabled(canDown);
+                bDown.setOnClickListener(v -> {
+                    if (!canDown) return;
+                    TourAgentModels.OrderedStopRef moved = workingStops.remove(idx);
+                    workingStops.add(idx + 1, moved);
+                    preparedReorder[0] = null;
+                    btnAction.setText("生成顺序变更预览");
+                    renderBody[0].run();
+                });
+                row.addView(bDown);
+
+                rowCard.addView(row);
+                body.addView(rowCard);
+            }
+        };
+
+        btnAction.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            TourAgentModels.ActionPrepareResult prep = preparedReorder[0];
+            if (prep == null || prep.proposalId.isEmpty()) {
+                runPrepareReorder[0].run();
+                return;
+            }
+            btnAction.setEnabled(false);
+            btnAction.setText("正在确认保存顺序…");
+            apiClient.confirmPreparedAction(
+                    authCred,
+                    prep.proposalId,
+                    prep.targetPlanId,
+                    prep.proposalHash,
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.ActionConfirmReceipt>() {
+                        @Override
+                        public void onSuccess(@NonNull TourAgentModels.ActionConfirmReceipt receipt) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity)) return;
+                                dialog.dismiss();
+                                callback.onConfirmed(receipt.toLegacyConfirmResult());
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            MAIN_HANDLER.post(() -> {
+                                if (isActivityUnavailable(activity) || !dialog.isShowing()) return;
+                                if (error instanceof TourAgentApiClient.SitesApiException) {
+                                    TourAgentApiClient.SitesApiException ex = (TourAgentApiClient.SitesApiException) error;
+                                    if (ex.isAuthRequired()) {
+                                        Toast.makeText(activity, "请先登录账号后再执行此操作", Toast.LENGTH_SHORT).show();
+                                        dialog.dismiss();
+                                        activity.startActivity(new Intent(activity, AccountActivity.class));
+                                        return;
+                                    }
+                                    if (ex.isConflict()) {
+                                        Toast.makeText(
+                                                activity,
+                                                "预览已过期或行程已变化，正在重新刷新最新顺序供你核对",
+                                                Toast.LENGTH_LONG
+                                        ).show();
+                                        loadLatestPlanStops.run();
+                                        return;
+                                    }
+                                }
+                                btnAction.setEnabled(true);
+                                btnAction.setText("确认应用新站点顺序");
+                                Toast.makeText(
+                                        activity,
+                                        PilgrimAssistantStore.formatFriendlySitesError(error, "保存站点顺序未成功，请稍后重试"),
+                                        Toast.LENGTH_LONG
+                                ).show();
+                            });
+                        }
+                    }
+            );
+        });
+
+        loadLatestPlanStops.run();
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    public interface TargetPlanPickedListener {
+        void onPlanPicked(int planId, @NonNull String planTitle);
+    }
+
+    public static void pickTargetTravelPlanIncludingCreateNew(
+            @NonNull AppCompatActivity activity,
+            @NonNull String authCred,
+            int currentPlanId,
+            @NonNull TargetPlanPickedListener listener
+    ) {
+        TourInfoApiClient tourClient = TourManagementBackendConfig.newClient(activity);
+        tourClient.listTravelPlans(1, 20, authCred, new TourInfoApiClient.ApiCallback<TourTravelPlanPageResult>() {
+            @Override
+            public void onSuccess(TourTravelPlanPageResult data) {
+                MAIN_HANDLER.post(() -> {
+                    if (isActivityUnavailable(activity)) return;
+                    List<TourTravelPlanResult> plans = data == null || data.getItems() == null
+                            ? Collections.emptyList()
+                            : data.getItems();
+                    int total = 1 + plans.size();
+                    String[] labels = new String[total];
+                    String[] descs = new String[total];
+                    String[] values = new String[total];
+
+                    labels[0] = "➕ 新建待出行计划";
+                    descs[0] = "创建一份全新的云端待出行计划并写入机位";
+                    values[0] = "0";
+
+                    for (int i = 0; i < plans.size(); i++) {
+                        TourTravelPlanResult p = plans.get(i);
+                        labels[i + 1] = TextUtils.isEmpty(p.getPlanName()) ? ("行程 #" + p.getId()) : p.getPlanName();
+                        String dest = !TextUtils.isEmpty(p.getDestinationName())
+                                ? p.getDestinationName()
+                                : p.getDestinationCity();
+                        descs[i + 1] = TextUtils.isEmpty(dest) ? "追加至已有待出行计划" : dest;
+                        values[i + 1] = String.valueOf(p.getId());
+                    }
+
+                    AppThemeStyler.showChoiceBottomSheet(
+                            activity,
+                            "选择目标待出行计划",
+                            "切换计划后将自动重新生成站点变更预览",
+                            labels,
+                            descs,
+                            values,
+                            String.valueOf(Math.max(0, currentPlanId)),
+                            selectedVal -> {
+                                int pickedId = 0;
+                                try {
+                                    pickedId = Integer.parseInt(selectedVal);
+                                } catch (Exception ignored) {
+                                }
+                                String pickedTitle = "";
+                                if (pickedId > 0) {
+                                    for (TourTravelPlanResult p : plans) {
+                                        if (p.getId() == pickedId) {
+                                            pickedTitle = TourAgentModels.safeText(p.getPlanName());
+                                            break;
+                                        }
+                                    }
+                                }
+                                listener.onPlanPicked(pickedId, pickedTitle);
+                            }
+                    );
+                });
+            }
+
+            @Override
+            public void onFailure(@NonNull Exception exception) {
+                MAIN_HANDLER.post(() -> {
+                    if (isActivityUnavailable(activity)) return;
+                    // Still allow switching to target_plan_id = 0 (create new plan)
+                    listener.onPlanPicked(0, "");
+                });
+            }
+        });
+    }
+
+    // =========================================================================
+    // 5. Opt-in "行程中" Active Risk Alerts Sheet (§2.4)
     // =========================================================================
 
     public static void showInTripAlertsSheet(
@@ -1623,7 +3798,6 @@ public final class PilgrimV01Sheets {
         );
         final LinearLayout content = AppThemeStyler.createSheetScrollContainer(activity, root);
 
-        // Explicit opt-in switch card
         MaterialCardView switchCard = createTintedCard(activity, palette.surfaceElevated, palette.stroke, 16);
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1803,6 +3977,17 @@ public final class PilgrimV01Sheets {
     // Pure Helper & Draft Mutation Utilities
     // =========================================================================
 
+    private static void openExternalUrl(@NonNull Activity activity, @NonNull String rawUrl) {
+        String clean = rawUrl.trim();
+        if (clean.isEmpty()) return;
+        try {
+            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(clean));
+            activity.startActivity(browserIntent);
+        } catch (Exception e) {
+            Toast.makeText(activity, "无法打开外部来源链接", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private static void upsertDraft(
             @NonNull List<PilgrimAssistantStore.WorkRouteDraft> list,
             @NonNull PilgrimAssistantStore.WorkRouteDraft draft,
@@ -1810,7 +3995,9 @@ public final class PilgrimV01Sheets {
     ) {
         int existingIndex = -1;
         for (int i = 0; i < list.size(); i++) {
-            if (list.get(i).draftKey.equals(draft.draftKey)) {
+            PilgrimAssistantStore.WorkRouteDraft cur = list.get(i);
+            if (cur.draftKey.equals(draft.draftKey)
+                    || (!draft.cloudId.isEmpty() && draft.cloudId.equals(cur.cloudId))) {
                 existingIndex = i;
                 break;
             }
@@ -1845,7 +4032,13 @@ public final class PilgrimV01Sheets {
                 remainingMinutes,
                 activeStops,
                 backupStops,
-                null
+                null,
+                src.cloudId,
+                src.cloudRevision,
+                src.title,
+                src.confirmedSpot,
+                src.confirmedPointId,
+                src.commentary
         );
     }
 
@@ -1900,7 +4093,6 @@ public final class PilgrimV01Sheets {
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 24));
-        // Apply official rounded bottom-sheet surface from AppThemeStyler before adding styled views
         AppThemeStyler.applyToBottomSheet(context, root);
 
         View handle = new View(context);

@@ -166,5 +166,124 @@
                 android:textSize="11.5sp"
                 tools:text="11-30 15:40" />
         </LinearLayout>
+
+        <!-- Online Task Interactive Controls (shown ONLY when desktop online & taskId/inputId match) -->
+        <LinearLayout
+            android:id="@+id/layoutPaTaskControls"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <View
+                android:id="@+id/dividerPaTaskControls"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginBottom="12dp"
+                android:background="@color/card_stroke" />
+
+            <!-- 1. Question Prompt & Answer Input -->
+            <LinearLayout
+                android:id="@+id/layoutPaTaskQuestion"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_account_field"
+                android:orientation="vertical"
+                android:padding="12dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvPaTaskQuestionLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="电脑端正在等待你的回答"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <TextView
+                    android:id="@+id/tvPaTaskQuestionPrompt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13.5sp"
+                    tools:text="需要保留原文件中的默认上限 8 吗？" />
+
+                <EditText
+                    android:id="@+id/etPaTaskAnswerInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_account_field"
+                    android:hint="输入给电脑端任务的回答…"
+                    android:inputType="textCapSentences|textMultiLine"
+                    android:maxLines="4"
+                    android:minLines="1"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="9dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="13.5sp"
+                    tools:ignore="Autofill,HardcodedText" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPaTaskSendAnswer"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:layout_marginTop="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="0dp"
+                    android:text="发送回答"
+                    android:textAllCaps="false"
+                    android:textColor="@android:color/white"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/brand_primary"
+                    app:cornerRadius="12dp"
+                    tools:ignore="HardcodedText" />
+            </LinearLayout>
+
+            <!-- 2. Extra Verification Approval Preview(s) -->
+            <LinearLayout
+                android:id="@+id/layoutPaTaskApprovals"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone" />
+
+            <!-- 3. Stop Current Task Input -->
+            <LinearLayout
+                android:id="@+id/layoutPaTaskStopRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnPaTaskStop"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="14dp"
+                    android:text="停止任务"
+                    android:textAllCaps="false"
+                    android:textColor="@color/danger_text"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/danger_stroke"
+                    tools:ignore="HardcodedText" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

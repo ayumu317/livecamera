@@ -1,6 +1,7 @@
 package com.example.livecamera;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
@@ -101,5 +102,91 @@ public class DoubaoVisionClientTest {
 
         assertNotNull(failure.get());
         assertTrue(failure.get().getMessage().contains("Context"));
+    }
+
+    @Test
+    public void parsesPilgrimageVisionRouteFallbackFingerprintAndWorkCandidates() throws Exception {
+        String fp = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        String body = "{\"success\":true,\"data\":{"
+                + "\"cleaned_json\":\"{\\\"anime_names\\\":[\\\"吹响！上低音号\\\",\\\"某待核实作品\\\"],"
+                + "\\\"location_name\\\":\\\"宇治桥\\\",\\\"is_domestic\\\":false}\","
+                + "\"model\":\"doubao-seed-2-0-lite-260428\","
+                + "\"actual_model_label\":\"豆包 Seed 2.0 Lite\","
+                + "\"fallback_used\":true,"
+                + "\"fallback_reason\":\"主识图模型达到频率限制，已使用备用模型\","
+                + "\"image_fingerprint\":\"" + fp + "\","
+                + "\"vision_route\":{"
+                + "\"revision\":3,"
+                + "\"requested_model\":\"doubao-seed-2-1-lite-260915\","
+                + "\"effective_model\":\"doubao-seed-2-0-lite-260428\","
+                + "\"fallback_used\":true,"
+                + "\"fallback_reason\":\"primary_rate_limited\""
+                + "},"
+                + "\"work_candidates\":["
+                + "{\"work_name\":\"吹响！上低音号\",\"subject_id\":115908,\"spot_name\":\"宇治桥\","
+                + "\"verified_spot_evidence\":true,\"evidence_note\":\"该地标有作品取景资料，具体分镜需核实\","
+                + "\"source_url\":\"https://anitabi.cn/map?c=115908\"},"
+                + "{\"name\":\"某待核实作品\",\"subject_id\":null,\"spot_name\":\"宇治桥\","
+                + "\"verified_spot_evidence\":false,\"evidence_note\":\"识图线索，点位待核实\",\"source_url\":null}"
+                + "],"
+                + "\"personal_correction\":{\"work_name\":\"吹响！上低音号\",\"spot_name\":\"宇治桥\",\"subject_id\":115908,\"point_id\":\"pt_uji_01\"}"
+                + "}}";
+
+        DoubaoVisionClient.RecognitionResponse response = DoubaoVisionClient.parseGatewayResponse(body);
+
+        assertEquals("豆包 Seed 2.0 Lite", response.getActualModelLabel());
+        assertTrue(response.isFallbackUsed());
+        assertEquals("主识图模型达到频率限制，已使用备用模型", response.getFallbackReason());
+        assertEquals(fp, response.getImageFingerprint());
+        assertNotNull(response.getVisionRoute());
+        assertNotNull(response.getVisionRouteInfo());
+        assertEquals(Integer.valueOf(3), response.visionRouteInfo.revision);
+        assertEquals("doubao-seed-2-1-lite-260915", response.visionRouteInfo.requestedModel);
+        assertEquals("doubao-seed-2-0-lite-260428", response.visionRouteInfo.effectiveModel);
+        assertTrue(response.visionRouteInfo.fallbackUsed);
+        assertEquals("primary_rate_limited", response.visionRouteInfo.fallbackReason);
+
+        assertEquals(2, response.getWorkCandidates().size());
+        TourAgentModels.VisionWorkCandidate verified = response.workCandidates.get(0);
+        assertEquals("吹响！上低音号", verified.workName);
+        assertEquals(115908, verified.subjectId);
+        assertEquals("宇治桥", verified.spotName);
+        assertTrue(verified.verifiedSpotEvidence);
+        assertEquals("该地标有作品取景资料，具体分镜需核实", verified.evidenceNote);
+        assertEquals("https://anitabi.cn/map?c=115908", verified.sourceUrl);
+
+        TourAgentModels.VisionWorkCandidate unverified = response.workCandidates.get(1);
+        assertEquals("某待核实作品", unverified.workName);
+        assertEquals(0, unverified.subjectId);
+        assertFalse(unverified.verifiedSpotEvidence);
+        assertEquals("", unverified.sourceUrl);
+
+        assertNotNull(response.getPersonalCorrection());
+        assertEquals("吹响！上低音号", response.personalCorrection.workName);
+        assertEquals("pt_uji_01", response.personalCorrection.pointId);
+    }
+
+    @Test
+    public void parsesStringVisionRouteAndNullImageFingerprintCleanly() throws Exception {
+        String body = "{\"success\":true,\"data\":{"
+                + "\"cleaned_json\":\"{\\\"anime_names\\\":[],\\\"location_name\\\":\\\"故宫\\\",\\\"is_domestic\\\":true}\","
+                + "\"model\":\"doubao-seed-2-1-lite-260915\","
+                + "\"actual_model_label\":\"豆包 Seed 2.1 Lite\","
+                + "\"fallback_used\":false,"
+                + "\"fallback_reason\":null,"
+                + "\"image_fingerprint\":null,"
+                + "\"vision_route\":\"ark-primary\""
+                + "}}";
+
+        DoubaoVisionClient.RecognitionResponse response = DoubaoVisionClient.parseGatewayResponse(body);
+
+        assertEquals("豆包 Seed 2.1 Lite", response.actualModelLabel);
+        assertFalse(response.fallbackUsed);
+        assertNull(response.fallbackReason);
+        assertNull(response.imageFingerprint);
+        assertEquals("ark-primary", response.visionRoute);
+        assertNotNull(response.visionRouteInfo);
+        assertEquals("ark-primary", response.visionRouteInfo.rawValue);
+        assertTrue(response.workCandidates.isEmpty());
     }
 }

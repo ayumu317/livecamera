@@ -69,7 +69,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="绑定你的桌面 Personal Agent 后即可实时查看任务与交付正文"
+                            android:text="绑定你的桌面个人助手后即可同步任务进度、回答提问与受控派单"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp"
                             tools:ignore="HardcodedText" />
@@ -92,8 +92,9 @@
                         tools:ignore="HardcodedText" />
                 </LinearLayout>
 
-                <!-- Quick Actions Row: Refresh / Devices / Model & Reasoning Prefs -->
+                <!-- Quick Actions Row: Refresh / Devices / Dispatch (when paired) -->
                 <LinearLayout
+                    android:id="@+id/layoutMyPaHeaderActions"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
@@ -108,7 +109,7 @@
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:minHeight="0dp"
-                        android:paddingHorizontal="8dp"
+                        android:paddingHorizontal="6dp"
                         android:text="刷新状态"
                         android:textAllCaps="false"
                         android:textSize="12.5sp"
@@ -129,16 +130,41 @@
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:minHeight="0dp"
-                        android:paddingHorizontal="8dp"
+                        android:paddingHorizontal="6dp"
                         android:text="设备管理"
                         android:textAllCaps="false"
                         android:textSize="12.5sp"
                         app:cornerRadius="14dp"
                         app:strokeColor="@color/card_stroke"
                         tools:ignore="HardcodedText" />
+
+                    <View
+                        android:id="@+id/spacerMyPaDispatch"
+                        android:layout_width="8dp"
+                        android:layout_height="1dp"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnMyPaDispatch"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minHeight="0dp"
+                        android:paddingHorizontal="6dp"
+                        android:text="远程派单"
+                        android:textAllCaps="false"
+                        android:textColor="@android:color/white"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        app:backgroundTint="@color/brand_primary"
+                        app:cornerRadius="14dp"
+                        tools:ignore="HardcodedText" />
                 </LinearLayout>
 
-                <!-- Model & Reasoning Quick Entry (User Req #3: also accessible from My PA) -->
+                <!-- Model & Reasoning Quick Entry -->
                 <LinearLayout
                     android:id="@+id/rowMyPaModelPrefs"
                     android:layout_width="match_parent"
@@ -235,7 +261,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="3dp"
-                    android:text="Personal Agent 面向所有用户开放。登录你的巡礼账号并完成设备配对后，你可以随时在手机上查看本人电脑端 PA 的任务进度和已确认交付的正文，数据按账号严格隔离。"
+                    android:text="个人助手面向所有用户开放。登录你的巡礼账号并完成设备配对后，你可以随时在手机上查看本人电脑端的任务进度、参与受控协作并阅读已确认交付的正文，数据按账号严格隔离。"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp"
                     tools:ignore="HardcodedText" />
@@ -279,7 +305,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="配对你的桌面 Personal Agent"
+                    android:text="配对你的桌面个人助手"
                     android:textColor="@color/text_primary"
                     android:textSize="16sp"
                     android:textStyle="bold"
@@ -290,10 +316,127 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:lineSpacingExtra="3dp"
-                    android:text="1. 在电脑端 Personal Agent 中生成 5 分钟有效的一次性配对码。\n2. 在下方输入或粘贴配对码并填写本机名称。\n3. 配对完成后，本机仅能查看你本人在电脑端主动分享的任务。"
+                    android:text="1. 首次关联电脑端时，先点击下方「获取登记票据」，交给电脑端个人助手换取一次性配对码（若该电脑已关联本账号，可直接在电脑端生成配对码）。\n2. 在下方填写本机名称并粘贴电脑端生成的配对码（5 分钟内一次有效）。\n3. 配对完成后，本机仅能访问你本人授权的任务与项目范围。"
                     android:textColor="@color/text_secondary"
                     android:textSize="12.5sp"
                     tools:ignore="HardcodedText" />
+
+                <!-- Step 1: First-time Enrollment Ticket Box -->
+                <LinearLayout
+                    android:id="@+id/layoutMyPaEnrollmentBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_account_field"
+                    android:orientation="vertical"
+                    android:padding="12dp"
+                    android:tag="surface_inset">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:text="第一步：首次关联电脑登记"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="向电脑端出示本人账号的一次性登记票据"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11.5sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnMyPaEnrollmentTicket"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginStart="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="0dp"
+                            android:paddingHorizontal="12dp"
+                            android:text="获取登记票据"
+                            android:textAllCaps="false"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:cornerRadius="12dp"
+                            app:strokeColor="@color/card_stroke"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/layoutMyPaEnrollmentTicketResult"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvMyPaEnrollmentTicketValue"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:textColor="@color/text_primary"
+                                android:textIsSelectable="true"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                tools:text="enroll-9f8e7d6c5b4a" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnMyPaCopyTicket"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="8dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minHeight="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="复制票据"
+                                android:textAllCaps="false"
+                                android:textSize="11.5sp"
+                                app:cornerRadius="10dp"
+                                app:strokeColor="@color/card_stroke"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvMyPaEnrollmentTicketHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:lineSpacingExtra="2dp"
+                            android:text="将该登记票据提交给电脑端个人助手获取配对码，5 分钟内一次有效"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+                </LinearLayout>
 
                 <TextView
                     android:layout_width="match_parent"
@@ -395,7 +538,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- State C: Connected Task Projection Section -->
+        <!-- State C: Connected Management & Task Projection Section -->
         <LinearLayout
             android:id="@+id/layoutMyPaConnectedSection"
             android:layout_width="match_parent"
@@ -403,6 +546,64 @@
             android:layout_marginTop="14dp"
             android:orientation="vertical"
             android:visibility="gone">
+
+            <!-- Management Feedback / Conflict Notice Banner -->
+            <TextView
+                android:id="@+id/tvMyPaManagementNotice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:lineSpacingExtra="2dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="10dp"
+                android:textColor="@color/text_primary"
+                android:textSize="12.5sp"
+                android:visibility="gone"
+                tools:text="当前操作状态已变化，已为你刷新最新控制项" />
+
+            <!-- Queued / Offline Actions & Replan Section -->
+            <LinearLayout
+                android:id="@+id/layoutMyPaActionsSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="4dp">
+
+                    <TextView
+                        android:id="@+id/tvMyPaActionsHeader"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="控制与派单记录"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+
+                    <TextView
+                        android:id="@+id/tvMyPaActionsCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp"
+                        tools:text="1 项处理中" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layoutMyPaActionsList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -468,7 +669,7 @@
                         android:layout_marginTop="6dp"
                         android:gravity="center"
                         android:lineSpacingExtra="3dp"
-                        android:text="在电脑端 Personal Agent 选中要同步到手机的任务后，进度会自动展示在这里。"
+                        android:text="在电脑端个人助手选中要同步到手机的任务后，进度会自动展示在这里。"
                         android:textColor="@color/text_secondary"
                         android:textSize="12.5sp"
                         tools:ignore="HardcodedText" />
@@ -488,9 +689,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:paddingHorizontal="6dp"
             android:lineSpacingExtra="2dp"
-            android:text="安全说明：当前版本支持查看本人桌面 PA 的任务进度与经桌面人工确认交付的正文；退出或切换账号、设备撤销或桌面离线时，手机端会自动清空内存中的任务视图。"
+            android:paddingHorizontal="6dp"
+            android:text="安全说明：支持查看本人桌面任务进度、回答当前提问、审批额外校验与发起受控单文件小修；最终人工验收、确认交付、远程推送与发布均保留在电脑端完成。"
             android:textColor="@color/text_secondary"
             android:textSize="11.5sp"
             tools:ignore="HardcodedText" />

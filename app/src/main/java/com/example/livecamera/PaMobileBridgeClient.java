@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -101,6 +102,56 @@ public final class PaMobileBridgeClient {
             cachedSessionDeviceId = null;
             cachedSession = null;
         }
+    }
+
+    @NonNull
+    public static String newRequestId() {
+        return UUID.randomUUID().toString().toLowerCase(Locale.US);
+    }
+
+    public void createEnrollmentTicket(
+            @NonNull String accountCred,
+            @NonNull ApiCallback<PaMobileModels.EnrollmentTicket> callback
+    ) {
+        if (isBlank(accountCred)) {
+            callback.onFailure(new PaMobileModels.PaApiException(401, PaMobileModels.ERR_LOGIN_REQUIRED, null));
+            return;
+        }
+        HttpUrl url = endpoint("enrollment-ticket");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        Request req = baseRequest(url, accountCred)
+                .post(RequestBody.create("{}", JSON))
+                .build();
+        restClient.newCall(req).enqueue(new Callback() {
+            @Override
+            public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                if (call.isCanceled()) return;
+                callback.onFailure(new IOException("生成登记票据失败，请检查网络", e));
+            }
+
+            @Override
+            public void onResponse(@NonNull Call call, @NonNull Response response) {
+                try (Response res = response) {
+                    String raw = readBody(res);
+                    if (!res.isSuccessful()) {
+                        callback.onFailure(parseApiError(res.code(), raw));
+                        return;
+                    }
+                    JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
+                    PaMobileModels.EnrollmentTicket ticket = PaMobileModels.EnrollmentTicket.fromJson(obj);
+                    if (ticket == null) {
+                        callback.onFailure(new IOException("服务端未返回有效登记票据"));
+                        return;
+                    }
+                    callback.onSuccess(ticket);
+                } catch (Exception e) {
+                    callback.onFailure(e);
+                }
+            }
+        });
     }
 
     @Nullable
@@ -536,6 +587,265 @@ public final class PaMobileBridgeClient {
                                 return;
                             }
                             callback.onSuccess(detail);
+                        } catch (Exception e) {
+                            callback.onFailure(e);
+                        }
+                    }
+                });
+            }
+
+            @Override
+            public void onFailure(@NonNull Exception error) {
+                callback.onFailure(error);
+            }
+        });
+    }
+
+    private interface JsonResponseParser<T> {
+        @Nullable
+        T parse(@NonNull JsonObject root) throws Exception;
+    }
+
+    public void getManagement(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull ApiCallback<PaMobileModels.ManagementSnapshot> callback
+    ) {
+        executeDeviceSessionRequest(
+                accountCred,
+                deviceId.trim(),
+                signer,
+                "GET",
+                "management",
+                null,
+                "读取桌面管理控制项失败，请检查网络",
+                "管理控制数据格式异常",
+                PaMobileModels.ManagementSnapshot::fromJson,
+                false,
+                callback
+        );
+    }
+
+    public void submitAction(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String requestId,
+            @NonNull String kind,
+            @NonNull JsonObject payloadJson,
+            @NonNull ApiCallback<PaMobileModels.MobileActionRecord> callback
+    ) {
+        JsonObject body = new JsonObject();
+        body.addProperty("requestId", requestId.trim());
+        body.addProperty("kind", kind.trim());
+        body.add("payload", payloadJson);
+
+        executeDeviceSessionRequest(
+                accountCred,
+                deviceId.trim(),
+                signer,
+                "POST",
+                "actions",
+                gson.toJson(body),
+                "提交操作到桌面端失败，请检查网络",
+                "操作回执数据格式异常",
+                PaMobileModels.MobileActionRecord::fromJson,
+                false,
+                callback
+        );
+    }
+
+    public void submitAnswerAction(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String requestId,
+            @NonNull String taskId,
+            @NonNull String inputId,
+            @NonNull String questionId,
+            @NonNull String answer,
+            @NonNull ApiCallback<PaMobileModels.MobileActionRecord> callback
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("taskId", taskId.trim());
+        payload.addProperty("inputId", inputId.trim());
+        payload.addProperty("questionId", questionId.trim());
+        payload.addProperty("answer", answer.trim());
+        submitAction(accountCred, deviceId, signer, requestId, PaMobileModels.ACTION_KIND_ANSWER, payload, callback);
+    }
+
+    public void submitStopAction(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String requestId,
+            @NonNull String taskId,
+            @NonNull String inputId,
+            @NonNull ApiCallback<PaMobileModels.MobileActionRecord> callback
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("taskId", taskId.trim());
+        payload.addProperty("inputId", inputId.trim());
+        submitAction(accountCred, deviceId, signer, requestId, PaMobileModels.ACTION_KIND_STOP, payload, callback);
+    }
+
+    public void submitApproveAction(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String requestId,
+            @NonNull String taskId,
+            @NonNull String inputId,
+            @NonNull String approvalId,
+            @NonNull String previewHash,
+            boolean accept,
+            @NonNull ApiCallback<PaMobileModels.MobileActionRecord> callback
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("taskId", taskId.trim());
+        payload.addProperty("inputId", inputId.trim());
+        payload.addProperty("approvalId", approvalId.trim());
+        payload.addProperty("previewHash", previewHash.trim());
+        payload.addProperty("decision", accept ? PaMobileModels.DECISION_ACCEPT : PaMobileModels.DECISION_REJECT);
+        submitAction(accountCred, deviceId, signer, requestId, PaMobileModels.ACTION_KIND_APPROVE, payload, callback);
+    }
+
+    public void submitDispatchAction(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String requestId,
+            @NonNull String profileId,
+            @NonNull String profileHash,
+            @NonNull String text,
+            boolean localCommit,
+            @NonNull ApiCallback<PaMobileModels.MobileActionRecord> callback
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("profileId", profileId.trim());
+        payload.addProperty("profileHash", profileHash.trim());
+        payload.addProperty("text", text.trim());
+        payload.addProperty("localCommit", localCommit);
+        submitAction(accountCred, deviceId, signer, requestId, PaMobileModels.ACTION_KIND_DISPATCH, payload, callback);
+    }
+
+    public void getAction(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String requestId,
+            @NonNull ApiCallback<PaMobileModels.MobileActionRecord> callback
+    ) {
+        executeDeviceSessionRequest(
+                accountCred,
+                deviceId.trim(),
+                signer,
+                "GET",
+                "actions/" + requestId.trim(),
+                null,
+                "查询操作状态失败，请检查网络",
+                "操作状态数据格式异常",
+                PaMobileModels.MobileActionRecord::fromJson,
+                false,
+                callback
+        );
+    }
+
+    public void confirmAction(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String requestId,
+            @NonNull String previewHash,
+            @NonNull ApiCallback<PaMobileModels.MobileActionRecord> callback
+    ) {
+        JsonObject body = new JsonObject();
+        body.addProperty("previewHash", previewHash.trim());
+
+        executeDeviceSessionRequest(
+                accountCred,
+                deviceId.trim(),
+                signer,
+                "POST",
+                "actions/" + requestId.trim() + "/confirm",
+                gson.toJson(body),
+                "确认派单预览失败，请检查网络",
+                "确认回执数据格式异常",
+                PaMobileModels.MobileActionRecord::fromJson,
+                false,
+                callback
+        );
+    }
+
+    private <T> void executeDeviceSessionRequest(
+            @NonNull String accountCred,
+            @NonNull String deviceId,
+            @NonNull PaDeviceKeyStore.DeviceSigner signer,
+            @NonNull String method,
+            @NonNull String relativePath,
+            @Nullable String jsonBody,
+            @NonNull String networkErrorText,
+            @NonNull String malformedErrorText,
+            @NonNull JsonResponseParser<T> parser,
+            boolean alreadyRetried,
+            @NonNull ApiCallback<T> callback
+    ) {
+        ensureDeviceSession(accountCred, deviceId, signer, alreadyRetried, new ApiCallback<PaMobileModels.PaDeviceSession>() {
+            @Override
+            public void onSuccess(@NonNull PaMobileModels.PaDeviceSession session) {
+                HttpUrl url = endpoint(relativePath);
+                if (url == null) {
+                    callback.onFailure(new IllegalStateException("服务地址未配置"));
+                    return;
+                }
+                Request.Builder builder = baseRequest(url, accountCred)
+                        .header(PaMobileModels.HEADER_DEVICE_SESSION, session.deviceSession);
+                if ("POST".equals(method)) {
+                    builder.post(RequestBody.create(jsonBody == null ? "{}" : jsonBody, JSON));
+                } else {
+                    builder.get();
+                }
+                restClient.newCall(builder.build()).enqueue(new Callback() {
+                    @Override
+                    public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                        if (call.isCanceled()) return;
+                        callback.onFailure(new IOException(networkErrorText, e));
+                    }
+
+                    @Override
+                    public void onResponse(@NonNull Call call, @NonNull Response response) {
+                        try (Response res = response) {
+                            String raw = readBody(res);
+                            if (!res.isSuccessful()) {
+                                PaMobileModels.PaApiException apiErr = parseApiError(res.code(), raw);
+                                if (!alreadyRetried && apiErr.isDeviceSessionRequired()) {
+                                    clearCachedDeviceSession();
+                                    executeDeviceSessionRequest(
+                                            accountCred,
+                                            deviceId,
+                                            signer,
+                                            method,
+                                            relativePath,
+                                            jsonBody,
+                                            networkErrorText,
+                                            malformedErrorText,
+                                            parser,
+                                            true,
+                                            callback
+                                    );
+                                    return;
+                                }
+                                callback.onFailure(apiErr);
+                                return;
+                            }
+                            JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
+                            T parsed = parser.parse(obj);
+                            if (parsed == null) {
+                                callback.onFailure(new IOException(malformedErrorText));
+                                return;
+                            }
+                            callback.onSuccess(parsed);
                         } catch (Exception e) {
                             callback.onFailure(e);
                         }

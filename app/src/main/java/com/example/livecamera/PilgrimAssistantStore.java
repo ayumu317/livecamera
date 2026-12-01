@@ -14,9 +14,11 @@ import com.google.gson.JsonParser;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -24,14 +26,13 @@ import java.util.Set;
 import java.util.TimeZone;
 
 /**
- * Account-isolated store and pure domain logic for Pilgrimage Assistant v0.1:
- * - Multi-work candidate partitioning (verified primary vs unverified "更多候选")
- * - Layered guide generation state (spoiler-free brief vs user-triggered detailed analysis + unverified beat tag)
- * - Opt-in long-term correction memory (scoped per account)
- * - Per-work editable route drafts (switching works never overwrites prior drafts)
- * - Backup stops for unknown opening hours ("开放时间待确认")
- * - Cross-work merge worthiness check & selective stop merge
- * - Return-deadline conflict advisor (keeps original options, recommends drop + saved minutes)
+ * Account-isolated store and pure domain logic for Pilgrimage Assistant v0.1 & Sites integration:
+ * - Multi-work candidate partitioning (verified spot evidence vs unverified clues)
+ * - Layered guide generation state & SceneEvidence verification summary (work / spot / shot)
+ * - Opt-in long-term correction memory & imageFingerprint remember gating
+ * - Per-work & cloud-synced editable route drafts (revision tracking, 409 conflict compare, selective merge)
+ * - Cloud route preview request/response presentation (5 statuses, backup unknown-hours stops, return conflict)
+ * - Formal travel plan prepare/confirm & reorder diff presentation helpers
  * - User-opted "行程中" (in-trip) active risk alerts
  */
 public final class PilgrimAssistantStore {
@@ -46,6 +47,8 @@ public final class PilgrimAssistantStore {
 
     public static final String UNVERIFIED_SCENE_NOTE = "此点位对应的具体桥段待核实";
     public static final String UNKNOWN_HOURS_LABEL = "开放时间待确认";
+    public static final String BACKUP_UNKNOWN_SECTION_TITLE = "备选（开放时间待确认）";
+    public static final int MAX_ROUTE_PREVIEW_STOPS = 6;
 
     private static final Gson GSON = new Gson();
     private final SharedPreferences prefs;
@@ -60,6 +63,8 @@ public final class PilgrimAssistantStore {
         @NonNull public final String spotName;
         public final boolean hasVerifiedSpotEvidence;
         @NonNull public final String evidenceNote;
+        @NonNull public final String sourceUrl;
+        @NonNull public final String pointId;
 
         public WorkCandidate(
                 @NonNull String workName,
@@ -68,11 +73,37 @@ public final class PilgrimAssistantStore {
                 boolean hasVerifiedSpotEvidence,
                 @Nullable String evidenceNote
         ) {
+            this(workName, subjectId, spotName, hasVerifiedSpotEvidence, evidenceNote, "", "");
+        }
+
+        public WorkCandidate(
+                @NonNull String workName,
+                int subjectId,
+                @Nullable String spotName,
+                boolean hasVerifiedSpotEvidence,
+                @Nullable String evidenceNote,
+                @Nullable String sourceUrl,
+                @Nullable String pointId
+        ) {
             this.workName = TourAgentModels.safeText(workName);
             this.subjectId = Math.max(0, subjectId);
             this.spotName = TourAgentModels.safeText(spotName);
             this.hasVerifiedSpotEvidence = hasVerifiedSpotEvidence;
             this.evidenceNote = TourAgentModels.safeText(evidenceNote);
+            this.sourceUrl = TourAgentModels.safeText(sourceUrl);
+            this.pointId = TourAgentModels.safeText(pointId);
+        }
+
+        @NonNull
+        public TourAgentModels.VisionWorkCandidate toVisionCandidate() {
+            return new TourAgentModels.VisionWorkCandidate(
+                    workName,
+                    subjectId,
+                    spotName,
+                    hasVerifiedSpotEvidence,
+                    evidenceNote,
+                    sourceUrl
+            );
         }
 
         @NonNull
@@ -83,6 +114,8 @@ public final class PilgrimAssistantStore {
             if (!spotName.isEmpty()) o.addProperty("spot_name", spotName);
             o.addProperty("verified_spot_evidence", hasVerifiedSpotEvidence);
             if (!evidenceNote.isEmpty()) o.addProperty("evidence_note", evidenceNote);
+            if (!sourceUrl.isEmpty()) o.addProperty("source_url", sourceUrl);
+            if (!pointId.isEmpty()) o.addProperty("point_id", pointId);
             return o;
         }
 
@@ -95,6 +128,10 @@ public final class PilgrimAssistantStore {
             if (name.isEmpty()) return null;
             Integer sid = TourAgentModels.optInt(o, "subject_id");
             if (sid == null) sid = TourAgentModels.optInt(o, "bangumi_subject_id");
+            String srcUrl = TourAgentModels.firstNonEmpty(
+                    TourAgentModels.optString(o, "source_url"),
+                    TourAgentModels.optString(o, "landmark_source_url")
+            );
             boolean verified = o.has("verified_spot_evidence")
                     ? TourAgentModels.optBoolean(o, "verified_spot_evidence")
                     : (sid != null && sid > 0);
@@ -103,7 +140,9 @@ public final class PilgrimAssistantStore {
                     sid == null ? 0 : sid,
                     TourAgentModels.optString(o, "spot_name"),
                     verified,
-                    TourAgentModels.optString(o, "evidence_note")
+                    TourAgentModels.optString(o, "evidence_note"),
+                    srcUrl,
+                    TourAgentModels.optString(o, "point_id")
             );
         }
     }
@@ -143,6 +182,198 @@ public final class PilgrimAssistantStore {
             }
         }
         return new CandidatePartition(primary, more);
+    }
+
+    public static final class VisionCandidatePartition {
+        @NonNull public final List<TourAgentModels.VisionWorkCandidate> verifiedSources;
+        @NonNull public final List<TourAgentModels.VisionWorkCandidate> unverifiedClues;
+
+        public VisionCandidatePartition(
+                @NonNull List<TourAgentModels.VisionWorkCandidate> verifiedSources,
+                @NonNull List<TourAgentModels.VisionWorkCandidate> unverifiedClues
+        ) {
+            this.verifiedSources = Collections.unmodifiableList(new ArrayList<>(verifiedSources));
+            this.unverifiedClues = Collections.unmodifiableList(new ArrayList<>(unverifiedClues));
+        }
+    }
+
+    /**
+     * Partitions Sites VisionWorkCandidate entries into 已核实取景来源 (verifiedSpotEvidence == true)
+     * vs 待核实线索 (verifiedSpotEvidence == false), falling back to local WorkCandidate entries when
+     * no vision candidates were attached yet.
+     */
+    @NonNull
+    public static VisionCandidatePartition partitionVisionCandidates(
+            @Nullable List<TourAgentModels.VisionWorkCandidate> visionCandidates,
+            @Nullable List<WorkCandidate> fallbackCandidates
+    ) {
+        Map<String, TourAgentModels.VisionWorkCandidate> dedup = new LinkedHashMap<>();
+        if (visionCandidates != null && !visionCandidates.isEmpty()) {
+            for (TourAgentModels.VisionWorkCandidate vc : visionCandidates) {
+                if (vc == null || vc.workName.isEmpty()) continue;
+                String key = vc.workName.toLowerCase(Locale.ROOT);
+                TourAgentModels.VisionWorkCandidate existing = dedup.get(key);
+                if (existing == null
+                        || (!existing.verifiedSpotEvidence && vc.verifiedSpotEvidence)
+                        || (existing.sourceUrl.isEmpty() && !vc.sourceUrl.isEmpty())) {
+                    dedup.put(key, vc);
+                }
+            }
+        }
+        if (dedup.isEmpty() && fallbackCandidates != null) {
+            for (WorkCandidate fc : fallbackCandidates) {
+                if (fc == null || fc.workName.isEmpty()) continue;
+                String key = fc.workName.toLowerCase(Locale.ROOT);
+                TourAgentModels.VisionWorkCandidate converted = fc.toVisionCandidate();
+                TourAgentModels.VisionWorkCandidate existing = dedup.get(key);
+                if (existing == null || (!existing.verifiedSpotEvidence && converted.verifiedSpotEvidence)) {
+                    dedup.put(key, converted);
+                }
+            }
+        }
+        List<TourAgentModels.VisionWorkCandidate> verified = new ArrayList<>();
+        List<TourAgentModels.VisionWorkCandidate> unverified = new ArrayList<>();
+        for (TourAgentModels.VisionWorkCandidate item : dedup.values()) {
+            if (item.verifiedSpotEvidence) {
+                verified.add(item);
+            } else {
+                unverified.add(item);
+            }
+        }
+        return new VisionCandidatePartition(verified, unverified);
+    }
+
+    /**
+     * Strictly gates cloud同图记忆 (remember=true) on explicit user checkbox + non-empty imageFingerprint.
+     */
+    public static boolean canRememberCorrection(boolean rememberChecked, @Nullable String imageFingerprint) {
+        return rememberChecked && imageFingerprint != null && !imageFingerprint.trim().isEmpty();
+    }
+
+    /**
+     * Resolves outbound chat intent so normal scene/guide queries always submit "ask_scene",
+     * while preserving explicit intents such as "explain_detail", "nearby_spots", or "plan_route".
+     */
+    @NonNull
+    public static String resolveOutboundChatIntent(
+            @Nullable String explicitIntent,
+            @Nullable String userMessage,
+            @Nullable TourAgentModels.AgentContextSnapshot ctx
+    ) {
+        String cleanExplicit = TourAgentModels.safeText(explicitIntent);
+        if (!cleanExplicit.isEmpty()) {
+            return cleanExplicit;
+        }
+        String msg = TourAgentModels.safeText(userMessage);
+        if (msg.contains("手帐") || msg.contains("日记") || msg.contains("游记") || msg.contains("总结")
+                || (ctx != null && "diary".equals(ctx.sourceScreen))) {
+            return "summarize_diary";
+        }
+        if (msg.contains("行程") || msg.contains("路线") || msg.contains("排程") || msg.contains("顺路")
+                || (ctx != null && "travel_plan".equals(ctx.sourceScreen))) {
+            return "plan_route";
+        }
+        if (msg.contains("附近") || msg.contains("周边") || msg.contains("同作")) {
+            return "nearby_spots";
+        }
+        if (ctx != null && (!ctx.animeName.isEmpty() || ctx.subjectId > 0 || !ctx.locationName.isEmpty())) {
+            return "ask_scene";
+        }
+        return "free_chat";
+    }
+
+    public static final class SceneEvidencePresentation {
+        public final boolean workVerified;
+        public final boolean spotVerified;
+        public final boolean sceneVerified;
+        @NonNull public final String workStatusLabel;
+        @NonNull public final String spotStatusLabel;
+        @NonNull public final String sceneStatusLabel;
+        @NonNull public final String episodeLabel;
+        @NonNull public final String timestampLabel;
+        @NonNull public final String sourceUrl;
+        @NonNull public final String workUrl;
+        @NonNull public final String noteText;
+        @NonNull public final String unverifiedTag;
+
+        public SceneEvidencePresentation(
+                boolean workVerified,
+                boolean spotVerified,
+                boolean sceneVerified,
+                @NonNull String workStatusLabel,
+                @NonNull String spotStatusLabel,
+                @NonNull String sceneStatusLabel,
+                @NonNull String episodeLabel,
+                @NonNull String timestampLabel,
+                @NonNull String sourceUrl,
+                @NonNull String workUrl,
+                @NonNull String noteText,
+                @NonNull String unverifiedTag
+        ) {
+            this.workVerified = workVerified;
+            this.spotVerified = spotVerified;
+            this.sceneVerified = sceneVerified;
+            this.workStatusLabel = workStatusLabel;
+            this.spotStatusLabel = spotStatusLabel;
+            this.sceneStatusLabel = sceneStatusLabel;
+            this.episodeLabel = episodeLabel;
+            this.timestampLabel = timestampLabel;
+            this.sourceUrl = sourceUrl;
+            this.workUrl = workUrl;
+            this.noteText = noteText;
+            this.unverifiedTag = unverifiedTag;
+        }
+    }
+
+    /**
+     * Builds structured SceneEvidence verification status across work, spot, and shot/beat.
+     * Guarantees UNVERIFIED_SCENE_NOTE ("此点位对应的具体桥段待核实") whenever shot evidence is unverified or offline.
+     */
+    @NonNull
+    public static SceneEvidencePresentation presentSceneEvidence(
+            @Nullable TourAgentModels.SceneEvidence evidence,
+            @Nullable TourAgentModels.AgentContextSnapshot ctx,
+            boolean spotConfirmed
+    ) {
+        if (evidence != null) {
+            boolean wv = evidence.isWorkVerified();
+            boolean sv = evidence.isSpotVerified();
+            boolean cv = evidence.isSceneVerified();
+            String ep = cv ? evidence.episode : "";
+            String ts = cv ? evidence.formatTimestamp() : "";
+            String src = cv ? evidence.sourceUrl : "";
+            return new SceneEvidencePresentation(
+                    wv,
+                    sv,
+                    cv,
+                    wv ? "作品：已核实" : "作品：待核实",
+                    sv ? "机位：已核实" : "机位：待核实",
+                    cv ? "分镜：已核实" : "分镜：待核实",
+                    ep,
+                    ts,
+                    src,
+                    evidence.workUrl,
+                    scrubTechnicalJargon(evidence.note),
+                    cv ? "" : UNVERIFIED_SCENE_NOTE
+            );
+        }
+        boolean hasWork = ctx != null && (!ctx.animeName.isEmpty() || ctx.subjectId > 0);
+        boolean wv = ctx != null && ctx.subjectId > 0;
+        boolean sv = spotConfirmed && ctx != null && !ctx.locationName.isEmpty();
+        return new SceneEvidencePresentation(
+                wv,
+                sv,
+                false,
+                wv ? "作品：已核实" : (hasWork ? "作品：已选定" : "作品：待核实"),
+                sv ? "机位：已确认" : "机位：待确认",
+                "分镜：待核实",
+                "",
+                "",
+                "",
+                "",
+                "",
+                UNVERIFIED_SCENE_NOTE
+        );
     }
 
     public static final class GuidePresentation {
@@ -186,6 +417,16 @@ public final class PilgrimAssistantStore {
         String work = ctx.animeName;
         String spot = ctx.locationName;
         String citation = TourAgentModels.safeText(verifiedEpisodeCitation);
+        if (citation.isEmpty() && ctx.sceneEvidence != null && ctx.sceneEvidence.isSceneVerified()) {
+            StringBuilder csb = new StringBuilder();
+            if (!ctx.sceneEvidence.episode.isEmpty()) csb.append(ctx.sceneEvidence.episode);
+            String ts = ctx.sceneEvidence.formatTimestamp();
+            if (!ts.isEmpty()) {
+                if (csb.length() > 0) csb.append(" ");
+                csb.append(ts);
+            }
+            citation = csb.toString();
+        }
         boolean hasBeat = !citation.isEmpty();
 
         StringBuilder brief = new StringBuilder();
@@ -267,7 +508,7 @@ public final class PilgrimAssistantStore {
         }
     }
 
-    public static final class WorkRouteDraft {
+    public static class WorkRouteDraft {
         @NonNull public final String draftKey;
         @NonNull public final String workName;
         public final int subjectId;
@@ -276,6 +517,12 @@ public final class PilgrimAssistantStore {
         @NonNull public final List<TourAgentModels.AgentStopItem> activeStops;
         @NonNull public final List<TourAgentModels.AgentStopItem> backupStops;
         @NonNull public final String updatedAtIso;
+        @NonNull public final String cloudId;
+        public final int cloudRevision;
+        @NonNull public final String title;
+        @NonNull public final String confirmedSpot;
+        @NonNull public final String confirmedPointId;
+        @NonNull public final String commentary;
 
         public WorkRouteDraft(
                 @NonNull String draftKey,
@@ -286,6 +533,70 @@ public final class PilgrimAssistantStore {
                 @Nullable List<TourAgentModels.AgentStopItem> activeStops,
                 @Nullable List<TourAgentModels.AgentStopItem> backupStops,
                 @Nullable String updatedAtIso
+        ) {
+            this(
+                    draftKey,
+                    workName,
+                    subjectId,
+                    departureMode,
+                    remainingMinutes,
+                    activeStops,
+                    backupStops,
+                    updatedAtIso,
+                    "",
+                    0,
+                    "",
+                    "",
+                    "",
+                    ""
+            );
+        }
+
+        public WorkRouteDraft(
+                @NonNull String draftKey,
+                @NonNull String workName,
+                int subjectId,
+                @Nullable String departureMode,
+                int remainingMinutes,
+                @Nullable List<TourAgentModels.AgentStopItem> activeStops,
+                @Nullable List<TourAgentModels.AgentStopItem> backupStops,
+                @Nullable String updatedAtIso,
+                @Nullable String cloudId,
+                int cloudRevision
+        ) {
+            this(
+                    draftKey,
+                    workName,
+                    subjectId,
+                    departureMode,
+                    remainingMinutes,
+                    activeStops,
+                    backupStops,
+                    updatedAtIso,
+                    cloudId,
+                    cloudRevision,
+                    "",
+                    "",
+                    "",
+                    ""
+            );
+        }
+
+        public WorkRouteDraft(
+                @NonNull String draftKey,
+                @NonNull String workName,
+                int subjectId,
+                @Nullable String departureMode,
+                int remainingMinutes,
+                @Nullable List<TourAgentModels.AgentStopItem> activeStops,
+                @Nullable List<TourAgentModels.AgentStopItem> backupStops,
+                @Nullable String updatedAtIso,
+                @Nullable String cloudId,
+                int cloudRevision,
+                @Nullable String title,
+                @Nullable String confirmedSpot,
+                @Nullable String confirmedPointId,
+                @Nullable String commentary
         ) {
             this.draftKey = TourAgentModels.safeText(draftKey);
             this.workName = TourAgentModels.safeText(workName);
@@ -303,6 +614,118 @@ public final class PilgrimAssistantStore {
             this.updatedAtIso = TourAgentModels.safeText(updatedAtIso).isEmpty()
                     ? nowIsoUtc()
                     : TourAgentModels.safeText(updatedAtIso);
+            this.cloudId = TourAgentModels.safeText(cloudId);
+            this.cloudRevision = Math.max(0, cloudRevision);
+            String cleanTitle = TourAgentModels.safeText(title);
+            this.title = !cleanTitle.isEmpty()
+                    ? cleanTitle
+                    : (this.workName.isEmpty() ? "巡礼路线草稿" : (this.workName.contains("路线") ? this.workName : this.workName + " 巡礼路线"));
+            this.confirmedSpot = TourAgentModels.safeText(confirmedSpot);
+            this.confirmedPointId = TourAgentModels.safeText(confirmedPointId);
+            this.commentary = TourAgentModels.safeText(commentary);
+        }
+
+        public boolean isCloudSynced() {
+            return !cloudId.isEmpty() && cloudRevision > 0;
+        }
+
+        @NonNull
+        public WorkRouteDraft withCloudSync(
+                @Nullable String newCloudId,
+                int newCloudRevision,
+                @Nullable String newUpdatedAtIso
+        ) {
+            return new WorkRouteDraft(
+                    draftKey,
+                    workName,
+                    subjectId,
+                    departureMode,
+                    remainingMinutes,
+                    activeStops,
+                    backupStops,
+                    TourAgentModels.safeText(newUpdatedAtIso).isEmpty() ? updatedAtIso : newUpdatedAtIso,
+                    newCloudId,
+                    newCloudRevision,
+                    title,
+                    confirmedSpot,
+                    confirmedPointId,
+                    commentary
+            );
+        }
+
+        /**
+         * Converts this draft to a CloudDraft for POST / PUT /api/app/agent/drafts.
+         * CloudDraft.toWriteJsonObject uses AgentStopItem.toDraftJsonObject() which NEVER emits image_url.
+         */
+        @NonNull
+        public TourAgentModels.CloudDraft toCloudDraft(@Nullable TourAgentModels.AgentContextSnapshot ctx) {
+            List<TourAgentModels.AgentStopItem> combinedStops = new ArrayList<>();
+            for (TourAgentModels.AgentStopItem s : activeStops) {
+                if (s != null) combinedStops.add(stripStopImages(s));
+            }
+            for (TourAgentModels.AgentStopItem s : backupStops) {
+                if (s != null) combinedStops.add(stripStopImages(s));
+            }
+            String effSpot = !confirmedSpot.isEmpty()
+                    ? confirmedSpot
+                    : (ctx != null && ctx.spotConfirmed ? ctx.locationName : "");
+            String effPointId = !confirmedPointId.isEmpty()
+                    ? confirmedPointId
+                    : (ctx != null && ctx.spotConfirmed ? ctx.pointId : "");
+            int effSubject = subjectId > 0 ? subjectId : (ctx != null ? ctx.subjectId : 0);
+            return new TourAgentModels.CloudDraft(
+                    cloudId,
+                    cloudRevision,
+                    title,
+                    workName,
+                    effSubject,
+                    effSpot,
+                    effPointId,
+                    commentary,
+                    combinedStops,
+                    updatedAtIso
+            );
+        }
+
+        @NonNull
+        public static WorkRouteDraft fromCloudDraft(
+                @NonNull TourAgentModels.CloudDraft cloud,
+                @Nullable WorkRouteDraft localBase
+        ) {
+            List<TourAgentModels.AgentStopItem> active = new ArrayList<>();
+            List<TourAgentModels.AgentStopItem> backup = new ArrayList<>();
+            for (TourAgentModels.AgentStopItem s : cloud.stops) {
+                if (s == null) continue;
+                if (HOURS_UNKNOWN.equals(s.openHoursStatus)) {
+                    backup.add(s);
+                } else {
+                    active.add(s);
+                }
+            }
+            String resolvedWork = !cloud.confirmedWork.isEmpty()
+                    ? cloud.confirmedWork
+                    : (!cloud.title.isEmpty() ? cloud.title : (localBase != null ? localBase.workName : "巡礼草稿"));
+            String resolvedKey = localBase != null && !localBase.draftKey.isEmpty()
+                    ? localBase.draftKey
+                    : (!cloud.id.isEmpty() ? "cloud_" + cloud.id : draftKeyForWork(resolvedWork));
+            String depMode = localBase != null ? localBase.departureMode : DEPARTURE_CONFIRMED_SPOT;
+            int remMinutes = localBase != null ? localBase.remainingMinutes : 180;
+            return new WorkRouteDraft(
+                    resolvedKey,
+                    resolvedWork,
+                    cloud.subjectId > 0 ? cloud.subjectId : (localBase != null ? localBase.subjectId : 0),
+                    depMode,
+                    remMinutes,
+                    active,
+                    backup,
+                    cloud.updatedAt,
+                    cloud.id,
+                    cloud.revision,
+                    cloud.title,
+                    cloud.confirmedSpot,
+                    cloud.confirmedPointId,
+                    cloud.commentary
+            );
         }
 
         public int estimateTotalMinutes() {
@@ -324,6 +747,12 @@ public final class PilgrimAssistantStore {
             o.addProperty("departure_mode", departureMode);
             o.addProperty("remaining_minutes", remainingMinutes);
             o.addProperty("updated_at", updatedAtIso);
+            if (!cloudId.isEmpty()) o.addProperty("cloud_id", cloudId);
+            if (cloudRevision > 0) o.addProperty("cloud_revision", cloudRevision);
+            if (!title.isEmpty()) o.addProperty("title", title);
+            if (!confirmedSpot.isEmpty()) o.addProperty("confirmed_spot", confirmedSpot);
+            if (!confirmedPointId.isEmpty()) o.addProperty("confirmed_point_id", confirmedPointId);
+            if (!commentary.isEmpty()) o.addProperty("commentary", commentary);
             JsonArray act = new JsonArray();
             for (TourAgentModels.AgentStopItem s : activeStops) act.add(s.toJsonObject());
             o.add("active_stops", act);
@@ -341,6 +770,7 @@ public final class PilgrimAssistantStore {
             if (key.isEmpty() || work.isEmpty()) return null;
             Integer sid = TourAgentModels.optInt(o, "subject_id");
             Integer rem = TourAgentModels.optInt(o, "remaining_minutes");
+            Integer rev = TourAgentModels.optInt(o, "cloud_revision");
             List<TourAgentModels.AgentStopItem> act = parseStops(o, "active_stops");
             List<TourAgentModels.AgentStopItem> bak = parseStops(o, "backup_stops");
             return new WorkRouteDraft(
@@ -351,7 +781,13 @@ public final class PilgrimAssistantStore {
                     rem == null ? 180 : rem,
                     act,
                     bak,
-                    TourAgentModels.optString(o, "updated_at")
+                    TourAgentModels.optString(o, "updated_at"),
+                    TourAgentModels.optString(o, "cloud_id"),
+                    rev == null ? 0 : rev,
+                    TourAgentModels.optString(o, "title"),
+                    TourAgentModels.optString(o, "confirmed_spot"),
+                    TourAgentModels.optString(o, "confirmed_point_id"),
+                    TourAgentModels.optString(o, "commentary")
             );
         }
 
@@ -367,6 +803,184 @@ public final class PilgrimAssistantStore {
             }
             return out;
         }
+    }
+
+    /**
+     * Alias subclass for Sites Draft references while preserving WorkRouteDraft identity.
+     */
+    public static final class Draft extends WorkRouteDraft {
+        public Draft(
+                @NonNull String draftKey,
+                @NonNull String workName,
+                int subjectId,
+                @Nullable String departureMode,
+                int remainingMinutes,
+                @Nullable List<TourAgentModels.AgentStopItem> activeStops,
+                @Nullable List<TourAgentModels.AgentStopItem> backupStops,
+                @Nullable String updatedAtIso,
+                @Nullable String cloudId,
+                int cloudRevision
+        ) {
+            super(
+                    draftKey,
+                    workName,
+                    subjectId,
+                    departureMode,
+                    remainingMinutes,
+                    activeStops,
+                    backupStops,
+                    updatedAtIso,
+                    cloudId,
+                    cloudRevision
+            );
+        }
+    }
+
+    @NonNull
+    private static TourAgentModels.AgentStopItem stripStopImages(@NonNull TourAgentModels.AgentStopItem stop) {
+        return new TourAgentModels.AgentStopItem(
+                stop.name,
+                stop.address,
+                stop.description,
+                stop.latitude,
+                stop.longitude,
+                stop.episode,
+                "",
+                stop.distanceMeters,
+                stop.walkMinutes,
+                stop.statusTag,
+                stop.openHoursStatus,
+                stop.openHoursLabel,
+                stop.workName,
+                stop.stayMinutes,
+                stop.pointId,
+                stop.subjectId,
+                stop.sourceUrl
+        );
+    }
+
+    public static final class DraftConflictComparison {
+        @NonNull public final WorkRouteDraft localDraft;
+        @NonNull public final TourAgentModels.CloudDraft cloudDraft;
+        public final int localRevision;
+        public final int cloudRevision;
+        @NonNull public final String localTitle;
+        @NonNull public final String cloudTitle;
+        @NonNull public final List<String> localStopNames;
+        @NonNull public final List<String> cloudStopNames;
+        @NonNull public final String localSummary;
+        @NonNull public final String cloudSummary;
+
+        public DraftConflictComparison(
+                @NonNull WorkRouteDraft localDraft,
+                @NonNull TourAgentModels.CloudDraft cloudDraft,
+                int localRevision,
+                int cloudRevision,
+                @NonNull String localTitle,
+                @NonNull String cloudTitle,
+                @NonNull List<String> localStopNames,
+                @NonNull List<String> cloudStopNames,
+                @NonNull String localSummary,
+                @NonNull String cloudSummary
+        ) {
+            this.localDraft = localDraft;
+            this.cloudDraft = cloudDraft;
+            this.localRevision = localRevision;
+            this.cloudRevision = cloudRevision;
+            this.localTitle = localTitle;
+            this.cloudTitle = cloudTitle;
+            this.localStopNames = Collections.unmodifiableList(new ArrayList<>(localStopNames));
+            this.cloudStopNames = Collections.unmodifiableList(new ArrayList<>(cloudStopNames));
+            this.localSummary = localSummary;
+            this.cloudSummary = cloudSummary;
+        }
+    }
+
+    @NonNull
+    public static DraftConflictComparison buildDraftConflictComparison(
+            @NonNull WorkRouteDraft localDraft,
+            @NonNull TourAgentModels.CloudDraft latestCloud
+    ) {
+        List<String> localNames = new ArrayList<>();
+        for (TourAgentModels.AgentStopItem s : localDraft.activeStops) {
+            if (s != null && !s.name.isEmpty()) localNames.add(s.name);
+        }
+        for (TourAgentModels.AgentStopItem s : localDraft.backupStops) {
+            if (s != null && !s.name.isEmpty()) localNames.add(s.name + "（备选）");
+        }
+        List<String> cloudNames = new ArrayList<>();
+        for (TourAgentModels.AgentStopItem s : latestCloud.stops) {
+            if (s != null && !s.name.isEmpty()) {
+                cloudNames.add(HOURS_UNKNOWN.equals(s.openHoursStatus) ? s.name + "（备选）" : s.name);
+            }
+        }
+        String localTitle = localDraft.title.isEmpty() ? localDraft.workName : localDraft.title;
+        String cloudTitle = latestCloud.title.isEmpty() ? latestCloud.confirmedWork : latestCloud.title;
+        String localSum = "本机修改（第 " + Math.max(1, localDraft.cloudRevision) + " 版）· 「" + localTitle + "」\n"
+                + (localNames.isEmpty() ? "暂无站点" : joinWithArrow(localNames));
+        String cloudSum = "云端最新（第 " + Math.max(1, latestCloud.revision) + " 版）· 「" + cloudTitle + "」\n"
+                + (cloudNames.isEmpty() ? "暂无站点" : joinWithArrow(cloudNames));
+        return new DraftConflictComparison(
+                localDraft,
+                latestCloud,
+                localDraft.cloudRevision,
+                latestCloud.revision,
+                localTitle,
+                cloudTitle,
+                localNames,
+                cloudNames,
+                localSum,
+                cloudSum
+        );
+    }
+
+    @NonNull
+    public static WorkRouteDraft resolveConflictUseCloud(
+            @NonNull WorkRouteDraft localDraft,
+            @NonNull TourAgentModels.CloudDraft latestCloud
+    ) {
+        return WorkRouteDraft.fromCloudDraft(latestCloud, localDraft);
+    }
+
+    @NonNull
+    public static WorkRouteDraft resolveConflictOverwriteWithLocal(
+            @NonNull WorkRouteDraft localDraft,
+            @NonNull TourAgentModels.CloudDraft latestCloud
+    ) {
+        return localDraft.withCloudSync(latestCloud.id, latestCloud.revision, nowIsoUtc());
+    }
+
+    @NonNull
+    public static List<TourAgentModels.DraftMergeSelection> buildCloudMergeSelections(
+            @NonNull WorkRouteDraft draftA,
+            @NonNull WorkRouteDraft draftB,
+            @NonNull Set<String> selectedStopNames
+    ) {
+        if (!draftA.isCloudSynced() || !draftB.isCloudSynced()) {
+            return Collections.emptyList();
+        }
+        List<String> namesA = new ArrayList<>();
+        for (TourAgentModels.AgentStopItem s : draftA.activeStops) {
+            if (s != null && selectedStopNames.contains(s.name)) namesA.add(s.name);
+        }
+        for (TourAgentModels.AgentStopItem s : draftA.backupStops) {
+            if (s != null && selectedStopNames.contains(s.name)) namesA.add(s.name);
+        }
+        List<String> namesB = new ArrayList<>();
+        for (TourAgentModels.AgentStopItem s : draftB.activeStops) {
+            if (s != null && selectedStopNames.contains(s.name)) namesB.add(s.name);
+        }
+        for (TourAgentModels.AgentStopItem s : draftB.backupStops) {
+            if (s != null && selectedStopNames.contains(s.name)) namesB.add(s.name);
+        }
+        List<TourAgentModels.DraftMergeSelection> out = new ArrayList<>();
+        if (!namesA.isEmpty()) {
+            out.add(new TourAgentModels.DraftMergeSelection(draftA.cloudId, draftA.cloudRevision, namesA));
+        }
+        if (!namesB.isEmpty()) {
+            out.add(new TourAgentModels.DraftMergeSelection(draftB.cloudId, draftB.cloudRevision, namesB));
+        }
+        return out;
     }
 
     /**
@@ -401,6 +1015,517 @@ public final class PilgrimAssistantStore {
                 backup,
                 nowIsoUtc()
         );
+    }
+
+    // ---- Cloud Route Preview Helpers (/api/app/agent/routes/preview) ----
+
+    @NonNull
+    public static String formatIsoWithTimezone(long epochMillis, @NonNull TimeZone tz) {
+        Calendar cal = Calendar.getInstance(tz, Locale.US);
+        cal.setTimeInMillis(epochMillis);
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+        fmt.setTimeZone(tz);
+        String base = fmt.format(new Date(epochMillis));
+        int offsetMillis = tz.getOffset(epochMillis);
+        if (offsetMillis == 0) {
+            return base + "Z";
+        }
+        char sign = offsetMillis >= 0 ? '+' : '-';
+        int absMinutes = Math.abs(offsetMillis) / 60000;
+        int hours = absMinutes / 60;
+        int minutes = absMinutes % 60;
+        return String.format(Locale.US, "%s%c%02d:%02d", base, sign, hours, minutes);
+    }
+
+    @NonNull
+    public static String formatIsoPlusMinutes(long baseEpochMillis, int plusMinutes, @NonNull TimeZone tz) {
+        long targetMillis = baseEpochMillis + Math.max(0L, plusMinutes) * 60_000L;
+        return formatIsoWithTimezone(targetMillis, tz);
+    }
+
+    /**
+     * Builds a RoutePreviewRequest enforcing explicit user opt-in for current_location,
+     * ISO-8601 depart_at / optional return_by, and capping stops at MAX_ROUTE_PREVIEW_STOPS (6).
+     */
+    @NonNull
+    public static TourAgentModels.RoutePreviewRequest buildRoutePreviewRequest(
+            @NonNull WorkRouteDraft draft,
+            @Nullable TourAgentModels.AgentContextSnapshot ctx,
+            boolean optInCurrentLocation,
+            @NonNull String departAtIso,
+            @Nullable String returnByIso,
+            @Nullable List<String> includeUnverifiedNames
+    ) {
+        String startKind = optInCurrentLocation
+                ? TourAgentModels.RoutePreviewRequest.START_KIND_CURRENT_LOCATION
+                : TourAgentModels.RoutePreviewRequest.START_KIND_CONFIRMED_SPOT;
+
+        TourAgentModels.GeoCoordinate startCoord = resolvePreviewStartCoordinate(draft, ctx, optInCurrentLocation);
+
+        Set<String> includedSet = new LinkedHashSet<>();
+        if (includeUnverifiedNames != null) {
+            for (String n : includeUnverifiedNames) {
+                String clean = TourAgentModels.safeText(n);
+                if (!clean.isEmpty()) includedSet.add(clean);
+            }
+        }
+
+        List<TourAgentModels.AgentStopItem> selectedStops = new ArrayList<>();
+        for (TourAgentModels.AgentStopItem s : draft.activeStops) {
+            if (s == null) continue;
+            selectedStops.add(stripStopImages(s));
+            if (selectedStops.size() >= MAX_ROUTE_PREVIEW_STOPS) break;
+        }
+        if (selectedStops.size() < MAX_ROUTE_PREVIEW_STOPS) {
+            for (TourAgentModels.AgentStopItem b : draft.backupStops) {
+                if (b == null) continue;
+                if (includedSet.contains(b.name) || draft.activeStops.isEmpty()) {
+                    selectedStops.add(stripStopImages(b));
+                    if (selectedStops.size() >= MAX_ROUTE_PREVIEW_STOPS) break;
+                }
+            }
+        }
+
+        return new TourAgentModels.RoutePreviewRequest(
+                startCoord,
+                startKind,
+                optInCurrentLocation,
+                departAtIso,
+                returnByIso,
+                null,
+                selectedStops,
+                new ArrayList<>(includedSet)
+        );
+    }
+
+    @NonNull
+    private static TourAgentModels.GeoCoordinate resolvePreviewStartCoordinate(
+            @NonNull WorkRouteDraft draft,
+            @Nullable TourAgentModels.AgentContextSnapshot ctx,
+            boolean optInCurrentLocation
+    ) {
+        if (optInCurrentLocation && ctx != null && ctx.latitude != null && ctx.longitude != null) {
+            return new TourAgentModels.GeoCoordinate(ctx.latitude, ctx.longitude);
+        }
+        if (!optInCurrentLocation && ctx != null && ctx.latitude != null && ctx.longitude != null) {
+            return new TourAgentModels.GeoCoordinate(ctx.latitude, ctx.longitude);
+        }
+        for (TourAgentModels.AgentStopItem s : draft.activeStops) {
+            if (s != null && s.hasCoordinates() && s.latitude != null && s.longitude != null) {
+                return new TourAgentModels.GeoCoordinate(s.latitude, s.longitude);
+            }
+        }
+        for (TourAgentModels.AgentStopItem b : draft.backupStops) {
+            if (b != null && b.hasCoordinates() && b.latitude != null && b.longitude != null) {
+                return new TourAgentModels.GeoCoordinate(b.latitude, b.longitude);
+            }
+        }
+        // Safe fallback coordinate (Tokyo Station WGS84) when no stop has coordinates yet
+        return new TourAgentModels.GeoCoordinate(35.681236, 139.767125);
+    }
+
+    public static final class RoutePreviewPresentation {
+        @NonNull public final String status;
+        @NonNull public final String statusBadge;
+        @NonNull public final String headline;
+        @NonNull public final String noticeText;
+        public final boolean isNavigationFallback;
+        public final boolean requiresUnverifiedSelection;
+        public final boolean hasReturnConflict;
+        @NonNull public final List<TourAgentModels.RoutePreviewResult.ScheduledStop> scheduledStops;
+        @NonNull public final List<TourAgentModels.RoutePreviewResult.AlternativeStop> unverifiedAlternatives;
+        @Nullable public final TourAgentModels.RoutePreviewResult.DropSuggestion dropSuggestion;
+        @NonNull public final String dropSuggestionText;
+
+        public RoutePreviewPresentation(
+                @NonNull String status,
+                @NonNull String statusBadge,
+                @NonNull String headline,
+                @NonNull String noticeText,
+                boolean isNavigationFallback,
+                boolean requiresUnverifiedSelection,
+                boolean hasReturnConflict,
+                @NonNull List<TourAgentModels.RoutePreviewResult.ScheduledStop> scheduledStops,
+                @NonNull List<TourAgentModels.RoutePreviewResult.AlternativeStop> unverifiedAlternatives,
+                @Nullable TourAgentModels.RoutePreviewResult.DropSuggestion dropSuggestion,
+                @NonNull String dropSuggestionText
+        ) {
+            this.status = status;
+            this.statusBadge = statusBadge;
+            this.headline = headline;
+            this.noticeText = noticeText;
+            this.isNavigationFallback = isNavigationFallback;
+            this.requiresUnverifiedSelection = requiresUnverifiedSelection;
+            this.hasReturnConflict = hasReturnConflict;
+            this.scheduledStops = Collections.unmodifiableList(new ArrayList<>(scheduledStops));
+            this.unverifiedAlternatives = Collections.unmodifiableList(new ArrayList<>(unverifiedAlternatives));
+            this.dropSuggestion = dropSuggestion;
+            this.dropSuggestionText = dropSuggestionText;
+        }
+    }
+
+    @NonNull
+    public static RoutePreviewPresentation presentRoutePreviewResult(
+            @NonNull TourAgentModels.RoutePreviewResult result
+    ) {
+        String st = result.status;
+        if (TourAgentModels.RoutePreviewResult.STATUS_NAVIGATION_UNAVAILABLE.equals(st)) {
+            return new RoutePreviewPresentation(
+                    st,
+                    "导航暂未就绪",
+                    "实时路线导航服务暂不可用",
+                    "当前未能获取实时路网通行时长，已为你保留全部所选站点与本地步行估算顺序。",
+                    true,
+                    false,
+                    false,
+                    result.stops,
+                    result.alternatives,
+                    null,
+                    ""
+            );
+        }
+        if (TourAgentModels.RoutePreviewResult.STATUS_NO_ELIGIBLE_STOPS.equals(st)
+                || TourAgentModels.RoutePreviewResult.STATUS_OPENING_HOURS_CONFLICT.equals(st)) {
+            boolean noStops = TourAgentModels.RoutePreviewResult.STATUS_NO_ELIGIBLE_STOPS.equals(st);
+            String badge = noStops ? "暂无可排站点" : "开放时间冲突";
+            String headline = noStops
+                    ? "所选站点暂未确认开放时间或当前时段不可入场"
+                    : "部分站点存在开放时间冲突或待确认";
+            String notice = "已将开放时间待确认的机位放入「" + BACKUP_UNKNOWN_SECTION_TITLE
+                    + "」。若你已在现场确认开放，可勾选对应机位重新试排。";
+            return new RoutePreviewPresentation(
+                    st,
+                    badge,
+                    headline,
+                    notice,
+                    false,
+                    true,
+                    false,
+                    result.stops,
+                    result.alternatives,
+                    null,
+                    ""
+            );
+        }
+        if (TourAgentModels.RoutePreviewResult.STATUS_RETURN_CONFLICT.equals(st)) {
+            TourAgentModels.RoutePreviewResult.DropSuggestion drop = result.dropSuggestion;
+            String dropText = "";
+            if (drop != null && !drop.stopName.isEmpty()) {
+                String returnStatus = drop.satisfiesReturn
+                        ? "移除后预计可满足最晚返程时间"
+                        : "移除后时间仍较紧凑，建议再酌情精简";
+                dropText = "建议优先移除「" + drop.stopName + "」，重算后可节省约 "
+                        + drop.savedMinutes + " 分钟（" + returnStatus + "）。未确认前不会改动你的原站点。";
+            } else {
+                dropText = "当前路线预计结束时间超出最晚返程时间，建议精简部分站点或放宽返程时间。";
+            }
+            return new RoutePreviewPresentation(
+                    st,
+                    "返程时间超支",
+                    "预计结束时间晚于最晚返程时间",
+                    dropText,
+                    false,
+                    !result.alternatives.isEmpty(),
+                    true,
+                    result.stops,
+                    result.alternatives,
+                    drop,
+                    dropText
+            );
+        }
+        // Default: STATUS_SCHEDULED
+        String endHint = result.estimatedEndAt.isEmpty()
+                ? "已按顺路顺序排好时间轴"
+                : "预计结束时间：" + formatFriendlyClock(result.estimatedEndAt);
+        return new RoutePreviewPresentation(
+                TourAgentModels.RoutePreviewResult.STATUS_SCHEDULED,
+                "已生成时间轴",
+                "路线时间轴试排就绪",
+                endHint,
+                false,
+                !result.alternatives.isEmpty(),
+                false,
+                result.stops,
+                result.alternatives,
+                null,
+                ""
+        );
+    }
+
+    @NonNull
+    public static WorkRouteDraft mergePreviewAlternativesIntoBackup(
+            @NonNull WorkRouteDraft draft,
+            @Nullable List<TourAgentModels.RoutePreviewResult.AlternativeStop> alternatives
+    ) {
+        if (alternatives == null || alternatives.isEmpty()) return draft;
+        Set<String> altNames = new LinkedHashSet<>();
+        List<TourAgentModels.AgentStopItem> nextBackup = new ArrayList<>(draft.backupStops);
+        Set<String> existingBackupNames = new LinkedHashSet<>();
+        for (TourAgentModels.AgentStopItem b : nextBackup) {
+            if (b != null) existingBackupNames.add(b.name);
+        }
+        for (TourAgentModels.RoutePreviewResult.AlternativeStop alt : alternatives) {
+            if (alt == null) continue;
+            if (HOURS_UNKNOWN.equals(alt.openHoursStatus) || alt.openHoursStatus.isEmpty()) {
+                altNames.add(alt.stop.name);
+                if (!existingBackupNames.contains(alt.stop.name)) {
+                    nextBackup.add(new TourAgentModels.AgentStopItem(
+                            alt.stop.name,
+                            alt.stop.address,
+                            alt.stop.description,
+                            alt.stop.latitude,
+                            alt.stop.longitude,
+                            alt.stop.episode,
+                            alt.stop.imageUrl,
+                            alt.stop.distanceMeters,
+                            alt.stop.walkMinutes,
+                            alt.stop.statusTag,
+                            HOURS_UNKNOWN,
+                            alt.openHoursLabel.isEmpty() ? UNKNOWN_HOURS_LABEL : alt.openHoursLabel,
+                            alt.stop.workName,
+                            alt.stop.stayMinutes,
+                            alt.stop.pointId,
+                            alt.stop.subjectId,
+                            alt.stop.sourceUrl
+                    ));
+                    existingBackupNames.add(alt.stop.name);
+                }
+            }
+        }
+        if (altNames.isEmpty()) return draft;
+        List<TourAgentModels.AgentStopItem> nextActive = new ArrayList<>();
+        for (TourAgentModels.AgentStopItem s : draft.activeStops) {
+            if (s != null && !altNames.contains(s.name)) {
+                nextActive.add(s);
+            }
+        }
+        return new WorkRouteDraft(
+                draft.draftKey,
+                draft.workName,
+                draft.subjectId,
+                draft.departureMode,
+                draft.remainingMinutes,
+                nextActive,
+                nextBackup,
+                nowIsoUtc(),
+                draft.cloudId,
+                draft.cloudRevision,
+                draft.title,
+                draft.confirmedSpot,
+                draft.confirmedPointId,
+                draft.commentary
+        );
+    }
+
+    @NonNull
+    public static WorkRouteDraft applyAcceptedDropSuggestion(
+            @NonNull WorkRouteDraft draft,
+            @NonNull String stopNameToDrop
+    ) {
+        String target = TourAgentModels.safeText(stopNameToDrop);
+        List<TourAgentModels.AgentStopItem> nextActive = new ArrayList<>();
+        boolean removed = false;
+        for (TourAgentModels.AgentStopItem s : draft.activeStops) {
+            if (s == null) continue;
+            if (!removed && s.name.equalsIgnoreCase(target)) {
+                removed = true;
+                continue;
+            }
+            nextActive.add(s);
+        }
+        return new WorkRouteDraft(
+                draft.draftKey,
+                draft.workName,
+                draft.subjectId,
+                draft.departureMode,
+                draft.remainingMinutes,
+                nextActive,
+                draft.backupStops,
+                nowIsoUtc(),
+                draft.cloudId,
+                draft.cloudRevision,
+                draft.title,
+                draft.confirmedSpot,
+                draft.confirmedPointId,
+                draft.commentary
+        );
+    }
+
+    @NonNull
+    public static String formatFriendlyClock(@Nullable String isoOrClock) {
+        String s = TourAgentModels.safeText(isoOrClock);
+        if (s.isEmpty()) return "";
+        int tIdx = s.indexOf('T');
+        if (tIdx >= 0 && tIdx + 6 <= s.length()) {
+            return s.substring(tIdx + 1, tIdx + 6);
+        }
+        return s;
+    }
+
+    // ---- Formal Travel Plan Prepare, Reorder Diff & Friendly Error Copy ----
+
+    public static final class ReorderDiffPresentation {
+        public final boolean hasReorderDiff;
+        @NonNull public final String targetPlanLabel;
+        public final int addedCount;
+        public final int skippedCount;
+        @NonNull public final String countsSummary;
+        @NonNull public final String beforeOrderText;
+        @NonNull public final String afterOrderText;
+        @NonNull public final List<String> beforeLines;
+        @NonNull public final List<String> afterLines;
+
+        public ReorderDiffPresentation(
+                boolean hasReorderDiff,
+                @NonNull String targetPlanLabel,
+                int addedCount,
+                int skippedCount,
+                @NonNull String countsSummary,
+                @NonNull String beforeOrderText,
+                @NonNull String afterOrderText,
+                @NonNull List<String> beforeLines,
+                @NonNull List<String> afterLines
+        ) {
+            this.hasReorderDiff = hasReorderDiff;
+            this.targetPlanLabel = targetPlanLabel;
+            this.addedCount = addedCount;
+            this.skippedCount = skippedCount;
+            this.countsSummary = countsSummary;
+            this.beforeOrderText = beforeOrderText;
+            this.afterOrderText = afterOrderText;
+            this.beforeLines = Collections.unmodifiableList(new ArrayList<>(beforeLines));
+            this.afterLines = Collections.unmodifiableList(new ArrayList<>(afterLines));
+        }
+    }
+
+    @NonNull
+    public static ReorderDiffPresentation presentActionPrepare(
+            @NonNull TourAgentModels.ActionPrepareResult prep
+    ) {
+        String targetLabel = !prep.targetPlanName.isEmpty()
+                ? prep.targetPlanName
+                : (prep.targetPlanId == 0 ? "新建待出行计划" : "待出行计划 #" + prep.targetPlanId);
+        boolean isReorder = "travel_plan_reorder_stops".equals(prep.actionType)
+                || (!prep.previousOrder.isEmpty() && !prep.proposedOrder.isEmpty());
+        List<String> beforeLines = formatOrderedStopLines(prep.previousOrder);
+        List<String> afterLines = formatOrderedStopLines(prep.proposedOrder);
+        String beforeText = formatOrderedStopChain(prep.previousOrder);
+        String afterText = formatOrderedStopChain(prep.proposedOrder);
+
+        String countsSummary;
+        if (isReorder) {
+            countsSummary = "目标行程：「" + targetLabel + "」· 共调整 " + prep.proposedOrder.size() + " 处站点顺序";
+        } else {
+            String skipPart = prep.skippedCount > 0 ? "，自动跳过重复站点 " + prep.skippedCount + " 处" : "";
+            countsSummary = (prep.targetPlanId == 0 ? "将新建行程「" : "目标行程：「")
+                    + targetLabel + "」· 拟写入 " + prep.items.size() + " 处站点" + skipPart;
+        }
+        return new ReorderDiffPresentation(
+                isReorder,
+                targetLabel,
+                prep.items.size(),
+                prep.skippedCount,
+                countsSummary,
+                beforeText,
+                afterText,
+                beforeLines,
+                afterLines
+        );
+    }
+
+    @NonNull
+    public static List<String> formatOrderedStopLines(@Nullable List<TourAgentModels.OrderedStopRef> refs) {
+        if (refs == null || refs.isEmpty()) return Collections.emptyList();
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < refs.size(); i++) {
+            TourAgentModels.OrderedStopRef ref = refs.get(i);
+            if (ref == null) continue;
+            String label = ref.name.isEmpty() ? ("站点 #" + ref.id) : ref.name;
+            out.add((i + 1) + ". " + label);
+        }
+        return out;
+    }
+
+    @NonNull
+    public static String formatOrderedStopChain(@Nullable List<TourAgentModels.OrderedStopRef> refs) {
+        if (refs == null || refs.isEmpty()) return "";
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < refs.size(); i++) {
+            TourAgentModels.OrderedStopRef ref = refs.get(i);
+            if (ref == null) continue;
+            String label = ref.name.isEmpty() ? ("站点 #" + ref.id) : ref.name;
+            names.add((i + 1) + "." + label);
+        }
+        return joinWithArrow(names);
+    }
+
+    /**
+     * Distinguishes an unswitched legacy server that does not have the new /api/app/agent/* route yet
+     * from a domain 404 (resource missing or owned by a different user).
+     */
+    public static boolean isRouteMissingOnLegacyServer(@Nullable Exception error) {
+        if (!(error instanceof TourAgentApiClient.SitesApiException)) {
+            return false;
+        }
+        TourAgentApiClient.SitesApiException ex = (TourAgentApiClient.SitesApiException) error;
+        if (ex.httpStatus != 404) {
+            return false;
+        }
+        String raw = ex.rawBody.trim();
+        if (raw.isEmpty() || !raw.startsWith("{")) {
+            return true;
+        }
+        String msg = ex.serverMessage.trim();
+        return ("404".equals(ex.errorCode) || ex.errorCode.isEmpty())
+                && ("接口不存在".equals(msg) || "Not Found".equalsIgnoreCase(msg) || "404 Not Found".equalsIgnoreCase(msg));
+    }
+
+    @NonNull
+    public static String formatFriendlySitesError(@Nullable Exception error, @NonNull String fallbackMessage) {
+        if (error instanceof TourAgentApiClient.SitesApiException) {
+            TourAgentApiClient.SitesApiException ex = (TourAgentApiClient.SitesApiException) error;
+            if (ex.isAuthRequired()) {
+                return "请先登录账号后再执行此操作";
+            }
+            if (ex.isNotFoundOrForbidden()) {
+                return "目标行程或草稿不存在，或不属于当前登录账号";
+            }
+            if (ex.isConflict()) {
+                return "预览已过期或目标行程已发生变化，正在为你刷新最新内容，请核对后再确认";
+            }
+            String cleaned = scrubTechnicalJargon(ex.serverMessage);
+            if (!cleaned.isEmpty()) return cleaned;
+        }
+        if (error != null && error.getMessage() != null) {
+            String cleaned = scrubTechnicalJargon(error.getMessage());
+            if (!cleaned.isEmpty()) return cleaned;
+        }
+        return fallbackMessage;
+    }
+
+    @NonNull
+    public static String scrubTechnicalJargon(@Nullable String text) {
+        String s = TourAgentModels.safeText(text);
+        if (s.isEmpty()) return "";
+        String[] banned = {
+                "SQLite", "ECDSA", "SSE", "Bearer", "Nonce",
+                "Anitabi", "Bangumi", "JSON", "API", "HTTP", "Valhalla"
+        };
+        String out = s;
+        for (String term : banned) {
+            out = out.replaceAll("(?i)" + java.util.regex.Pattern.quote(term), "");
+        }
+        return out.replaceAll("\\s{2,}", " ").trim();
+    }
+
+    @NonNull
+    private static String joinWithArrow(@NonNull List<String> items) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) sb.append(" → ");
+            sb.append(items.get(i));
+        }
+        return sb.toString();
     }
 
     public static final class ReturnConflictAdvice {
@@ -616,9 +1741,10 @@ public final class PilgrimAssistantStore {
 
     public void saveDraft(@Nullable String appUserId, @NonNull WorkRouteDraft draft) {
         List<WorkRouteDraft> all = new ArrayList<>(loadDrafts(appUserId));
-        all.removeIf(d -> d.draftKey.equals(draft.draftKey));
+        all.removeIf(d -> d.draftKey.equals(draft.draftKey)
+                || (!draft.cloudId.isEmpty() && draft.cloudId.equals(d.cloudId)));
         all.add(0, draft);
-        while (all.size() > 8) all.remove(all.size() - 1);
+        while (all.size() > 16) all.remove(all.size() - 1);
         JsonArray arr = new JsonArray();
         for (WorkRouteDraft d : all) arr.add(d.toJson());
         prefs.edit().putString("drafts_" + scopeFor(appUserId), GSON.toJson(arr)).apply();

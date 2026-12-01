@@ -52,6 +52,44 @@ public class TourAgentApiClient {
     private final String baseUrl;
     @Nullable private final Context appContext;
 
+    public static final class SitesApiException extends IOException {
+        public final int httpStatus;
+        @NonNull public final String serverMessage;
+        @NonNull public final String errorCode;
+        @NonNull public final String rawBody;
+
+        public SitesApiException(
+                int httpStatus,
+                @NonNull String serverMessage,
+                @Nullable String errorCode,
+                @Nullable String rawBody
+        ) {
+            super(serverMessage);
+            this.httpStatus = httpStatus;
+            this.serverMessage = serverMessage;
+            this.errorCode = TourAgentModels.safeText(errorCode);
+            this.rawBody = rawBody == null ? "" : rawBody;
+        }
+
+        public boolean isAuthRequired() {
+            return httpStatus == 401;
+        }
+
+        public boolean isNotFoundOrForbidden() {
+            return httpStatus == 404 || httpStatus == 403;
+        }
+
+        public boolean isConflict() {
+            return httpStatus == 409;
+        }
+    }
+
+    public interface ApiCallback<T> {
+        void onSuccess(@NonNull T result);
+
+        void onFailure(@NonNull Exception error);
+    }
+
     public interface StreamCallback {
         void onStage(@NonNull String stageLabel);
 
@@ -91,6 +129,81 @@ public class TourAgentApiClient {
         this.directClient = new OpenCodeDirectClient(context);
     }
 
+    public void chatStream(
+            @Nullable String sessionId,
+            @NonNull String message,
+            @Nullable String intent,
+            @NonNull List<TourAgentModels.AgentChatMessage> history,
+            @NonNull TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable String authCredential,
+            @Nullable String appUserId,
+            @NonNull StreamCallback callback
+    ) {
+        sendMessage(sessionId, message, intent, history, contextSnapshot, null, null, authCredential, appUserId, callback);
+    }
+
+    public void chat(
+            @Nullable String sessionId,
+            @NonNull String message,
+            @Nullable String intent,
+            @NonNull List<TourAgentModels.AgentChatMessage> history,
+            @NonNull TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable String authCredential,
+            @Nullable String appUserId,
+            @NonNull ApiCallback<TourAgentModels.AgentTurnResult> callback
+    ) {
+        HttpUrl url = buildEndpoint("api/app/agent/chat");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        JsonObject payload = buildChatPayload(
+                sessionId, message, intent, history, contextSnapshot, null, null, appUserId
+        );
+        Request.Builder reqBuilder = new Request.Builder()
+                .url(url)
+                .header("User-Agent", APP_USER_AGENT)
+                .header("Accept", "application/json")
+                .post(RequestBody.create(gson.toJson(payload), JSON));
+        applyAuthHeader(reqBuilder, authCredential);
+
+        httpClient.newCall(reqBuilder.build()).enqueue(new Callback() {
+            @Override
+            public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                if (call.isCanceled()) return;
+                callback.onFailure(new IOException("网络暂时不稳定，请稍后重试", e));
+            }
+
+            @Override
+            public void onResponse(@NonNull Call call, @NonNull Response response) {
+                try (Response res = response) {
+                    int code = res.code();
+                    ResponseBody body = res.body();
+                    String raw = body == null ? "" : body.string();
+                    if (!res.isSuccessful()) {
+                        callback.onFailure(buildSitesApiException(code, raw));
+                        return;
+                    }
+                    JsonObject root = tryParseObject(raw);
+                    if (root == null) {
+                        callback.onFailure(new IOException("服务返回格式异常"));
+                        return;
+                    }
+                    if (root.has("success") && !root.get("success").getAsBoolean()) {
+                        callback.onFailure(buildSitesApiException(code, raw));
+                        return;
+                    }
+                    JsonObject data = root.has("data") && root.get("data").isJsonObject()
+                            ? root.getAsJsonObject("data")
+                            : root;
+                    callback.onSuccess(TourAgentModels.AgentTurnResult.fromJson(data));
+                } catch (Exception error) {
+                    callback.onFailure(error);
+                }
+            }
+        });
+    }
+
     public void sendMessage(
             @Nullable String sessionId,
             @NonNull String message,
@@ -122,45 +235,16 @@ public class TourAgentApiClient {
             return;
         }
 
-        JsonObject payload = new JsonObject();
-        if (sessionId != null && !sessionId.trim().isEmpty()) {
-            payload.addProperty("session_id", sessionId.trim());
-        }
-        payload.addProperty("message", message);
-        if (intent != null && !intent.trim().isEmpty()) {
-            payload.addProperty("intent", intent.trim());
-        }
-        if (appUserId != null && !appUserId.trim().isEmpty()) {
-            payload.addProperty("app_user_id", appUserId.trim());
-        }
-        if (compressedSummary != null && !compressedSummary.trim().isEmpty()) {
-            payload.addProperty("compressed_summary", compressedSummary.trim());
-        }
-        JsonArray historyArr = new JsonArray();
-        int start = Math.max(0, history.size() - 8);
-        for (int i = start; i < history.size(); i++) {
-            TourAgentModels.AgentChatMessage turn = history.get(i);
-            if (turn.text.isEmpty()) continue;
-            JsonObject h = new JsonObject();
-            h.addProperty("role", turn.fromUser ? "user" : "assistant");
-            h.addProperty("content", turn.text);
-            historyArr.add(h);
-        }
-        payload.add("history", historyArr);
-        JsonObject ctxObj = contextSnapshot.toJsonObject();
-        if (liveTelemetry != null) {
-            ctxObj.add("app_telemetry", liveTelemetry.toSafeJsonObject());
-        }
-        payload.add("context", ctxObj);
+        JsonObject payload = buildChatPayload(
+                sessionId, message, intent, history, contextSnapshot, compressedSummary, liveTelemetry, appUserId
+        );
 
         Request.Builder reqBuilder = new Request.Builder()
                 .url(url)
                 .header("User-Agent", APP_USER_AGENT)
                 .header("Accept", "text/event-stream, application/json")
                 .post(RequestBody.create(gson.toJson(payload), JSON));
-        if (authCredential != null && !authCredential.trim().isEmpty()) {
-            reqBuilder.header("Authorization", "Bearer " + authCredential.trim());
-        }
+        applyAuthHeader(reqBuilder, authCredential);
 
         httpClient.newCall(reqBuilder.build()).enqueue(new Callback() {
             @Override
@@ -173,22 +257,22 @@ public class TourAgentApiClient {
             public void onResponse(@NonNull Call call, @NonNull Response response) {
                 try (Response res = response) {
                     int code = res.code();
-                    if (code == 404 && appContext != null) {
-                        // Cloud route not deployed yet: provide seamless local pilgrimage assistance.
-                        runLocalStructuredFallback(
-                                sessionId,
-                                message,
-                                intent,
-                                contextSnapshot,
-                                authCredential == null || authCredential.trim().isEmpty(),
-                                callback
-                        );
-                        return;
-                    }
                     ResponseBody body = res.body();
                     if (!res.isSuccessful() || body == null) {
                         String rawErr = body == null ? "" : body.string();
-                        callback.onFailure(new IOException(extractErrorMessage(rawErr, code)));
+                        if (code == 404 && !isDomainNotFoundError(rawErr)) {
+                            // Cloud route not deployed yet: provide seamless local pilgrimage assistance.
+                            runLocalStructuredFallback(
+                                    sessionId,
+                                    message,
+                                    intent,
+                                    contextSnapshot,
+                                    authCredential == null || authCredential.trim().isEmpty(),
+                                    callback
+                            );
+                            return;
+                        }
+                        callback.onFailure(buildSitesApiException(code, rawErr));
                         return;
                     }
                     String contentType = res.header("Content-Type", "");
@@ -202,6 +286,346 @@ public class TourAgentApiClient {
                 }
             }
         });
+    }
+
+    public void submitCorrection(
+            @Nullable String authCred,
+            @Nullable String confirmedWork,
+            int subjectId,
+            @Nullable String confirmedSpot,
+            @Nullable String confirmedPointId,
+            boolean remember,
+            @Nullable String imageFingerprint,
+            @NonNull ApiCallback<TourAgentModels.CorrectionResult> callback
+    ) {
+        HttpUrl url = buildEndpoint("api/app/agent/corrections");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        JsonObject payload = new JsonObject();
+        String cleanWork = TourAgentModels.safeText(confirmedWork);
+        String cleanSpot = TourAgentModels.safeText(confirmedSpot);
+        String cleanPointId = TourAgentModels.safeText(confirmedPointId);
+        String cleanFingerprint = TourAgentModels.safeText(imageFingerprint);
+        if (!cleanWork.isEmpty()) payload.addProperty("confirmed_work", cleanWork);
+        if (subjectId > 0) payload.addProperty("subject_id", subjectId);
+        if (!cleanSpot.isEmpty()) payload.addProperty("confirmed_spot", cleanSpot);
+        if (!cleanPointId.isEmpty()) payload.addProperty("confirmed_point_id", cleanPointId);
+        payload.addProperty("remember", remember);
+        if (remember && !cleanFingerprint.isEmpty()) {
+            payload.addProperty("image_fingerprint", cleanFingerprint);
+        }
+        enqueueJsonObjectCall(
+                buildJsonPost(url, payload, authCred),
+                callback,
+                (data, envelopeMessage) -> TourAgentModels.CorrectionResult.fromJson(data)
+        );
+    }
+
+    public void listDrafts(
+            @Nullable String authCred,
+            @NonNull ApiCallback<List<TourAgentModels.CloudDraft>> callback
+    ) {
+        HttpUrl url = buildEndpoint("api/app/agent/drafts");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        Request.Builder builder = new Request.Builder()
+                .url(url)
+                .header("User-Agent", APP_USER_AGENT)
+                .header("Accept", "application/json")
+                .get();
+        applyAuthHeader(builder, authCred);
+        enqueueRawEnvelopeCall(builder.build(), callback, (dataElement, envelopeMessage) -> {
+            List<TourAgentModels.CloudDraft> drafts = new ArrayList<>();
+            JsonArray arr = null;
+            if (dataElement != null && dataElement.isJsonArray()) {
+                arr = dataElement.getAsJsonArray();
+            } else if (dataElement != null && dataElement.isJsonObject()) {
+                JsonObject obj = dataElement.getAsJsonObject();
+                if (obj.has("items") && obj.get("items").isJsonArray()) {
+                    arr = obj.getAsJsonArray("items");
+                }
+            }
+            if (arr != null) {
+                for (JsonElement el : arr) {
+                    if (el.isJsonObject()) {
+                        TourAgentModels.CloudDraft parsed = TourAgentModels.CloudDraft.fromJson(el.getAsJsonObject());
+                        if (parsed != null) drafts.add(parsed);
+                    }
+                }
+            }
+            return Collections.unmodifiableList(drafts);
+        });
+    }
+
+    public void createDraft(
+            @Nullable String authCred,
+            @NonNull TourAgentModels.CloudDraft draft,
+            @NonNull ApiCallback<TourAgentModels.CloudDraft> callback
+    ) {
+        HttpUrl url = buildEndpoint("api/app/agent/drafts");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        JsonObject payload = draft.toWriteJsonObject(null);
+        enqueueJsonObjectCall(
+                buildJsonPost(url, payload, authCred),
+                callback,
+                (data, envelopeMessage) -> {
+                    TourAgentModels.CloudDraft parsed = TourAgentModels.CloudDraft.fromJson(data);
+                    if (parsed == null) throw new IOException("草稿响应格式异常");
+                    return parsed;
+                }
+        );
+    }
+
+    public void getDraft(
+            @Nullable String authCred,
+            @NonNull String draftId,
+            @NonNull ApiCallback<TourAgentModels.CloudDraft> callback
+    ) {
+        String cleanId = TourAgentModels.safeText(draftId);
+        if (cleanId.isEmpty()) {
+            callback.onFailure(new IllegalArgumentException("草稿 ID 不能为空"));
+            return;
+        }
+        HttpUrl url = buildEndpointWithSegment("api/app/agent/drafts", cleanId);
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        Request.Builder builder = new Request.Builder()
+                .url(url)
+                .header("User-Agent", APP_USER_AGENT)
+                .header("Accept", "application/json")
+                .get();
+        applyAuthHeader(builder, authCred);
+        enqueueJsonObjectCall(
+                builder.build(),
+                callback,
+                (data, envelopeMessage) -> {
+                    TourAgentModels.CloudDraft parsed = TourAgentModels.CloudDraft.fromJson(data);
+                    if (parsed == null) throw new IOException("草稿响应格式异常");
+                    return parsed;
+                }
+        );
+    }
+
+    public void updateDraft(
+            @Nullable String authCred,
+            @NonNull String draftId,
+            int revision,
+            @NonNull TourAgentModels.CloudDraft draft,
+            @NonNull ApiCallback<TourAgentModels.CloudDraft> callback
+    ) {
+        String cleanId = TourAgentModels.safeText(draftId);
+        if (cleanId.isEmpty()) {
+            callback.onFailure(new IllegalArgumentException("草稿 ID 不能为空"));
+            return;
+        }
+        HttpUrl url = buildEndpointWithSegment("api/app/agent/drafts", cleanId);
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        JsonObject payload = draft.toWriteJsonObject(revision);
+        Request.Builder builder = new Request.Builder()
+                .url(url)
+                .header("User-Agent", APP_USER_AGENT)
+                .header("Accept", "application/json")
+                .put(RequestBody.create(gson.toJson(payload), JSON));
+        applyAuthHeader(builder, authCred);
+        enqueueJsonObjectCall(
+                builder.build(),
+                callback,
+                (data, envelopeMessage) -> {
+                    TourAgentModels.CloudDraft parsed = TourAgentModels.CloudDraft.fromJson(data);
+                    if (parsed == null) throw new IOException("草稿响应格式异常");
+                    return parsed;
+                }
+        );
+    }
+
+    public void mergeDrafts(
+            @Nullable String authCred,
+            @NonNull String title,
+            @NonNull List<TourAgentModels.DraftMergeSelection> selections,
+            @NonNull ApiCallback<TourAgentModels.CloudDraft> callback
+    ) {
+        HttpUrl url = buildEndpoint("api/app/agent/drafts/merge");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("title", TourAgentModels.safeText(title).isEmpty() ? "合并路线" : TourAgentModels.safeText(title));
+        JsonArray arr = new JsonArray();
+        for (TourAgentModels.DraftMergeSelection sel : selections) {
+            if (sel != null) arr.add(sel.toJsonObject());
+        }
+        payload.add("selections", arr);
+        enqueueJsonObjectCall(
+                buildJsonPost(url, payload, authCred),
+                callback,
+                (data, envelopeMessage) -> {
+                    TourAgentModels.CloudDraft parsed = TourAgentModels.CloudDraft.fromJson(data);
+                    if (parsed == null) throw new IOException("合并草稿响应格式异常");
+                    return parsed;
+                }
+        );
+    }
+
+    public void previewRoute(
+            @Nullable String authCred,
+            @NonNull TourAgentModels.RoutePreviewRequest request,
+            @NonNull ApiCallback<TourAgentModels.RoutePreviewResult> callback
+    ) {
+        HttpUrl url = buildEndpoint("api/app/agent/routes/preview");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        enqueueJsonObjectCall(
+                buildJsonPost(url, request.toJsonObject(), authCred),
+                callback,
+                (data, envelopeMessage) -> TourAgentModels.RoutePreviewResult.fromJson(data)
+        );
+    }
+
+    public void prepareAction(
+            @Nullable String authCred,
+            @NonNull JsonObject prepareBody,
+            @NonNull ApiCallback<TourAgentModels.ActionPrepareResult> callback
+    ) {
+        HttpUrl url = buildEndpoint("api/app/agent/actions/prepare");
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        enqueueJsonObjectCall(
+                buildJsonPost(url, prepareBody, authCred),
+                callback,
+                (data, envelopeMessage) -> TourAgentModels.ActionPrepareResult.fromJson(data)
+        );
+    }
+
+    public void prepareCreatePlanAction(
+            @Nullable String authCred,
+            @NonNull String planName,
+            @NonNull String destinationName,
+            @NonNull List<TourAgentModels.AgentStopItem> items,
+            @NonNull ApiCallback<TourAgentModels.ActionPrepareResult> callback
+    ) {
+        JsonObject body = new JsonObject();
+        body.addProperty("target_plan_id", 0);
+        body.addProperty("action_type", "travel_plan_create");
+        body.addProperty("plan_name", TourAgentModels.safeText(planName));
+        body.addProperty("destination_name", TourAgentModels.safeText(destinationName));
+        JsonArray arr = new JsonArray();
+        for (TourAgentModels.AgentStopItem item : items) {
+            if (item != null) arr.add(item.toDraftJsonObject());
+        }
+        body.add("items", arr);
+        prepareAction(authCred, body, callback);
+    }
+
+    public void prepareCreatePlanFromDraftAction(
+            @Nullable String authCred,
+            @Nullable String planName,
+            @NonNull String destinationName,
+            @NonNull String draftId,
+            int draftRevision,
+            @NonNull ApiCallback<TourAgentModels.ActionPrepareResult> callback
+    ) {
+        JsonObject body = new JsonObject();
+        body.addProperty("target_plan_id", 0);
+        body.addProperty("action_type", "travel_plan_create");
+        String cleanName = TourAgentModels.safeText(planName);
+        if (!cleanName.isEmpty()) body.addProperty("plan_name", cleanName);
+        body.addProperty("destination_name", TourAgentModels.safeText(destinationName));
+        body.addProperty("draft_id", TourAgentModels.safeText(draftId));
+        body.addProperty("draft_revision", draftRevision);
+        prepareAction(authCred, body, callback);
+    }
+
+    public void prepareAppendStopsAction(
+            @Nullable String authCred,
+            int targetPlanId,
+            @NonNull List<TourAgentModels.AgentStopItem> items,
+            @NonNull ApiCallback<TourAgentModels.ActionPrepareResult> callback
+    ) {
+        JsonObject body = new JsonObject();
+        body.addProperty("target_plan_id", targetPlanId);
+        body.addProperty("action_type", "travel_plan_add_stops");
+        JsonArray arr = new JsonArray();
+        for (TourAgentModels.AgentStopItem item : items) {
+            if (item != null) arr.add(item.toDraftJsonObject());
+        }
+        body.add("items", arr);
+        prepareAction(authCred, body, callback);
+    }
+
+    public void prepareAppendDraftAction(
+            @Nullable String authCred,
+            int targetPlanId,
+            @NonNull String draftId,
+            int draftRevision,
+            @NonNull ApiCallback<TourAgentModels.ActionPrepareResult> callback
+    ) {
+        JsonObject body = new JsonObject();
+        body.addProperty("target_plan_id", targetPlanId);
+        body.addProperty("action_type", "travel_plan_add_stops");
+        body.addProperty("draft_id", TourAgentModels.safeText(draftId));
+        body.addProperty("draft_revision", draftRevision);
+        prepareAction(authCred, body, callback);
+    }
+
+    public void prepareReorderStopsAction(
+            @Nullable String authCred,
+            int targetPlanId,
+            @NonNull List<Integer> stopIds,
+            @NonNull ApiCallback<TourAgentModels.ActionPrepareResult> callback
+    ) {
+        JsonObject body = new JsonObject();
+        body.addProperty("target_plan_id", targetPlanId);
+        body.addProperty("action_type", "travel_plan_reorder_stops");
+        JsonArray arr = new JsonArray();
+        for (Integer id : stopIds) {
+            if (id != null) arr.add(id);
+        }
+        body.add("stop_ids", arr);
+        prepareAction(authCred, body, callback);
+    }
+
+    public void confirmPreparedAction(
+            @Nullable String authCred,
+            @NonNull String proposalId,
+            int targetPlanId,
+            @NonNull String proposalHash,
+            @NonNull ApiCallback<TourAgentModels.ActionConfirmReceipt> callback
+    ) {
+        String cleanProposalId = TourAgentModels.safeText(proposalId);
+        if (cleanProposalId.isEmpty()) {
+            callback.onFailure(new IllegalArgumentException("proposal_id 不能为空"));
+            return;
+        }
+        HttpUrl url = buildConfirmEndpoint(cleanProposalId);
+        if (url == null) {
+            callback.onFailure(new IllegalStateException("服务地址未配置"));
+            return;
+        }
+        JsonObject payload = new JsonObject();
+        payload.addProperty("target_plan_id", Math.max(0, targetPlanId));
+        payload.addProperty("proposal_hash", TourAgentModels.safeText(proposalHash));
+        enqueueJsonObjectCall(
+                buildJsonPost(url, payload, authCred),
+                callback,
+                TourAgentModels.ActionConfirmReceipt::fromJson
+        );
     }
 
     public void confirmAction(
@@ -231,7 +655,7 @@ public class TourAgentApiClient {
                 ? proposalCard.proposalHash
                 : TourAgentModels.computeProposalHash(targetPlanId, proposalCard.items);
 
-        HttpUrl url = buildEndpoint("api/app/agent/actions/" + proposalId + "/confirm");
+        HttpUrl url = buildConfirmEndpoint(proposalId);
         if (url == null) {
             callback.onFailure(new IllegalStateException("服务地址未配置"));
             return;
@@ -265,7 +689,8 @@ public class TourAgentApiClient {
             public void onResponse(@NonNull Call call, @NonNull Response response) {
                 try (Response res = response) {
                     int code = res.code();
-                    if (code == 404 && appContext != null) {
+                    String raw = res.body() == null ? "" : res.body().string();
+                    if (code == 404 && appContext != null && !isDomainNotFoundError(raw)) {
                         // Cloud confirm route not deployed yet: execute confirmed stops via existing travel-plan API.
                         executeConfirmedStopsViaLegacyApi(
                                 proposalId,
@@ -277,32 +702,28 @@ public class TourAgentApiClient {
                         );
                         return;
                     }
-                    String raw = res.body() == null ? "" : res.body().string();
                     if (!res.isSuccessful()) {
-                        callback.onFailure(new IOException(extractErrorMessage(raw, code)));
+                        callback.onFailure(buildSitesApiException(code, raw));
                         return;
                     }
                     JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
                     JsonObject data = root.has("data") && root.get("data").isJsonObject()
                             ? root.getAsJsonObject("data")
                             : root;
-                    Integer added = TourAgentModels.optInt(data, "added_count");
-                    Integer skipped = TourAgentModels.optInt(data, "skipped_count");
-                    Integer planIdOut = TourAgentModels.optInt(data, "plan_id");
                     String msg = TourAgentModels.optString(root, "message");
                     if (msg.isEmpty()) msg = "已确认写入行程";
+                    TourAgentModels.ActionConfirmReceipt receipt =
+                            TourAgentModels.ActionConfirmReceipt.fromJson(data, msg);
                     callback.onSuccess(new TourAgentModels.AgentActionConfirmResult(
-                            TourAgentModels.optString(data, "proposal_id").isEmpty()
-                                    ? proposalId
-                                    : TourAgentModels.optString(data, "proposal_id"),
-                            "confirmed",
-                            planIdOut == null ? targetPlanId : planIdOut,
-                            TourAgentModels.optString(data, "plan_name").isEmpty()
-                                    ? TourAgentModels.safeText(targetPlanTitle)
-                                    : TourAgentModels.optString(data, "plan_name"),
-                            added == null ? proposalCard.items.size() : added,
-                            skipped == null ? 0 : skipped,
-                            msg
+                            receipt.proposalId.isEmpty() ? proposalId : receipt.proposalId,
+                            receipt.status,
+                            receipt.planId > 0 ? receipt.planId : targetPlanId,
+                            receipt.planName.isEmpty() ? TourAgentModels.safeText(targetPlanTitle) : receipt.planName,
+                            data.has("added_count") ? receipt.addedCount : proposalCard.items.size(),
+                            receipt.skippedCount,
+                            msg,
+                            receipt.addedItems,
+                            receipt.reorderedStopIds
                     ));
                 } catch (Exception error) {
                     callback.onFailure(error);
@@ -1010,10 +1431,9 @@ public class TourAgentApiClient {
         List<String> stages = new ArrayList<>();
         StringBuilder replyBuilder = new StringBuilder();
         List<TourAgentModels.AgentCard> cards = new ArrayList<>();
-        String sessionId = TourAgentModels.safeText(fallbackSessionId);
-        String intent = "";
-        String model = "";
-        String mode = "cloud_structured";
+        String[] doneMeta = new String[]{TourAgentModels.safeText(fallbackSessionId), "", "", "cloud_structured"};
+        TourAgentModels.SceneEvidence[] evidenceHolder = new TourAgentModels.SceneEvidence[1];
+        TourAgentModels.ActionPrepareResult[] proposalHolder = new TourAgentModels.ActionPrepareResult[1];
 
         String line;
         while ((line = reader.readLine()) != null) {
@@ -1024,52 +1444,98 @@ public class TourAgentApiClient {
                 dataBuf.append(line.substring(5).trim());
             } else if (line.isEmpty()) {
                 if (dataBuf.length() > 0) {
-                    JsonObject obj = tryParseObject(dataBuf.toString());
-                    if (obj != null) {
-                        if ("stage".equals(currentEvent)) {
-                            String label = TourAgentModels.optString(obj, "label");
-                            if (!label.isEmpty()) {
-                                stages.add(label);
-                                callback.onStage(label);
-                            }
-                        } else if ("delta".equals(currentEvent)) {
-                            String chunk = obj.has("text") && !obj.get("text").isJsonNull()
-                                    ? obj.get("text").getAsString()
-                                    : "";
-                            if (!chunk.isEmpty()) {
-                                replyBuilder.append(chunk);
-                                callback.onDelta(chunk);
-                            }
-                        } else if ("card".equals(currentEvent)) {
-                            TourAgentModels.AgentCard card = TourAgentModels.AgentCard.fromJson(obj);
-                            if (card != null) {
-                                cards.add(card);
-                                callback.onCard(card);
-                            }
-                        } else if ("done".equals(currentEvent)) {
-                            String sid = TourAgentModels.optString(obj, "session_id");
-                            if (!sid.isEmpty()) sessionId = sid;
-                            intent = TourAgentModels.optString(obj, "intent");
-                            model = TourAgentModels.optString(obj, "model");
-                            String m = TourAgentModels.optString(obj, "mode");
-                            if (!m.isEmpty()) mode = m;
-                        }
-                    }
+                    processSseEvent(
+                            currentEvent,
+                            dataBuf.toString(),
+                            stages,
+                            replyBuilder,
+                            cards,
+                            doneMeta,
+                            evidenceHolder,
+                            proposalHolder,
+                            callback
+                    );
                     dataBuf.setLength(0);
                     currentEvent = "message";
                 }
             }
         }
+        if (dataBuf.length() > 0) {
+            processSseEvent(
+                    currentEvent,
+                    dataBuf.toString(),
+                    stages,
+                    replyBuilder,
+                    cards,
+                    doneMeta,
+                    evidenceHolder,
+                    proposalHolder,
+                    callback
+            );
+        }
 
         callback.onComplete(new TourAgentModels.AgentTurnResult(
-                sessionId,
-                intent,
+                doneMeta[0],
+                doneMeta[1],
                 stages,
                 replyBuilder.toString().trim(),
                 cards,
-                model,
-                mode
+                doneMeta[2],
+                doneMeta[3],
+                evidenceHolder[0],
+                proposalHolder[0]
         ));
+    }
+
+    private void processSseEvent(
+            @NonNull String currentEvent,
+            @NonNull String rawData,
+            @NonNull List<String> stages,
+            @NonNull StringBuilder replyBuilder,
+            @NonNull List<TourAgentModels.AgentCard> cards,
+            @NonNull String[] doneMeta,
+            @NonNull TourAgentModels.SceneEvidence[] evidenceHolder,
+            @NonNull TourAgentModels.ActionPrepareResult[] proposalHolder,
+            @NonNull StreamCallback callback
+    ) {
+        JsonObject obj = tryParseObject(rawData);
+        if (obj == null) return;
+        if ("stage".equals(currentEvent)) {
+            String label = TourAgentModels.optString(obj, "label");
+            if (!label.isEmpty()) {
+                stages.add(label);
+                callback.onStage(label);
+            }
+        } else if ("delta".equals(currentEvent)) {
+            String chunk = obj.has("text") && !obj.get("text").isJsonNull()
+                    ? obj.get("text").getAsString()
+                    : "";
+            if (!chunk.isEmpty()) {
+                replyBuilder.append(chunk);
+                callback.onDelta(chunk);
+            }
+        } else if ("card".equals(currentEvent)) {
+            TourAgentModels.AgentCard card = TourAgentModels.AgentCard.fromJson(obj);
+            if (card != null) {
+                cards.add(card);
+                callback.onCard(card);
+            }
+        } else if ("done".equals(currentEvent)) {
+            String sid = TourAgentModels.optString(obj, "session_id");
+            if (!sid.isEmpty()) doneMeta[0] = sid;
+            doneMeta[1] = TourAgentModels.optString(obj, "intent");
+            doneMeta[2] = TourAgentModels.optString(obj, "model");
+            String m = TourAgentModels.optString(obj, "mode");
+            if (!m.isEmpty()) doneMeta[3] = m;
+            if (obj.has("scene_evidence") && obj.get("scene_evidence").isJsonObject()) {
+                evidenceHolder[0] = TourAgentModels.SceneEvidence.fromJson(obj.getAsJsonObject("scene_evidence"));
+            }
+            if (obj.has("action_proposal") && obj.get("action_proposal").isJsonObject()) {
+                proposalHolder[0] = TourAgentModels.ActionPrepareResult.fromJson(obj.getAsJsonObject("action_proposal"));
+            } else if (obj.has("proposal") && obj.get("proposal").isJsonObject()) {
+                proposalHolder[0] = TourAgentModels.ActionPrepareResult.fromJson(obj.getAsJsonObject("proposal"));
+            }
+        }
     }
 
     private void parseJsonEnvelope(@NonNull String raw, @NonNull StreamCallback callback) throws IOException {
@@ -1333,7 +1799,7 @@ public class TourAgentApiClient {
                 reply,
                 cards,
                 "pilgrimage-local-assist",
-                "local_assist"
+                "local_fallback"
         ));
     }
 
@@ -1502,7 +1968,41 @@ public class TourAgentApiClient {
         if (!ctx.animeName.isEmpty() || !ctx.locationName.isEmpty()) {
             return "已同步当前地点「" + ctx.buildContextLabel() + "」。你可以继续让我查周边步行可达的同作机位、把这里整理进待出行计划，或给你一份拍摄光线建议。";
         }
-        return "你好，我是你的巡礼领航助手。你可以问我周边同作机位、让我按顺路顺序编排半日/一日行程，或帮你总结已打卡的巡礼手帐。";
+        if (isShortGreetingOrEmpty(message)) {
+            return "你好，我是你的巡礼领航助手。你可以问我周边同作机位、让我按顺路顺序编排半日/一日行程，或帮你总结已打卡的巡礼手帐。";
+        }
+        String snippet = buildQuestionSnippet(message);
+        return "当前巡礼云端对话服务尚未部署上线，离线兜底模式暂无法直接检索「" + snippet + "」相关的全网动漫与取景资料。\n\n"
+                + "你可以立即这样继续：\n"
+                + "1. 点击底部「模型与识图」，开启「高级自配直连模型」并配置密钥，即可马上进行自由问答；\n"
+                + "2. 回到首页拍摄或选取该地点的照片，使用拍照识图与圣地候选匹配；\n"
+                + "3. 直接在左侧栏使用草稿、顺路排程或手帐梳理功能。";
+    }
+
+    private static boolean isShortGreetingOrEmpty(@Nullable String message) {
+        String trimmed = TourAgentModels.safeText(message);
+        if (trimmed.isEmpty()) return true;
+        String normalized = trimmed
+                .replaceAll("[\\s!！?？~～,.，。、]+", "")
+                .toLowerCase(Locale.US);
+        return normalized.isEmpty()
+                || "你好".equals(normalized)
+                || "您好".equals(normalized)
+                || "嗨".equals(normalized)
+                || "哈喽".equals(normalized)
+                || "在吗".equals(normalized)
+                || "在么".equals(normalized)
+                || "在不在".equals(normalized)
+                || "hi".equals(normalized)
+                || "hello".equals(normalized)
+                || "hey".equals(normalized);
+    }
+
+    @NonNull
+    private static String buildQuestionSnippet(@Nullable String message) {
+        String compact = TourAgentModels.safeText(message).replaceAll("\\s+", " ");
+        if (compact.length() <= 36) return compact;
+        return compact.substring(0, 35) + "…";
     }
 
     static int haversineMeters(double lat1, double lng1, double lat2, double lng2) {
@@ -1514,11 +2014,185 @@ public class TourAgentApiClient {
         return (int) Math.round(6_371_000.0 * 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a)));
     }
 
+    @FunctionalInterface
+    private interface JsonObjectParser<T> {
+        @NonNull
+        T parse(@NonNull JsonObject data, @NonNull String envelopeMessage) throws Exception;
+    }
+
+    @FunctionalInterface
+    private interface JsonElementParser<T> {
+        @NonNull
+        T parse(@Nullable JsonElement data, @NonNull String envelopeMessage) throws Exception;
+    }
+
+    @NonNull
+    private JsonObject buildChatPayload(
+            @Nullable String sessionId,
+            @NonNull String message,
+            @Nullable String intent,
+            @NonNull List<TourAgentModels.AgentChatMessage> history,
+            @NonNull TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable String compressedSummary,
+            @Nullable AppAgentBridge.LiveAppTelemetry liveTelemetry,
+            @Nullable String appUserId
+    ) {
+        JsonObject payload = new JsonObject();
+        if (sessionId != null && !sessionId.trim().isEmpty()) {
+            payload.addProperty("session_id", sessionId.trim());
+        }
+        payload.addProperty("message", message);
+        if (intent != null && !intent.trim().isEmpty()) {
+            payload.addProperty("intent", intent.trim());
+        }
+        if (appUserId != null && !appUserId.trim().isEmpty()) {
+            payload.addProperty("app_user_id", appUserId.trim());
+        }
+        if (compressedSummary != null && !compressedSummary.trim().isEmpty()) {
+            payload.addProperty("compressed_summary", compressedSummary.trim());
+        }
+        JsonArray historyArr = new JsonArray();
+        int start = Math.max(0, history.size() - 8);
+        for (int i = start; i < history.size(); i++) {
+            TourAgentModels.AgentChatMessage turn = history.get(i);
+            if (turn.text.isEmpty()) continue;
+            JsonObject h = new JsonObject();
+            h.addProperty("role", turn.fromUser ? "user" : "assistant");
+            h.addProperty("content", turn.text);
+            historyArr.add(h);
+        }
+        payload.add("history", historyArr);
+        JsonObject ctxObj = contextSnapshot.toJsonObject();
+        if (liveTelemetry != null) {
+            ctxObj.add("app_telemetry", liveTelemetry.toSafeJsonObject());
+        }
+        payload.add("context", ctxObj);
+        return payload;
+    }
+
+    private void applyAuthHeader(@NonNull Request.Builder builder, @Nullable String authCred) {
+        if (authCred != null && !authCred.trim().isEmpty()) {
+            builder.header("Authorization", "Bearer " + authCred.trim());
+        }
+    }
+
+    @NonNull
+    private Request buildJsonPost(@NonNull HttpUrl url, @NonNull JsonObject payload, @Nullable String authCred) {
+        Request.Builder builder = new Request.Builder()
+                .url(url)
+                .header("User-Agent", APP_USER_AGENT)
+                .header("Accept", "application/json")
+                .post(RequestBody.create(gson.toJson(payload), JSON));
+        applyAuthHeader(builder, authCred);
+        return builder.build();
+    }
+
+    private <T> void enqueueJsonObjectCall(
+            @NonNull Request request,
+            @NonNull ApiCallback<T> callback,
+            @NonNull JsonObjectParser<T> parser
+    ) {
+        enqueueRawEnvelopeCall(request, callback, (dataElement, envelopeMessage) -> {
+            if (dataElement == null || !dataElement.isJsonObject()) {
+                throw new IOException("服务返回数据格式异常");
+            }
+            return parser.parse(dataElement.getAsJsonObject(), envelopeMessage);
+        });
+    }
+
+    private <T> void enqueueRawEnvelopeCall(
+            @NonNull Request request,
+            @NonNull ApiCallback<T> callback,
+            @NonNull JsonElementParser<T> parser
+    ) {
+        httpClient.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(@NonNull Call call, @NonNull IOException e) {
+                if (call.isCanceled()) return;
+                callback.onFailure(new IOException("网络暂时不稳定，请稍后重试", e));
+            }
+
+            @Override
+            public void onResponse(@NonNull Call call, @NonNull Response response) {
+                try (Response res = response) {
+                    int code = res.code();
+                    String raw = res.body() == null ? "" : res.body().string();
+                    if (!res.isSuccessful()) {
+                        callback.onFailure(buildSitesApiException(code, raw));
+                        return;
+                    }
+                    JsonObject root = tryParseObject(raw);
+                    if (root == null) {
+                        callback.onFailure(new IOException("服务返回格式异常"));
+                        return;
+                    }
+                    if (root.has("success") && !root.get("success").getAsBoolean()) {
+                        callback.onFailure(buildSitesApiException(code, raw));
+                        return;
+                    }
+                    JsonElement dataEl = root.has("data") ? root.get("data") : root;
+                    String envelopeMessage = TourAgentModels.optString(root, "message");
+                    callback.onSuccess(parser.parse(dataEl, envelopeMessage));
+                } catch (Exception error) {
+                    callback.onFailure(error);
+                }
+            }
+        });
+    }
+
     @Nullable
     private HttpUrl buildEndpoint(@NonNull String pathSegments) {
         HttpUrl parsed = HttpUrl.parse(baseUrl);
         if (parsed == null) return null;
         return parsed.newBuilder().addPathSegments(pathSegments).build();
+    }
+
+    @Nullable
+    private HttpUrl buildEndpointWithSegment(@NonNull String prefixSegments, @NonNull String segment) {
+        HttpUrl parsed = HttpUrl.parse(baseUrl);
+        if (parsed == null) return null;
+        return parsed.newBuilder()
+                .addPathSegments(prefixSegments)
+                .addPathSegment(segment)
+                .build();
+    }
+
+    @Nullable
+    private HttpUrl buildConfirmEndpoint(@NonNull String proposalId) {
+        HttpUrl parsed = HttpUrl.parse(baseUrl);
+        if (parsed == null) return null;
+        return parsed.newBuilder()
+                .addPathSegments("api/app/agent/actions")
+                .addPathSegment(proposalId)
+                .addPathSegment("confirm")
+                .build();
+    }
+
+    private static boolean isDomainNotFoundError(@Nullable String raw) {
+        JsonObject obj = tryParseObject(raw);
+        if (obj == null) return false;
+        String msg = TourAgentModels.optString(obj, "message");
+        if (msg.isEmpty() || "接口不存在".equals(msg)) return false;
+        String lower = msg.toLowerCase(Locale.US);
+        return !("not found".equals(lower) || "route not found".equals(lower) || lower.startsWith("cannot post"));
+    }
+
+    @NonNull
+    private static SitesApiException buildSitesApiException(int statusCode, @Nullable String raw) {
+        String message = extractErrorMessage(raw, statusCode);
+        String errorCode = "";
+        JsonObject obj = tryParseObject(raw);
+        if (obj != null) {
+            errorCode = TourAgentModels.firstNonEmpty(
+                    TourAgentModels.optString(obj, "error_code"),
+                    TourAgentModels.optString(obj, "error"),
+                    TourAgentModels.optString(obj, "code")
+            );
+        }
+        if (errorCode.isEmpty() && statusCode > 0) {
+            errorCode = String.valueOf(statusCode);
+        }
+        return new SitesApiException(statusCode, message, errorCode, raw);
     }
 
     @Nullable
@@ -1540,6 +2214,8 @@ public class TourAgentApiClient {
             if (!msg.isEmpty()) return msg;
         }
         if (statusCode == 401) return "请先登录账号后再继续操作";
+        if (statusCode == 404) return "资源不存在或无权访问";
+        if (statusCode == 409) return "内容已变化，请刷新后重试";
         if (statusCode == 429) return "提问频率稍快，请稍等片刻再试";
         return "巡礼助手暂时繁忙（" + statusCode + "），请稍后重试";
     }

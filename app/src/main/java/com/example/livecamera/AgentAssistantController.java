@@ -62,6 +62,56 @@ public final class AgentAssistantController {
         }
     }
 
+    private static final class ProposalRuntimeState {
+        @NonNull String proposalId;
+        @NonNull String proposalHash;
+        @NonNull String actionType;
+        int targetPlanId;
+        @NonNull String targetPlanTitle;
+        int skippedCount;
+        boolean serverPrepared;
+        @NonNull List<TourAgentModels.AgentStopItem> items;
+        @NonNull List<TourAgentModels.OrderedStopRef> previousOrder;
+        @NonNull List<TourAgentModels.OrderedStopRef> proposedOrder;
+
+        ProposalRuntimeState(@NonNull TourAgentModels.AgentCard card) {
+            this.proposalId = card.proposalId;
+            this.proposalHash = card.proposalHash;
+            this.actionType = card.actionType;
+            this.targetPlanId = card.targetPlanId;
+            this.targetPlanTitle = card.targetPlanTitle;
+            this.skippedCount = card.skippedCount;
+            this.items = new ArrayList<>(card.items);
+            this.previousOrder = new ArrayList<>(card.previousOrder);
+            this.proposedOrder = new ArrayList<>(card.proposedOrder);
+            boolean isLocalPlaceholder = card.id.startsWith("local_")
+                    || card.id.startsWith("tool_")
+                    || card.id.startsWith("prop_card_");
+            this.serverPrepared = !isLocalPlaceholder
+                    && !card.proposalId.isEmpty()
+                    && !card.proposalHash.isEmpty();
+        }
+
+        void applyPrepared(@NonNull TourAgentModels.ActionPrepareResult prep) {
+            this.proposalId = prep.proposalId;
+            this.proposalHash = prep.proposalHash;
+            if (!prep.actionType.isEmpty()) {
+                this.actionType = prep.actionType;
+            }
+            this.targetPlanId = prep.targetPlanId;
+            if (!prep.targetPlanName.isEmpty()) {
+                this.targetPlanTitle = prep.targetPlanName;
+            }
+            this.skippedCount = prep.skippedCount;
+            if (!prep.items.isEmpty()) {
+                this.items = new ArrayList<>(prep.items);
+            }
+            this.previousOrder = new ArrayList<>(prep.previousOrder);
+            this.proposedOrder = new ArrayList<>(prep.proposedOrder);
+            this.serverPrepared = !prep.proposalId.isEmpty() && !prep.proposalHash.isEmpty();
+        }
+    }
+
     private final AppCompatActivity activity;
     private final View rootView;
     private final HostCallbacks hostCallbacks;
@@ -79,6 +129,7 @@ public final class AgentAssistantController {
     private boolean spotConfirmed;
     @NonNull private String anchorLocationKey;
     @Nullable private PilgrimAssistantStore.WorkRouteDraft latestReceivedRouteDraft;
+    @Nullable private TourAgentModels.ActionPrepareResult latestSavedProposal;
     @Nullable private AppAgentBridge.LiveAppTelemetry liveTelemetry;
     private String compressedSummary = "";
     private int foldedTurnCount = 0;
@@ -129,6 +180,7 @@ public final class AgentAssistantController {
 
     @Nullable private ObjectAnimator sparkleAnimator;
     @Nullable private TextView streamingReplyView;
+    @Nullable private TextView streamingBadgeView;
     @Nullable private TextView streamingReasoningView;
     @Nullable private View streamingReasoningBox;
 
@@ -206,6 +258,16 @@ public final class AgentAssistantController {
         return currentContext;
     }
 
+    @Nullable
+    public TourAgentModels.SceneEvidence getLatestSceneEvidence() {
+        return currentContext.sceneEvidence;
+    }
+
+    @Nullable
+    public TourAgentModels.ActionPrepareResult getLatestSavedProposal() {
+        return latestSavedProposal;
+    }
+
     public void setOnSidebarStateChanged(@Nullable Runnable listener) {
         this.onSidebarStateChanged = listener;
     }
@@ -253,7 +315,7 @@ public final class AgentAssistantController {
             UiMotionHelper.attachSpringPress(tvPilgrimVisionFallbackBadge);
             tvPilgrimVisionFallbackBadge.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
-                String reason = currentContext.visionFallbackReason.trim();
+                String reason = PilgrimAssistantStore.scrubTechnicalJargon(currentContext.visionFallbackReason.trim());
                 String note = reason.isEmpty()
                         ? "主识图通道繁忙，本次已自动切换至备用识图模型"
                         : "本次已切换备用识图模型（" + reason + "）";
@@ -444,7 +506,7 @@ public final class AgentAssistantController {
 
     public void refreshModelControls() {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        AgentModelSettings.ResolvedEndpoint endpoint = modelSettings.resolveActiveEndpoint();
+        AgentModelSettings.ResolvedEndpoint directEp = modelSettings.resolveEffectiveDirectEndpoint();
         int stepIdx = modelSettings.getReasoningEffortIndex();
         boolean fast = modelSettings.isUltraFastEnabled();
         String effortLabel = AgentModelSettings.effortLabelForIndex(stepIdx);
@@ -452,9 +514,13 @@ public final class AgentAssistantController {
         int tierAccent = AgentModelSettings.effortAccentColorForIndex(stepIdx);
 
         if (btnModelEffort != null) {
-            String shortModel = endpoint.displayLabel;
-            if (shortModel.length() > 14) shortModel = shortModel.substring(0, 13) + "…";
-            btnModelEffort.setText((fast ? "⚡ " : "") + shortModel + " · " + effortLabel);
+            if (directEp == null) {
+                btnModelEffort.setText((fast ? "⚡ " : "") + "巡礼服务端 · " + effortLabel);
+            } else {
+                String shortModel = directEp.displayLabel;
+                if (shortModel.length() > 14) shortModel = shortModel.substring(0, 13) + "…";
+                btnModelEffort.setText((fast ? "⚡ " : "") + shortModel + " · " + effortLabel);
+            }
             btnModelEffort.setTextColor(stepIdx >= 4 || fast ? tierAccent : palette.textPrimary);
             btnModelEffort.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
             btnModelEffort.setStrokeColor(ColorStateList.valueOf(stepIdx >= 4 || fast ? tierAccent : palette.stroke));
@@ -479,7 +545,9 @@ public final class AgentAssistantController {
             tvEffortPopoverLevel.setTextColor(tierAccent);
         }
         if (btnEffortPopoverModel != null) {
-            btnEffortPopoverModel.setText(endpoint.displayLabel + " ›");
+            btnEffortPopoverModel.setText(directEp == null
+                    ? "巡礼服务端（默认） ›"
+                    : (directEp.displayLabel + " ›"));
             btnEffortPopoverModel.setTextColor(palette.textSecondary);
         }
         if (tvEffortPopoverDesc != null) {
@@ -685,6 +753,17 @@ public final class AgentAssistantController {
         hideReasoningPopover();
         hideContextPopover();
 
+        // Keep context.spot_confirmed & point_id strictly synchronized for ask_scene / explain_detail
+        currentContext = currentContext.withSpotConfirmed(
+                spotConfirmed,
+                spotConfirmed ? currentContext.pointId : ""
+        );
+        final String resolvedIntent = PilgrimAssistantStore.resolveOutboundChatIntent(
+                explicitIntent,
+                clean,
+                currentContext
+        );
+
         TourAgentModels.AgentChatMessage userMsg = new TourAgentModels.AgentChatMessage(true, clean, null, "");
         messages.add(userMsg);
         appendUserBubble(clean);
@@ -698,6 +777,7 @@ public final class AgentAssistantController {
         String thinkingModelLabel = directEndpoint != null ? directEndpoint.displayLabel : "巡礼服务端";
         startThinkingIndicator("正在由 " + thinkingModelLabel + " 联动 APP 思考并整理建议…");
         streamingReplyView = null;
+        streamingBadgeView = null;
         streamingReasoningView = null;
         streamingReasoningBox = null;
         scrollToBottom();
@@ -708,7 +788,7 @@ public final class AgentAssistantController {
         apiClient.sendMessageWithEndpoint(
                 sessionId,
                 clean,
-                explicitIntent,
+                resolvedIntent,
                 messages,
                 currentContext,
                 compressedSummary,
@@ -794,26 +874,60 @@ public final class AgentAssistantController {
                                 }
                                 sessionId = result.sessionId;
                             }
+                            boolean isOfflineFallbackMode = "local_fallback".equals(result.mode)
+                                    || "local_structured".equals(result.mode)
+                                    || "local_assist".equals(result.mode);
+                            String effectiveBadgeLabel = isOfflineFallbackMode
+                                    ? "离线兜底"
+                                    : (thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel());
                             String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
                             if (!finalReply.isEmpty()) {
                                 if (streamingReplyView == null) {
-                                    streamingReplyView = appendAssistantBubbleShell(
-                                            thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
-                                    );
+                                    streamingReplyView = appendAssistantBubbleShell(effectiveBadgeLabel);
+                                } else if (isOfflineFallbackMode && streamingBadgeView != null) {
+                                    streamingBadgeView.setText("离线兜底");
                                 }
                                 streamingReplyView.setText(finalReply);
+                            } else if (isOfflineFallbackMode && streamingBadgeView != null) {
+                                streamingBadgeView.setText("离线兜底");
                             }
                             if (streamingReasoningView != null && streamedReasoning.length() > 0) {
                                 streamingReasoningView.setMaxLines(3);
                             }
-                            List<TourAgentModels.AgentCard> cardsToShow = !result.cards.isEmpty()
-                                    ? result.cards
-                                    : receivedCards;
+
+                            // Store & surface SceneEvidence when returned by chat JSON or stream done
+                            if (result.sceneEvidence != null) {
+                                currentContext = currentContext.withSceneEvidence(result.sceneEvidence);
+                                appendSceneEvidenceToFeed(result.sceneEvidence);
+                                refreshPilgrimV01Strip();
+                            }
+
+                            List<TourAgentModels.AgentCard> cardsToShow = new ArrayList<>(
+                                    !result.cards.isEmpty() ? result.cards : receivedCards
+                            );
+
+                            // Store & surface server-saved proposal card when returned by chat
+                            if (result.savedProposal != null) {
+                                latestSavedProposal = result.savedProposal;
+                                boolean alreadyIncluded = false;
+                                for (TourAgentModels.AgentCard c : cardsToShow) {
+                                    if (c != null && !result.savedProposal.proposalId.isEmpty()
+                                            && result.savedProposal.proposalId.equals(c.proposalId)) {
+                                        alreadyIncluded = true;
+                                        break;
+                                    }
+                                }
+                                if (!alreadyIncluded) {
+                                    cardsToShow.add(result.savedProposal.toAgentCard());
+                                }
+                            }
+
                             for (TourAgentModels.AgentCard card : cardsToShow) {
                                 appendStructuredCard(card);
                             }
                             messages.add(new TourAgentModels.AgentChatMessage(false, finalReply, cardsToShow, result.mode));
                             streamingReplyView = null;
+                            streamingBadgeView = null;
                             streamingReasoningView = null;
                             streamingReasoningBox = null;
                             persistCurrentSessionIfNonEmpty();
@@ -831,8 +945,10 @@ public final class AgentAssistantController {
                             stopThinkingIndicator();
                             updateSendButtonState();
                             TextView errView = appendAssistantBubbleShell("提示");
-                            errView.setText(error.getMessage() == null ? "巡礼助手暂时无法响应，请稍后重试。" : error.getMessage());
+                            errView.setText(PilgrimAssistantStore.formatFriendlySitesError(
+                                    error, "巡礼助手暂时无法响应，请稍后重试。"));
                             streamingReplyView = null;
+                            streamingBadgeView = null;
                             streamingReasoningView = null;
                             streamingReasoningBox = null;
                             refreshContextMeter();
@@ -841,6 +957,19 @@ public final class AgentAssistantController {
                     }
                 }
         );
+    }
+
+    private void appendSceneEvidenceToFeed(@NonNull TourAgentModels.SceneEvidence evidence) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        View evidenceCard = PilgrimV01Sheets.createSceneEvidenceBlockView(
+                activity,
+                palette,
+                evidence,
+                currentContext,
+                spotConfirmed
+        );
+        layoutFeed.addView(evidenceCard);
+        UiMotionHelper.staggerFadeSlideIn(25L, evidenceCard);
     }
 
     private void appendUserBubble(@NonNull String text) {
@@ -918,10 +1047,10 @@ public final class AgentAssistantController {
         badgeBg.setColor(palette.softPrimaryBg);
         tvBadge.setBackground(badgeBg);
         head.addView(tvBadge);
+        streamingBadgeView = tvBadge;
 
         inner.addView(head);
 
-        // Collapsible Live Reasoning Block (shown only when model streams reasoning_content)
         LinearLayout reasoningBox = new LinearLayout(activity);
         reasoningBox.setOrientation(LinearLayout.VERTICAL);
         reasoningBox.setPadding(dp(11), dp(8), dp(11), dp(8));
@@ -992,7 +1121,8 @@ public final class AgentAssistantController {
                 autoSaveRouteDraftCard(card);
             }
             appendRouteDraftCard(card);
-        } else if ("action_proposal".equals(card.type) && !card.items.isEmpty()) {
+        } else if ("action_proposal".equals(card.type)
+                && (!card.items.isEmpty() || !card.proposedOrder.isEmpty())) {
             activeProposals.add(card);
             appendActionProposalCard(card);
         }
@@ -1003,11 +1133,15 @@ public final class AgentAssistantController {
         String draftWorkName = resolveWorkNameForDraftCard(card);
         String depMode = PilgrimAssistantStore.DEPARTURE_CONFIRMED_SPOT;
         int remMinutes = 180;
+        String cloudId = "";
+        int cloudRev = 0;
         String targetKey = PilgrimAssistantStore.draftKeyForWork(draftWorkName);
         for (PilgrimAssistantStore.WorkRouteDraft existing : pilgrimStore.loadDrafts(appUserId)) {
             if (existing.draftKey.equals(targetKey) || existing.workName.equalsIgnoreCase(draftWorkName)) {
                 depMode = existing.departureMode;
                 remMinutes = existing.remainingMinutes;
+                cloudId = existing.cloudId;
+                cloudRev = existing.cloudRevision;
                 break;
             }
         }
@@ -1017,7 +1151,7 @@ public final class AgentAssistantController {
                 depMode,
                 remMinutes,
                 card.stops
-        );
+        ).withCloudSync(cloudId, cloudRev, null);
         pilgrimStore.saveDraft(appUserId, autoDraft);
         latestReceivedRouteDraft = autoDraft;
         refreshPilgrimV01Strip();
@@ -1081,19 +1215,24 @@ public final class AgentAssistantController {
         boolean hasUnappliedMem = existingMem != null
                 && !existingMem.correctedWork.isEmpty()
                 && !existingMem.correctedWork.equalsIgnoreCase(currentContext.animeName);
+        int candidateTotal = !currentContext.verifiedWorkCandidates.isEmpty()
+                ? currentContext.verifiedWorkCandidates.size()
+                : currentContext.workCandidates.size();
         String workBadge;
         if (hasUnappliedMem) {
             workBadge = "待核对";
         } else if (!currentContext.animeName.isEmpty()) {
             workBadge = currentContext.animeName;
-        } else if (!currentContext.workCandidates.isEmpty()) {
-            workBadge = currentContext.workCandidates.size() + " 项候选";
+        } else if (candidateTotal > 0) {
+            workBadge = candidateTotal + " 项候选";
         } else {
             workBadge = "";
         }
 
         String guideBadge;
-        if (spotConfirmed && !currentContext.animeName.isEmpty()) {
+        if (currentContext.sceneEvidence != null && currentContext.sceneEvidence.isSceneVerified()) {
+            guideBadge = "已核实分镜";
+        } else if (spotConfirmed && !currentContext.animeName.isEmpty()) {
             guideBadge = "已解锁";
         } else if (!currentContext.animeName.isEmpty() || !currentContext.locationName.isEmpty()) {
             guideBadge = "无剧透";
@@ -1187,58 +1326,252 @@ public final class AgentAssistantController {
                 currentContext,
                 candidates,
                 existingMem,
-                (workName, subjectId, spotName, confirmed, saveLongTermMemory) -> {
-                    String prevWork = currentContext.animeName;
-                    String prevSpot = currentContext.locationName;
-                    boolean prevConfirmed = spotConfirmed;
-                    String memoryLocationKey = !currentContext.locationName.isEmpty()
-                            ? currentContext.locationName
-                            : (!anchorLocationKey.isEmpty() ? anchorLocationKey : spotName);
-
-                    spotConfirmed = confirmed;
-                    currentContext = currentContext.withWorkAndSpot(workName, subjectId, spotName, confirmed);
-                    if (anchorLocationKey.isEmpty() && !spotName.isEmpty()) {
-                        anchorLocationKey = spotName;
-                    }
-                    if (saveLongTermMemory) {
-                        String keyToSave = memoryLocationKey.isEmpty() ? spotName : memoryLocationKey;
-                        pilgrimStore.saveLongTermCorrection(appUserId, keyToSave, workName, spotName);
+                new PilgrimV01Sheets.WorkSelectionCallback() {
+                    @Override
+                    public void onSelectionApplied(
+                            @NonNull String workName,
+                            int subjectId,
+                            @NonNull String spotName,
+                            boolean confirmed,
+                            boolean saveLongTermMemory
+                    ) {
+                        onSelectionApplied(workName, subjectId, spotName, "", confirmed, saveLongTermMemory);
                     }
 
-                    refreshContextPill();
-                    refreshPilgrimV01Strip();
-                    refreshContextMeter();
-
-                    boolean changed = !workName.equalsIgnoreCase(prevWork)
-                            || !spotName.equalsIgnoreCase(prevSpot)
-                            || confirmed != prevConfirmed;
-                    if (changed) {
-                        if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
-                            cardWelcome.setVisibility(View.GONE);
-                        }
-                        PilgrimAssistantStore.GuidePresentation guide = PilgrimAssistantStore.buildGuidePresentation(
-                                currentContext,
-                                spotConfirmed,
-                                resolveVerifiedEpisodeCitation()
+                    @Override
+                    public void onSelectionApplied(
+                            @NonNull String workName,
+                            int subjectId,
+                            @NonNull String spotName,
+                            @NonNull String pointId,
+                            boolean confirmed,
+                            boolean saveLongTermMemory
+                    ) {
+                        applyWorkAndSpotCorrection(
+                                appUserId,
+                                workName,
+                                subjectId,
+                                spotName,
+                                pointId,
+                                confirmed,
+                                saveLongTermMemory
                         );
-                        appendLocalAssistantBubble("无剧透导览", guide.briefSpoilerFree);
-                        refreshContextMeter();
-                        scrollToBottom();
                     }
-                    persistCurrentSessionIfNonEmpty();
                 }
         );
+    }
+
+    private void applyWorkAndSpotCorrection(
+            @NonNull String appUserId,
+            @NonNull String workName,
+            int subjectId,
+            @NonNull String spotName,
+            @NonNull String pointId,
+            boolean confirmed,
+            boolean saveLongTermMemory
+    ) {
+        String prevWork = currentContext.animeName;
+        String prevSpot = currentContext.locationName;
+        boolean prevConfirmed = spotConfirmed;
+        String memoryLocationKey = !currentContext.locationName.isEmpty()
+                ? currentContext.locationName
+                : (!anchorLocationKey.isEmpty() ? anchorLocationKey : spotName);
+
+        boolean canRememberWithFingerprint = PilgrimAssistantStore.canRememberCorrection(
+                saveLongTermMemory,
+                currentContext.imageFingerprint
+        );
+        String effectivePointId = confirmed ? pointId : "";
+
+        // 1. Apply local context update immediately
+        spotConfirmed = confirmed;
+        currentContext = currentContext.withCorrection(
+                workName,
+                subjectId,
+                spotName,
+                effectivePointId,
+                confirmed,
+                null
+        );
+        if (anchorLocationKey.isEmpty() && !spotName.isEmpty()) {
+            anchorLocationKey = spotName;
+        }
+        if (canRememberWithFingerprint) {
+            String keyToSave = memoryLocationKey.isEmpty() ? spotName : memoryLocationKey;
+            pilgrimStore.saveLongTermCorrection(appUserId, keyToSave, workName, spotName);
+        }
+
+        refreshContextPill();
+        refreshPilgrimV01Strip();
+        refreshContextMeter();
+
+        if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
+            cardWelcome.setVisibility(View.GONE);
+        }
+
+        // 2. When logged in, submit to /api/app/agent/corrections with fingerprint-gated remember
+        if (authSession.isLoggedIn()) {
+            String authCred = authSession.getToken();
+            startThinkingIndicator("正在同步作品与机位纠正并刷新解说…");
+            apiClient.submitCorrection(
+                    authCred,
+                    workName,
+                    subjectId,
+                    confirmed ? spotName : "",
+                    effectivePointId,
+                    canRememberWithFingerprint,
+                    canRememberWithFingerprint ? currentContext.imageFingerprint : null,
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.CorrectionResult>() {
+                        @Override
+                        public void onSuccess(@NonNull TourAgentModels.CorrectionResult res) {
+                            mainHandler.post(() -> {
+                                if (destroyed) return;
+                                stopThinkingIndicator();
+                                String syncedWork = res.confirmedWork.isEmpty() ? workName : res.confirmedWork;
+                                int syncedSubject = res.subjectId > 0 ? res.subjectId : subjectId;
+                                String syncedSpot = res.confirmedSpot.isEmpty() ? spotName : res.confirmedSpot;
+                                String syncedPointId = res.confirmedPointId.isEmpty() ? effectivePointId : res.confirmedPointId;
+                                spotConfirmed = !syncedSpot.isEmpty() || confirmed;
+                                currentContext = currentContext.withCorrection(
+                                        syncedWork,
+                                        syncedSubject,
+                                        syncedSpot,
+                                        syncedPointId,
+                                        spotConfirmed,
+                                        res.sceneEvidence
+                                );
+                                if (!res.sessionId.isEmpty()) {
+                                    sessionId = res.sessionId;
+                                }
+                                refreshContextPill();
+                                refreshPilgrimV01Strip();
+                                refreshContextMeter();
+
+                                String body = PilgrimAssistantStore.scrubTechnicalJargon(res.reply);
+                                if (body.isEmpty()) {
+                                    body = PilgrimAssistantStore.buildGuidePresentation(
+                                            currentContext,
+                                            spotConfirmed,
+                                            resolveVerifiedEpisodeCitation()
+                                    ).briefSpoilerFree;
+                                }
+                                String badge = res.remembered ? "已记住同图纠正" : "已同步纠正";
+                                View prevBox = streamingReasoningBox;
+                                TextView prevReason = streamingReasoningView;
+                                TextView tv = appendAssistantBubbleShell(badge);
+                                tv.setText(body);
+                                streamingReasoningBox = prevBox;
+                                streamingReasoningView = prevReason;
+
+                                if (res.sceneEvidence != null) {
+                                    appendSceneEvidenceToFeed(res.sceneEvidence);
+                                }
+
+                                List<TourAgentModels.AgentCard> cardsToRender = new ArrayList<>(res.cards);
+                                if (cardsToRender.isEmpty() && !res.stops.isEmpty()) {
+                                    cardsToRender.add(new TourAgentModels.AgentCard(
+                                            "spot_list",
+                                            "corr_spots_" + System.currentTimeMillis(),
+                                            "",
+                                            "",
+                                            "",
+                                            syncedWork.isEmpty() ? "刷新后的推荐机位" : "《" + syncedWork + "》关联巡礼机位",
+                                            "已根据你的纠正更新周边取景机位",
+                                            "draft",
+                                            0,
+                                            "",
+                                            false,
+                                            "",
+                                            "",
+                                            res.stops,
+                                            null,
+                                            null,
+                                            "",
+                                            ""
+                                    ));
+                                }
+                                if (res.refreshedTurn.savedProposal != null) {
+                                    latestSavedProposal = res.refreshedTurn.savedProposal;
+                                    boolean hasProp = false;
+                                    for (TourAgentModels.AgentCard c : cardsToRender) {
+                                        if (c != null && res.refreshedTurn.savedProposal.proposalId.equals(c.proposalId)) {
+                                            hasProp = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!hasProp) {
+                                        cardsToRender.add(res.refreshedTurn.savedProposal.toAgentCard());
+                                    }
+                                }
+                                for (TourAgentModels.AgentCard c : cardsToRender) {
+                                    appendStructuredCard(c);
+                                }
+                                messages.add(new TourAgentModels.AgentChatMessage(false, body, cardsToRender, "pilgrim_v01"));
+                                persistCurrentSessionIfNonEmpty();
+                                notifyPendingCount();
+                                refreshContextMeter();
+                                scrollToBottom();
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            mainHandler.post(() -> {
+                                if (destroyed) return;
+                                stopThinkingIndicator();
+                                PilgrimAssistantStore.GuidePresentation guide = PilgrimAssistantStore.buildGuidePresentation(
+                                        currentContext,
+                                        spotConfirmed,
+                                        resolveVerifiedEpisodeCitation()
+                                );
+                                appendLocalAssistantBubble(
+                                        "本地导览",
+                                        guide.briefSpoilerFree + "\n\n（已在本机应用你的纠正；云端解说暂未连接，当前展示本地导览）"
+                                );
+                                persistCurrentSessionIfNonEmpty();
+                                refreshContextMeter();
+                                scrollToBottom();
+                            });
+                        }
+                    }
+            );
+            return;
+        }
+
+        // Offline / unauthenticated local fallback
+        boolean changed = !workName.equalsIgnoreCase(prevWork)
+                || !spotName.equalsIgnoreCase(prevSpot)
+                || confirmed != prevConfirmed;
+        if (changed) {
+            PilgrimAssistantStore.GuidePresentation guide = PilgrimAssistantStore.buildGuidePresentation(
+                    currentContext,
+                    spotConfirmed,
+                    resolveVerifiedEpisodeCitation()
+            );
+            appendLocalAssistantBubble("无剧透导览", guide.briefSpoilerFree);
+            refreshContextMeter();
+            scrollToBottom();
+        }
+        persistCurrentSessionIfNonEmpty();
     }
 
     public void openLayeredGuideSheet() {
         if (destroyed) return;
         hideReasoningPopover();
         hideContextPopover();
+        String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
+        String appUserId = authSession.getCurrentAppUserId();
+
         PilgrimV01Sheets.showLayeredGuideSheet(
                 activity,
                 currentContext,
                 spotConfirmed,
                 resolveVerifiedEpisodeCitation(),
+                apiClient,
+                authCred,
+                appUserId,
+                sessionId,
+                new ArrayList<>(messages),
                 new PilgrimV01Sheets.GuideActionCallback() {
                     @Override
                     public void onConfirmSpotRequested() {
@@ -1246,11 +1579,13 @@ public final class AgentAssistantController {
                         String resolvedSpot = !currentContext.locationName.isEmpty()
                                 ? currentContext.locationName
                                 : (!currentContext.address.isEmpty() ? currentContext.address : "当前确认机位");
-                        currentContext = currentContext.withWorkAndSpot(
+                        currentContext = currentContext.withCorrection(
                                 currentContext.animeName,
                                 currentContext.subjectId,
                                 resolvedSpot,
-                                true
+                                currentContext.pointId,
+                                true,
+                                currentContext.sceneEvidence
                         );
                         refreshContextPill();
                         refreshPilgrimV01Strip();
@@ -1266,7 +1601,23 @@ public final class AgentAssistantController {
 
                     @Override
                     public void onAskDetailedInChat(@NonNull String prompt) {
-                        sendUserMessage(prompt, "ask_scene");
+                        sendUserMessage(prompt, "explain_detail");
+                    }
+
+                    @Override
+                    public void onDetailedAnalysisLoaded(@NonNull TourAgentModels.AgentTurnResult turnResult) {
+                        if (destroyed) return;
+                        if (!turnResult.sessionId.isEmpty() && sessionId.isEmpty()) {
+                            sessionId = turnResult.sessionId;
+                        }
+                        if (turnResult.sceneEvidence != null) {
+                            currentContext = currentContext.withSceneEvidence(turnResult.sceneEvidence);
+                        }
+                        if (turnResult.savedProposal != null) {
+                            latestSavedProposal = turnResult.savedProposal;
+                        }
+                        refreshPilgrimV01Strip();
+                        persistCurrentSessionIfNonEmpty();
                     }
                 }
         );
@@ -1277,6 +1628,7 @@ public final class AgentAssistantController {
         hideReasoningPopover();
         hideContextPopover();
         final String appUserId = authSession.getCurrentAppUserId();
+        final String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
         final List<PilgrimAssistantStore.WorkRouteDraft> allDrafts = pilgrimStore.loadDrafts(appUserId);
         final PilgrimAssistantStore.WorkRouteDraft currentDraft = resolveCurrentRouteDraft(allDrafts, true);
 
@@ -1286,6 +1638,9 @@ public final class AgentAssistantController {
                 appUserId,
                 currentDraft,
                 allDrafts,
+                currentContext,
+                apiClient,
+                authCred,
                 new PilgrimV01Sheets.RouteDraftCallback() {
                     @Override
                     public void onDraftUpdated(@NonNull PilgrimAssistantStore.WorkRouteDraft updated) {
@@ -1296,8 +1651,108 @@ public final class AgentAssistantController {
 
                     @Override
                     public void onRequestConfirmSaveToPlan(@NonNull PilgrimAssistantStore.WorkRouteDraft draft) {
-                        appendProposalCardFromDraft(draft);
+                        if (authSession.isLoggedIn()) {
+                            openFormalPlanPrepareSheetForDraft(draft);
+                        } else {
+                            appendProposalCardFromDraft(draft);
+                        }
                     }
+
+                    @Override
+                    public void onRequestReorderExistingPlan(int planId, @NonNull String planTitle) {
+                        openExistingPlanReorderSheet(planId, planTitle);
+                    }
+                }
+        );
+    }
+
+    public void openExistingPlanReorderSheet(int planId, @Nullable String planTitle) {
+        if (destroyed) return;
+        String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
+        PilgrimV01Sheets.showPlanReorderPrepareSheet(
+                activity,
+                apiClient,
+                authCred,
+                planId,
+                planTitle,
+                confirmResult -> {
+                    if (destroyed) return;
+                    if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
+                        cardWelcome.setVisibility(View.GONE);
+                    }
+                    String targetName = confirmResult.planName.isEmpty()
+                            ? (planTitle == null || planTitle.isEmpty() ? ("行程 #" + confirmResult.planId) : planTitle)
+                            : confirmResult.planName;
+                    appendLocalAssistantBubble(
+                            "已更新行程顺序",
+                            "已确认更新正式待出行计划「" + targetName + "」的站点顺序。"
+                    );
+                    persistCurrentSessionIfNonEmpty();
+                    refreshContextMeter();
+                    scrollToBottom();
+                    Toast.makeText(activity, confirmResult.message, Toast.LENGTH_SHORT).show();
+                }
+        );
+    }
+
+    private void openFormalPlanPrepareSheetForDraft(@NonNull PilgrimAssistantStore.WorkRouteDraft draft) {
+        String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
+        List<TourAgentModels.AgentStopItem> items = buildProposedStopsFromDraft(draft);
+        String defaultDest = !currentContext.address.isEmpty()
+                ? currentContext.address
+                : (!currentContext.locationName.isEmpty() ? currentContext.locationName : draft.workName);
+        PilgrimV01Sheets.showActionPrepareConfirmSheet(
+                activity,
+                apiClient,
+                authCred,
+                draft,
+                items,
+                currentContext.travelPlanId,
+                currentContext.travelPlanTitle,
+                defaultDest,
+                confirmResult -> {
+                    if (destroyed) return;
+                    if (cardWelcome != null && cardWelcome.getVisibility() == View.VISIBLE) {
+                        cardWelcome.setVisibility(View.GONE);
+                    }
+                    String planTitle = confirmResult.planName.isEmpty()
+                            ? (currentContext.travelPlanTitle.isEmpty() ? draft.title : currentContext.travelPlanTitle)
+                            : confirmResult.planName;
+                    String skipNote = confirmResult.skippedCount > 0
+                            ? "（已自动跳过重复站点 " + confirmResult.skippedCount + " 处）"
+                            : "";
+                    TourAgentModels.AgentCard confirmedCard = new TourAgentModels.AgentCard(
+                            "action_proposal",
+                            "confirmed_" + System.currentTimeMillis(),
+                            confirmResult.proposalId,
+                            "",
+                            "travel_plan_add_stops",
+                            "已写入正式行程 · " + planTitle,
+                            confirmResult.message + skipNote,
+                            "confirmed",
+                            confirmResult.planId,
+                            planTitle,
+                            false,
+                            "已写入行程",
+                            "暂不写入",
+                            null,
+                            null,
+                            items,
+                            "",
+                            ""
+                    );
+                    appendStructuredCard(confirmedCard);
+                    messages.add(new TourAgentModels.AgentChatMessage(
+                            false,
+                            "",
+                            Collections.singletonList(confirmedCard),
+                            "pilgrim_v01_draft"
+                    ));
+                    persistCurrentSessionIfNonEmpty();
+                    notifyPendingCount();
+                    refreshContextMeter();
+                    scrollToBottom();
+                    Toast.makeText(activity, confirmResult.message, Toast.LENGTH_SHORT).show();
                 }
         );
     }
@@ -1342,7 +1797,10 @@ public final class AgentAssistantController {
         );
     }
 
-    private void appendProposalCardFromDraft(@NonNull PilgrimAssistantStore.WorkRouteDraft draft) {
+    @NonNull
+    private List<TourAgentModels.AgentStopItem> buildProposedStopsFromDraft(
+            @NonNull PilgrimAssistantStore.WorkRouteDraft draft
+    ) {
         List<TourAgentModels.AgentStopItem> proposedStops = new ArrayList<>();
         for (TourAgentModels.AgentStopItem stop : draft.activeStops) {
             if (stop == null) continue;
@@ -1360,9 +1818,17 @@ public final class AgentAssistantController {
                     stop.openHoursStatus,
                     stop.openHoursLabel,
                     stop.workName.isEmpty() ? draft.workName : stop.workName,
-                    stop.stayMinutes
+                    stop.stayMinutes,
+                    stop.pointId,
+                    stop.subjectId,
+                    stop.sourceUrl
             ));
         }
+        return proposedStops;
+    }
+
+    private void appendProposalCardFromDraft(@NonNull PilgrimAssistantStore.WorkRouteDraft draft) {
+        List<TourAgentModels.AgentStopItem> proposedStops = buildProposedStopsFromDraft(draft);
         if (proposedStops.isEmpty()) {
             Toast.makeText(activity, "当前路线草稿暂无可写入的站点", Toast.LENGTH_SHORT).show();
             return;
@@ -1379,7 +1845,7 @@ public final class AgentAssistantController {
         boolean requiresLogin = !authSession.isLoggedIn();
         String subtitle = targetPlanId > 0
                 ? "来自「" + draft.workName + "」草稿，点击确认后才会向「" + planTitle + "」写入 " + proposedStops.size() + " 处机位"
-                : "已从「" + draft.workName + "」草稿整理 " + proposedStops.size() + " 处机位，点击确认后可选择目标待出行计划";
+                : "已从「" + draft.workName + "」草稿整理 " + proposedStops.size() + " 处机位，点击确认后可选择或新建待出行计划";
 
         TourAgentModels.AgentCard proposalCard = new TourAgentModels.AgentCard(
                 "action_proposal",
@@ -1450,6 +1916,23 @@ public final class AgentAssistantController {
 
     @NonNull
     private List<PilgrimAssistantStore.WorkCandidate> buildEffectiveWorkCandidates() {
+        if (!currentContext.verifiedWorkCandidates.isEmpty()) {
+            List<PilgrimAssistantStore.WorkCandidate> fromVision = new ArrayList<>();
+            for (TourAgentModels.VisionWorkCandidate vc : currentContext.verifiedWorkCandidates) {
+                if (vc != null) {
+                    fromVision.add(new PilgrimAssistantStore.WorkCandidate(
+                            vc.workName,
+                            vc.subjectId,
+                            vc.spotName,
+                            vc.verifiedSpotEvidence,
+                            vc.evidenceNote,
+                            vc.sourceUrl,
+                            ""
+                    ));
+                }
+            }
+            return fromVision;
+        }
         if (!currentContext.workCandidates.isEmpty()) {
             return currentContext.workCandidates;
         }
@@ -1538,6 +2021,18 @@ public final class AgentAssistantController {
 
     @NonNull
     private String resolveVerifiedEpisodeCitation() {
+        if (currentContext.sceneEvidence != null && currentContext.sceneEvidence.isSceneVerified()) {
+            StringBuilder sb = new StringBuilder();
+            if (!currentContext.sceneEvidence.episode.isEmpty()) {
+                sb.append(currentContext.sceneEvidence.episode);
+            }
+            String ts = currentContext.sceneEvidence.formatTimestamp();
+            if (!ts.isEmpty()) {
+                if (sb.length() > 0) sb.append(" ");
+                sb.append(ts);
+            }
+            if (sb.length() > 0) return sb.toString();
+        }
         String loc = currentContext.locationName.trim();
         if (loc.isEmpty()) return "";
         for (TourAgentModels.AgentStopItem s : currentContext.existingStops) {
@@ -1749,11 +2244,102 @@ public final class AgentAssistantController {
         MaterialButton btnConfirm = view.findViewById(R.id.btnProposalConfirm);
         MaterialButton btnOpenPlan = view.findViewById(R.id.btnProposalOpenPlan);
 
+        final ProposalRuntimeState state = new ProposalRuntimeState(proposal);
+
         card.setCardBackgroundColor(palette.surface);
         tvTitle.setTextColor(palette.textPrimary);
         tvSubtitle.setTextColor(palette.textSecondary);
         tvTitle.setText("✦ " + (proposal.title.isEmpty() ? "行程更新提案" : proposal.title));
-        tvSubtitle.setText(proposal.subtitle);
+
+        final Runnable renderCardBody = () -> {
+            layoutStops.removeAllViews();
+            boolean isReorder = "travel_plan_reorder_stops".equals(state.actionType)
+                    || (!state.previousOrder.isEmpty() && !state.proposedOrder.isEmpty());
+            if (isReorder) {
+                String planLabel = state.targetPlanTitle.isEmpty()
+                        ? ("行程 #" + state.targetPlanId)
+                        : state.targetPlanTitle;
+                tvSubtitle.setText("目标行程：「" + planLabel + "」· 调整站点顺序预览");
+                layoutStops.addView(PilgrimV01Sheets.createReorderDiffCardView(
+                        activity, palette, state.previousOrder, state.proposedOrder));
+            } else {
+                String skipNote = state.skippedCount > 0
+                        ? ("（自动跳过重复站点 " + state.skippedCount + " 处）")
+                        : "";
+                if (state.serverPrepared && !state.targetPlanTitle.isEmpty()) {
+                    tvSubtitle.setText("目标行程：「" + state.targetPlanTitle + "」· 拟写入 "
+                            + state.items.size() + " 处机位" + skipNote);
+                } else {
+                    tvSubtitle.setText(proposal.subtitle + skipNote);
+                }
+                if (!"confirmed".equals(proposal.status) && !"cancelled".equals(proposal.status)) {
+                    MaterialButton btnSwitchPlan = new MaterialButton(activity);
+                    btnSwitchPlan.setTag(PilgrimV01Sheets.TAG_PREPARE_SWITCH_PLAN_BUTTON);
+                    btnSwitchPlan.setText(state.targetPlanId > 0
+                            ? "切换目标行程（当前：" + (state.targetPlanTitle.isEmpty() ? ("#" + state.targetPlanId) : state.targetPlanTitle) + "）"
+                            : "选择或新建目标待出行计划");
+                    btnSwitchPlan.setAllCaps(false);
+                    btnSwitchPlan.setTextSize(12f);
+                    btnSwitchPlan.setCornerRadius(dp(12));
+                    btnSwitchPlan.setMinHeight(dp(36));
+                    btnSwitchPlan.setInsetTop(0);
+                    btnSwitchPlan.setInsetBottom(0);
+                    btnSwitchPlan.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+                    btnSwitchPlan.setTextColor(palette.primary);
+                    LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    spLp.bottomMargin = dp(8);
+                    btnSwitchPlan.setLayoutParams(spLp);
+                    UiMotionHelper.attachSpringPress(btnSwitchPlan);
+                    btnSwitchPlan.setOnClickListener(v -> {
+                        UiMotionHelper.tick(v);
+                        if (!authSession.isLoggedIn()) {
+                            Toast.makeText(activity, "请先登录账号后再选择待出行计划", Toast.LENGTH_SHORT).show();
+                            activity.startActivity(new Intent(activity, AccountActivity.class));
+                            return;
+                        }
+                        String authCred = authSession.getToken();
+                        PilgrimV01Sheets.pickTargetTravelPlanIncludingCreateNew(
+                                activity,
+                                authCred,
+                                state.targetPlanId,
+                                (chosenId, chosenTitle) -> {
+                                    if (chosenId == 0) {
+                                        // Open full prepare sheet so user can name the new plan & destination
+                                        PilgrimV01Sheets.showActionPrepareConfirmSheet(
+                                                activity,
+                                                apiClient,
+                                                authCred,
+                                                null,
+                                                state.items,
+                                                0,
+                                                "",
+                                                currentContext.locationName,
+                                                confirmRes -> markProposalCardConfirmed(
+                                                        proposal, state, confirmRes, card, tvBadge, tvSubtitle, layoutActions, btnOpenPlan)
+                                        );
+                                        return;
+                                    }
+                                    // Re-call prepareAction whenever user switches target plan!
+                                    refreshCardProposalViaPrepare(
+                                            proposal,
+                                            state,
+                                            chosenId,
+                                            chosenTitle,
+                                            authCred,
+                                            tvSubtitle,
+                                            btnConfirm,
+                                            layoutStops,
+                                            palette
+                                    );
+                                }
+                        );
+                    });
+                    layoutStops.addView(btnSwitchPlan);
+                }
+                renderTimelineStops(layoutStops, state.items, palette);
+            }
+        };
 
         btnCancel.setText(proposal.cancelLabel);
         btnCancel.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
@@ -1764,7 +2350,6 @@ public final class AgentAssistantController {
         btnOpenPlan.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
         btnOpenPlan.setTextColor(palette.primary);
 
-        // Large-font accessibility: stack confirmation buttons vertically
         if (activity.getResources().getConfiguration().fontScale >= 1.3f) {
             layoutActions.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
@@ -1775,7 +2360,7 @@ public final class AgentAssistantController {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        renderTimelineStops(layoutStops, proposal.items, palette);
+        renderCardBody.run();
 
         UiMotionHelper.attachSpringPress(btnCancel);
         UiMotionHelper.attachSpringPress(btnConfirm);
@@ -1810,13 +2395,26 @@ public final class AgentAssistantController {
             tvBadge.setBackground(cancelledBg);
             card.setStrokeColor(palette.stroke);
             layoutActions.setVisibility(View.GONE);
+            renderCardBody.run();
             persistCurrentSessionIfNonEmpty();
             notifyPendingCount();
         });
 
         btnConfirm.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
-            handleProposalConfirm(proposal, card, tvBadge, tvSubtitle, layoutActions, btnConfirm, btnCancel, btnOpenPlan);
+            handleProposalConfirm(
+                    proposal,
+                    state,
+                    card,
+                    tvBadge,
+                    tvSubtitle,
+                    layoutStops,
+                    layoutActions,
+                    btnConfirm,
+                    btnCancel,
+                    btnOpenPlan,
+                    renderCardBody
+            );
         });
 
         btnOpenPlan.setOnClickListener(v -> {
@@ -1828,151 +2426,166 @@ public final class AgentAssistantController {
         UiMotionHelper.staggerFadeSlideIn(60L, view);
     }
 
+    private void refreshCardProposalViaPrepare(
+            @NonNull TourAgentModels.AgentCard proposal,
+            @NonNull ProposalRuntimeState state,
+            int newTargetPlanId,
+            @NonNull String newTargetPlanTitle,
+            @NonNull String authCred,
+            @NonNull TextView tvSubtitle,
+            @NonNull MaterialButton btnConfirm,
+            @NonNull LinearLayout layoutStops,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        btnConfirm.setEnabled(false);
+        btnConfirm.setText("正在刷新写入预览…");
+        apiClient.prepareAppendStopsAction(
+                authCred,
+                newTargetPlanId,
+                state.items,
+                new TourAgentApiClient.ApiCallback<TourAgentModels.ActionPrepareResult>() {
+                    @Override
+                    public void onSuccess(@NonNull TourAgentModels.ActionPrepareResult result) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            state.applyPrepared(result);
+                            if (state.targetPlanTitle.isEmpty()) {
+                                state.targetPlanTitle = newTargetPlanTitle;
+                            }
+                            proposal.targetPlanId = state.targetPlanId;
+                            proposal.targetPlanTitle = state.targetPlanTitle;
+                            btnConfirm.setEnabled(true);
+                            btnConfirm.setText("确认加入行程");
+                            String skipPart = state.skippedCount > 0
+                                    ? ("（自动跳过重复站点 " + state.skippedCount + " 处）")
+                                    : "";
+                            tvSubtitle.setText("目标行程：「" + state.targetPlanTitle + "」· 拟写入 "
+                                    + state.items.size() + " 处机位" + skipPart);
+                            layoutStops.removeAllViews();
+                            renderTimelineStops(layoutStops, state.items, palette);
+                            Toast.makeText(activity, "已按所选行程刷新写入预览", Toast.LENGTH_SHORT).show();
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception error) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            btnConfirm.setEnabled(true);
+                            btnConfirm.setText("确认加入行程");
+                            if (PilgrimAssistantStore.isRouteMissingOnLegacyServer(error)) {
+                                // Legacy server doesn't have /actions/prepare yet -> update local plan selection cleanly
+                                state.targetPlanId = newTargetPlanId;
+                                state.targetPlanTitle = newTargetPlanTitle;
+                                state.serverPrepared = false;
+                                state.proposalHash = TourAgentModels.computeProposalHash(newTargetPlanId, state.items);
+                                proposal.targetPlanId = newTargetPlanId;
+                                proposal.targetPlanTitle = newTargetPlanTitle;
+                                tvSubtitle.setText("将向「" + newTargetPlanTitle + "」新增 "
+                                        + state.items.size() + " 处机位，确认后写入行程");
+                                return;
+                            }
+                            Toast.makeText(
+                                    activity,
+                                    PilgrimAssistantStore.formatFriendlySitesError(error, "切换目标行程预览未成功"),
+                                    Toast.LENGTH_LONG
+                            ).show();
+                        });
+                    }
+                }
+        );
+    }
+
     private void handleProposalConfirm(
             @NonNull TourAgentModels.AgentCard proposal,
+            @NonNull ProposalRuntimeState state,
             @NonNull MaterialCardView card,
             @NonNull TextView tvBadge,
             @NonNull TextView tvSubtitle,
+            @NonNull LinearLayout layoutStops,
             @NonNull View layoutActions,
             @NonNull MaterialButton btnConfirm,
             @NonNull MaterialButton btnCancel,
-            @NonNull MaterialButton btnOpenPlan
+            @NonNull MaterialButton btnOpenPlan,
+            @NonNull Runnable renderCardBody
     ) {
         if (!authSession.isLoggedIn()) {
             Toast.makeText(activity, "请先在账号中心登录后再确认写入行程", Toast.LENGTH_SHORT).show();
             activity.startActivity(new Intent(activity, AccountActivity.class));
             return;
         }
-        if (proposal.targetPlanId > 0) {
-            executeConfirmForPlan(
+        String authCred = authSession.getToken();
+
+        // If already server-prepared (e.g. savedProposal or refreshed via target-plan switch), confirm directly!
+        if (state.serverPrepared && !state.proposalId.isEmpty() && !state.proposalHash.isEmpty()) {
+            executePreparedConfirmOnCard(
                     proposal,
-                    proposal.targetPlanId,
-                    proposal.targetPlanTitle,
+                    state,
+                    authCred,
                     card,
                     tvBadge,
                     tvSubtitle,
                     layoutActions,
                     btnConfirm,
                     btnCancel,
-                    btnOpenPlan
+                    btnOpenPlan,
+                    renderCardBody
             );
             return;
         }
-        // Let the user explicitly pick which owned Travel Plan to write into!
-        btnConfirm.setEnabled(false);
-        btnConfirm.setText("读取行程列表…");
-        TourInfoApiClient tourClient = TourManagementBackendConfig.newClient(activity);
-        tourClient.listTravelPlans(1, 20, authSession.getToken(), new TourInfoApiClient.ApiCallback<TourTravelPlanPageResult>() {
-            @Override
-            public void onSuccess(TourTravelPlanPageResult data) {
-                mainHandler.post(() -> {
-                    if (destroyed) return;
-                    btnConfirm.setEnabled(true);
-                    btnConfirm.setText(proposal.confirmLabel);
-                    List<TourTravelPlanResult> plans = data == null ? null : data.getItems();
-                    if (plans == null || plans.isEmpty()) {
-                        Toast.makeText(activity, "还没有待出行计划，请先在待出行计划页创建一个路线", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    String[] labels = new String[plans.size()];
-                    String[] descs = new String[plans.size()];
-                    String[] values = new String[plans.size()];
-                    for (int i = 0; i < plans.size(); i++) {
-                        TourTravelPlanResult p = plans.get(i);
-                        labels[i] = TextUtils.isEmpty(p.getPlanName()) ? ("行程 #" + p.getId()) : p.getPlanName();
-                        String dest = !TextUtils.isEmpty(p.getDestinationName())
-                                ? p.getDestinationName()
-                                : p.getDestinationCity();
-                        descs[i] = TextUtils.isEmpty(dest) ? "云端待出行计划" : dest;
-                        values[i] = String.valueOf(p.getId());
-                    }
-                    AppThemeStyler.showChoiceBottomSheet(
-                            activity,
-                            "选择要写入的待出行计划",
-                            "确认后将把提案中的 " + proposal.items.size() + " 处机位加入所选行程",
-                            labels,
-                            descs,
-                            values,
-                            "",
-                            selectedValue -> {
-                                int chosenId = Integer.parseInt(selectedValue);
-                                String chosenTitle = "";
-                                for (TourTravelPlanResult p : plans) {
-                                    if (p.getId() == chosenId) {
-                                        chosenTitle = p.getPlanName();
-                                        break;
-                                    }
-                                }
-                                executeConfirmForPlan(
-                                        proposal,
-                                        chosenId,
-                                        chosenTitle,
-                                        card,
-                                        tvBadge,
-                                        tvSubtitle,
-                                        layoutActions,
-                                        btnConfirm,
-                                        btnCancel,
-                                        btnOpenPlan
-                                );
-                            }
-                    );
-                });
-            }
 
-            @Override
-            public void onFailure(@NonNull Exception exception) {
-                mainHandler.post(() -> {
-                    if (destroyed) return;
-                    btnConfirm.setEnabled(true);
-                    btnConfirm.setText(proposal.confirmLabel);
-                    Toast.makeText(activity, "暂时无法读取待出行计划列表，请稍后重试", Toast.LENGTH_SHORT).show();
-                });
-            }
-        });
+        // Otherwise open ActionPrepareConfirmSheet so /actions/prepare runs & shows preview before confirm!
+        PilgrimV01Sheets.showActionPrepareConfirmSheet(
+                activity,
+                apiClient,
+                authCred,
+                null,
+                state.items,
+                state.targetPlanId,
+                state.targetPlanTitle,
+                currentContext.locationName,
+                confirmRes -> markProposalCardConfirmed(
+                        proposal, state, confirmRes, card, tvBadge, tvSubtitle, layoutActions, btnOpenPlan)
+        );
     }
 
-    private void executeConfirmForPlan(
+    private void executePreparedConfirmOnCard(
             @NonNull TourAgentModels.AgentCard proposal,
-            int planId,
-            @Nullable String planTitle,
+            @NonNull ProposalRuntimeState state,
+            @NonNull String authCred,
             @NonNull MaterialCardView card,
             @NonNull TextView tvBadge,
             @NonNull TextView tvSubtitle,
             @NonNull View layoutActions,
             @NonNull MaterialButton btnConfirm,
             @NonNull MaterialButton btnCancel,
-            @NonNull MaterialButton btnOpenPlan
+            @NonNull MaterialButton btnOpenPlan,
+            @NonNull Runnable renderCardBody
     ) {
         btnConfirm.setEnabled(false);
         btnCancel.setEnabled(false);
         btnConfirm.setText("正在确认写入…");
 
-        apiClient.confirmAction(
-                proposal,
-                planId,
-                planTitle,
-                authSession.getToken(),
-                new TourAgentApiClient.ConfirmCallback() {
+        apiClient.confirmPreparedAction(
+                authCred,
+                state.proposalId,
+                state.targetPlanId,
+                state.proposalHash,
+                new TourAgentApiClient.ApiCallback<TourAgentModels.ActionConfirmReceipt>() {
                     @Override
-                    public void onSuccess(@NonNull TourAgentModels.AgentActionConfirmResult result) {
+                    public void onSuccess(@NonNull TourAgentModels.ActionConfirmReceipt receipt) {
                         mainHandler.post(() -> {
                             if (destroyed) return;
-                            proposal.status = "confirmed";
-                            proposal.targetPlanId = result.planId;
-                            if (!result.planName.isEmpty()) proposal.targetPlanTitle = result.planName;
-
-                            tvBadge.setText("已写入行程");
-                            tvBadge.setTextColor(Color.parseColor("#0F7B58"));
-                            tvBadge.setBackgroundResource(R.drawable.bg_agent_badge_done);
-                            card.setStrokeColor(Color.parseColor("#18B797"));
-                            tvSubtitle.setText(result.message);
-                            layoutActions.setVisibility(View.GONE);
-                            btnOpenPlan.setVisibility(View.VISIBLE);
-                            UiMotionHelper.confirm(card);
-                            Toast.makeText(activity, result.message, Toast.LENGTH_SHORT).show();
-                            persistCurrentSessionIfNonEmpty();
-                            notifyPendingCount();
+                            markProposalCardConfirmed(
+                                    proposal,
+                                    state,
+                                    receipt.toLegacyConfirmResult(),
+                                    card,
+                                    tvBadge,
+                                    tvSubtitle,
+                                    layoutActions,
+                                    btnOpenPlan
+                            );
                         });
                     }
 
@@ -1983,16 +2596,125 @@ public final class AgentAssistantController {
                             btnConfirm.setEnabled(true);
                             btnCancel.setEnabled(true);
                             btnConfirm.setText(proposal.confirmLabel);
+
+                            if (error instanceof TourAgentApiClient.SitesApiException) {
+                                TourAgentApiClient.SitesApiException ex = (TourAgentApiClient.SitesApiException) error;
+                                if (ex.isAuthRequired()) {
+                                    Toast.makeText(activity, "登录状态已失效，请先登录账号", Toast.LENGTH_SHORT).show();
+                                    activity.startActivity(new Intent(activity, AccountActivity.class));
+                                    return;
+                                }
+                                if (ex.isConflict()) {
+                                    Toast.makeText(
+                                            activity,
+                                            "预览已过期或目标行程已发生变化，正在重新生成最新预览，请核对后再确认",
+                                            Toast.LENGTH_LONG
+                                    ).show();
+                                    reprepareCardAfterConflict(
+                                            proposal, state, authCred, btnConfirm, renderCardBody);
+                                    return;
+                                }
+                            }
                             UiMotionHelper.shakeError(card);
                             Toast.makeText(
                                     activity,
-                                    error.getMessage() == null ? "写入行程失败，请稍后重试" : error.getMessage(),
+                                    PilgrimAssistantStore.formatFriendlySitesError(error, "写入行程未成功，请稍后重试"),
                                     Toast.LENGTH_LONG
                             ).show();
                         });
                     }
                 }
         );
+    }
+
+    private void reprepareCardAfterConflict(
+            @NonNull TourAgentModels.AgentCard proposal,
+            @NonNull ProposalRuntimeState state,
+            @NonNull String authCred,
+            @NonNull MaterialButton btnConfirm,
+            @NonNull Runnable renderCardBody
+    ) {
+        boolean isReorder = "travel_plan_reorder_stops".equals(state.actionType);
+        btnConfirm.setEnabled(false);
+        btnConfirm.setText("正在重做预览…");
+        TourAgentApiClient.ApiCallback<TourAgentModels.ActionPrepareResult> cb =
+                new TourAgentApiClient.ApiCallback<TourAgentModels.ActionPrepareResult>() {
+                    @Override
+                    public void onSuccess(@NonNull TourAgentModels.ActionPrepareResult refreshed) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            state.applyPrepared(refreshed);
+                            proposal.targetPlanId = state.targetPlanId;
+                            proposal.targetPlanTitle = state.targetPlanTitle;
+                            btnConfirm.setEnabled(true);
+                            btnConfirm.setText(proposal.confirmLabel);
+                            renderCardBody.run();
+                        });
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception err) {
+                        mainHandler.post(() -> {
+                            if (destroyed) return;
+                            btnConfirm.setEnabled(true);
+                            btnConfirm.setText(proposal.confirmLabel);
+                            Toast.makeText(
+                                    activity,
+                                    PilgrimAssistantStore.formatFriendlySitesError(err, "暂时无法刷新预览，请稍后重试"),
+                                    Toast.LENGTH_LONG
+                            ).show();
+                        });
+                    }
+                };
+
+        if (isReorder && state.targetPlanId > 0) {
+            List<Integer> ids = new ArrayList<>();
+            for (TourAgentModels.OrderedStopRef r : state.proposedOrder) {
+                ids.add(r.id);
+            }
+            apiClient.prepareReorderStopsAction(authCred, state.targetPlanId, ids, cb);
+        } else if (state.targetPlanId > 0) {
+            apiClient.prepareAppendStopsAction(authCred, state.targetPlanId, state.items, cb);
+        } else {
+            apiClient.prepareCreatePlanAction(
+                    authCred,
+                    state.targetPlanTitle.isEmpty() ? "圣地巡礼行程" : state.targetPlanTitle,
+                    currentContext.locationName.isEmpty() ? "巡礼目的地" : currentContext.locationName,
+                    state.items,
+                    cb
+            );
+        }
+    }
+
+    private void markProposalCardConfirmed(
+            @NonNull TourAgentModels.AgentCard proposal,
+            @NonNull ProposalRuntimeState state,
+            @NonNull TourAgentModels.AgentActionConfirmResult result,
+            @NonNull MaterialCardView card,
+            @NonNull TextView tvBadge,
+            @NonNull TextView tvSubtitle,
+            @NonNull View layoutActions,
+            @NonNull MaterialButton btnOpenPlan
+    ) {
+        proposal.status = "confirmed";
+        proposal.targetPlanId = result.planId;
+        state.targetPlanId = result.planId;
+        if (!result.planName.isEmpty()) {
+            proposal.targetPlanTitle = result.planName;
+            state.targetPlanTitle = result.planName;
+        }
+        tvBadge.setText("已写入行程");
+        tvBadge.setTextColor(Color.parseColor("#0F7B58"));
+        tvBadge.setBackgroundResource(R.drawable.bg_agent_badge_done);
+        card.setStrokeColor(Color.parseColor("#18B797"));
+        String skipPart = result.skippedCount > 0 ? "（已跳过重复站点 " + result.skippedCount + " 处）" : "";
+        tvSubtitle.setText(result.message + skipPart);
+        layoutActions.setVisibility(View.GONE);
+        btnOpenPlan.setVisibility(View.VISIBLE);
+        UiMotionHelper.confirm(card);
+        Toast.makeText(activity, result.message, Toast.LENGTH_SHORT).show();
+        persistCurrentSessionIfNonEmpty();
+        notifyPendingCount();
     }
 
     private void renderTimelineStops(
@@ -2519,6 +3241,7 @@ public final class AgentAssistantController {
         currentProjectId = cleanProjectId;
         messages.clear();
         activeProposals.clear();
+        latestSavedProposal = null;
         compressedSummary = "";
         foldedTurnCount = 0;
         compressionCount = 0;
@@ -2575,6 +3298,7 @@ public final class AgentAssistantController {
         messages.clear();
         messages.addAll(target.messages);
         activeProposals.clear();
+        latestSavedProposal = null;
         streamingReplyView = null;
         streamingReasoningView = null;
         streamingReasoningBox = null;
@@ -2590,7 +3314,12 @@ public final class AgentAssistantController {
                 appendUserBubble(msg.text);
             } else {
                 if (!msg.text.trim().isEmpty()) {
-                    String badgeLabel = "pilgrim_v01".equals(msg.mode) ? "无剧透导览" : "已保存回复";
+                    boolean offlineMode = "local_fallback".equals(msg.mode)
+                            || "local_structured".equals(msg.mode)
+                            || "local_assist".equals(msg.mode);
+                    String badgeLabel = "pilgrim_v01".equals(msg.mode)
+                            ? "无剧透导览"
+                            : (offlineMode ? "离线兜底" : "已保存回复");
                     appendRestoredAssistantBubble(badgeLabel, msg.text);
                 }
                 for (TourAgentModels.AgentCard card : msg.cards) {
@@ -2599,6 +3328,9 @@ public final class AgentAssistantController {
                     }
                 }
             }
+        }
+        if (currentContext.sceneEvidence != null && !messages.isEmpty()) {
+            appendSceneEvidenceToFeed(currentContext.sceneEvidence);
         }
 
         if (cardWelcome != null) {
@@ -2728,7 +3460,11 @@ public final class AgentAssistantController {
                 src.visionFallbackUsed,
                 src.visionFallbackReason,
                 effectiveSpotConfirmed,
-                src.workCandidates
+                src.workCandidates,
+                src.imageFingerprint,
+                effectiveSpotConfirmed ? src.pointId : "",
+                src.verifiedWorkCandidates,
+                src.sceneEvidence
         );
     }
 

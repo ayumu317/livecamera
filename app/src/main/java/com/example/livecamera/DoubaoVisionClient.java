@@ -10,6 +10,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -76,6 +77,55 @@ public class DoubaoVisionClient {
         void onFailure(Exception e);
     }
 
+    public static final class VisionRouteInfo {
+        @Nullable public final Integer revision;
+        @Nullable public final String requestedModel;
+        @Nullable public final String effectiveModel;
+        public final boolean fallbackUsed;
+        @Nullable public final String fallbackReason;
+        @NonNull public final String rawValue;
+
+        public VisionRouteInfo(
+                @Nullable Integer revision,
+                @Nullable String requestedModel,
+                @Nullable String effectiveModel,
+                boolean fallbackUsed,
+                @Nullable String fallbackReason,
+                @NonNull String rawValue
+        ) {
+            this.revision = revision;
+            this.requestedModel = isBlank(requestedModel) ? null : requestedModel.trim();
+            this.effectiveModel = isBlank(effectiveModel) ? null : effectiveModel.trim();
+            this.fallbackUsed = fallbackUsed;
+            this.fallbackReason = isBlank(fallbackReason) ? null : fallbackReason.trim();
+            this.rawValue = rawValue;
+        }
+
+        @Nullable
+        static VisionRouteInfo fromJsonValue(@Nullable Object value) {
+            if (value == null || value == JSONObject.NULL) {
+                return null;
+            }
+            if (value instanceof JSONObject) {
+                JSONObject obj = (JSONObject) value;
+                Integer rev = obj.has("revision") && !obj.isNull("revision") ? obj.optInt("revision") : null;
+                return new VisionRouteInfo(
+                        rev,
+                        optNullableString(obj, "requested_model"),
+                        optNullableString(obj, "effective_model"),
+                        obj.optBoolean("fallback_used", false),
+                        optNullableString(obj, "fallback_reason"),
+                        obj.toString()
+                );
+            }
+            String text = String.valueOf(value).trim();
+            if (text.isEmpty()) {
+                return null;
+            }
+            return new VisionRouteInfo(null, null, null, false, null, text);
+        }
+    }
+
     public static final class RecognitionResponse {
         public final String businessJson;
         @Nullable
@@ -87,6 +137,10 @@ public class DoubaoVisionClient {
         @Nullable public final String actualModelLabel;
         public final boolean fallbackUsed;
         @Nullable public final String fallbackReason;
+        @Nullable public final String visionRoute;
+        @Nullable public final VisionRouteInfo visionRouteInfo;
+        @NonNull public final List<TourAgentModels.VisionWorkCandidate> workCandidates;
+        @Nullable public final TourAgentModels.PersonalCorrection personalCorrection;
 
         RecognitionResponse(String businessJson, @Nullable UsageStats usageStats) {
             this(businessJson, usageStats, null);
@@ -120,14 +174,89 @@ public class DoubaoVisionClient {
                 boolean fallbackUsed,
                 @Nullable String fallbackReason
         ) {
+            this(
+                    businessJson,
+                    usageStats,
+                    usageEventId,
+                    modelName,
+                    imageFingerprint,
+                    actualModelLabel,
+                    fallbackUsed,
+                    fallbackReason,
+                    null,
+                    null,
+                    null,
+                    null
+            );
+        }
+
+        RecognitionResponse(
+                String businessJson,
+                @Nullable UsageStats usageStats,
+                @Nullable String usageEventId,
+                @Nullable String modelName,
+                @Nullable String imageFingerprint,
+                @Nullable String actualModelLabel,
+                boolean fallbackUsed,
+                @Nullable String fallbackReason,
+                @Nullable String visionRoute,
+                @Nullable VisionRouteInfo visionRouteInfo,
+                @Nullable List<TourAgentModels.VisionWorkCandidate> workCandidates,
+                @Nullable TourAgentModels.PersonalCorrection personalCorrection
+        ) {
             this.businessJson = businessJson;
             this.usageStats = usageStats;
-            this.usageEventId = usageEventId;
-            this.modelName = modelName;
-            this.imageFingerprint = imageFingerprint;
-            this.actualModelLabel = isBlank(actualModelLabel) ? modelName : actualModelLabel;
+            this.usageEventId = isBlank(usageEventId) ? null : usageEventId.trim();
+            this.modelName = isBlank(modelName) ? null : modelName.trim();
+            this.imageFingerprint = isBlank(imageFingerprint) ? null : imageFingerprint.trim();
+            this.actualModelLabel = isBlank(actualModelLabel) ? this.modelName : actualModelLabel.trim();
             this.fallbackUsed = fallbackUsed;
-            this.fallbackReason = isBlank(fallbackReason) ? null : fallbackReason;
+            this.fallbackReason = isBlank(fallbackReason) ? null : fallbackReason.trim();
+            this.visionRoute = isBlank(visionRoute) ? null : visionRoute.trim();
+            this.visionRouteInfo = visionRouteInfo;
+            this.workCandidates = workCandidates == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(workCandidates));
+            this.personalCorrection = personalCorrection;
+        }
+
+        @Nullable
+        public String getActualModelLabel() {
+            return actualModelLabel;
+        }
+
+        public boolean isFallbackUsed() {
+            return fallbackUsed;
+        }
+
+        @Nullable
+        public String getFallbackReason() {
+            return fallbackReason;
+        }
+
+        @Nullable
+        public String getVisionRoute() {
+            return visionRoute;
+        }
+
+        @Nullable
+        public VisionRouteInfo getVisionRouteInfo() {
+            return visionRouteInfo;
+        }
+
+        @Nullable
+        public String getImageFingerprint() {
+            return imageFingerprint;
+        }
+
+        @NonNull
+        public List<TourAgentModels.VisionWorkCandidate> getWorkCandidates() {
+            return workCandidates;
+        }
+
+        @Nullable
+        public TourAgentModels.PersonalCorrection getPersonalCorrection() {
+            return personalCorrection;
         }
     }
 
@@ -382,37 +511,88 @@ public class DoubaoVisionClient {
             throw new IOException("Sites 识别网关未返回可解析的业务 JSON");
         }
         String usageEventId = firstNonBlank(
-                data.optString("usage_event_id", ""),
+                optNullableString(data, "usage_event_id"),
                 data.optJSONObject("usage") != null
-                        ? data.optJSONObject("usage").optString("usage_event_id", "")
-                        : ""
+                        ? optNullableString(data.optJSONObject("usage"), "usage_event_id")
+                        : null
         );
-        String rawModel = data.optString("model", null);
+        String rawModel = optNullableString(data, "model");
+        VisionRouteInfo routeInfo = VisionRouteInfo.fromJsonValue(data.opt("vision_route"));
+        String visionRoute = routeInfo == null ? null : routeInfo.rawValue;
         String actualLabel = firstNonBlank(
-                data.optString("actual_model_label", ""),
-                data.optString("model_label", ""),
-                data.optString("actual_model", ""),
-                rawModel == null ? "" : rawModel
+                optNullableString(data, "actual_model_label"),
+                optNullableString(data, "model_label"),
+                optNullableString(data, "actual_model"),
+                routeInfo != null ? routeInfo.effectiveModel : null,
+                rawModel
         );
         boolean fallbackUsed = data.optBoolean("fallback_used", false)
                 || data.optBoolean("used_fallback", false)
                 || data.optBoolean("degraded", false)
-                || "fallback".equalsIgnoreCase(data.optString("model_tier", ""));
+                || "fallback".equalsIgnoreCase(optNullableString(data, "model_tier"))
+                || (routeInfo != null && routeInfo.fallbackUsed);
         String fallbackReason = firstNonBlank(
-                data.optString("fallback_reason", ""),
-                data.optString("degrade_reason", ""),
-                fallbackUsed ? "主识图模型限流（429），已自动切换备用模型完成识别" : ""
+                optNullableString(data, "fallback_reason"),
+                optNullableString(data, "degrade_reason"),
+                routeInfo != null ? routeInfo.fallbackReason : null,
+                fallbackUsed ? "主识图模型限流（429），已自动切换备用模型完成识别" : null
         );
+        String imageFingerprint = optNullableString(data, "image_fingerprint");
+        List<TourAgentModels.VisionWorkCandidate> candidates = parseWorkCandidates(data);
+        TourAgentModels.PersonalCorrection personalCorrection = data.has("personal_correction")
+                && !data.isNull("personal_correction")
+                ? TourAgentModels.PersonalCorrection.fromOrgJson(data.optJSONObject("personal_correction"))
+                : null;
         return new RecognitionResponse(
                 businessJson,
                 extractUsageStats(data),
                 isBlank(usageEventId) ? null : usageEventId,
                 rawModel,
-                data.optString("image_fingerprint", null),
+                imageFingerprint,
                 isBlank(actualLabel) ? null : actualLabel,
                 fallbackUsed,
-                isBlank(fallbackReason) ? null : fallbackReason
+                isBlank(fallbackReason) ? null : fallbackReason,
+                visionRoute,
+                routeInfo,
+                candidates,
+                personalCorrection
         );
+    }
+
+    @NonNull
+    private static List<TourAgentModels.VisionWorkCandidate> parseWorkCandidates(@NonNull JSONObject data) {
+        JSONArray arr = data.optJSONArray("work_candidates");
+        if (arr == null) {
+            JSONObject nestedResult = data.optJSONObject("result");
+            if (nestedResult != null) {
+                arr = nestedResult.optJSONArray("work_candidates");
+            }
+        }
+        if (arr == null || arr.length() == 0) {
+            return Collections.emptyList();
+        }
+        List<TourAgentModels.VisionWorkCandidate> list = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject item = arr.optJSONObject(i);
+            TourAgentModels.VisionWorkCandidate parsed = TourAgentModels.VisionWorkCandidate.fromOrgJson(item);
+            if (parsed != null) {
+                list.add(parsed);
+            }
+        }
+        return list;
+    }
+
+    @Nullable
+    private static String optNullableString(@Nullable JSONObject obj, @NonNull String key) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) {
+            return null;
+        }
+        Object raw = obj.opt(key);
+        if (raw == null || raw == JSONObject.NULL) {
+            return null;
+        }
+        String text = String.valueOf(raw).trim();
+        return text.isEmpty() ? null : text;
     }
 
     @Nullable

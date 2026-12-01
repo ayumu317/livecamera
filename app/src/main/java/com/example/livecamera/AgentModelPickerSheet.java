@@ -111,6 +111,16 @@ public final class AgentModelPickerSheet {
         rebuildRef[0] = () -> {
             content.removeAllViews();
 
+            // Section 0: Chat model channel switch (Pilgrimage Server default vs Advanced Direct Model)
+            addSectionLabel(activity, content, "对话模型通道", palette);
+            content.addView(createDirectChannelCard(
+                    activity,
+                    agentSettings,
+                    palette,
+                    onChanged,
+                    () -> rebuildRef[0].run()
+            ));
+
             // Section 1: Recommended OpenCode Go models (Codex Screenshot 2 style)
             addSectionLabel(activity, content, "推荐模型集 · OpenCode Go 频道", palette);
             MaterialCardView openCodeCard = createGroupCard(activity, palette);
@@ -132,8 +142,16 @@ public final class AgentModelPickerSheet {
                         palette,
                         () -> {
                             agentSettings.selectOpenCodeModel(opt.id);
-                            onChanged.run();
-                            dialog.dismiss();
+                            if (!agentSettings.getOpenCodeCredential().isEmpty()) {
+                                agentSettings.setAdvancedDirectModelEnabled(true);
+                                onChanged.run();
+                                Toast.makeText(activity, "已切换为直连模型：" + opt.label, Toast.LENGTH_SHORT).show();
+                                dialog.dismiss();
+                            } else {
+                                onChanged.run();
+                                rebuildRef[0].run();
+                                Toast.makeText(activity, "已选中 " + opt.label + "，请先在下方配置密钥后即可启用直连", Toast.LENGTH_SHORT).show();
+                            }
                         }
                 ));
                 if (i < recommended.size() - 1) {
@@ -213,8 +231,16 @@ public final class AgentModelPickerSheet {
                             palette,
                             () -> {
                                 agentSettings.selectCustomProfile(p.id);
-                                onChanged.run();
-                                dialog.dismiss();
+                                if (!p.baseUrl.isEmpty() && !p.modelId.isEmpty() && !p.credential.isEmpty()) {
+                                    agentSettings.setAdvancedDirectModelEnabled(true);
+                                    onChanged.run();
+                                    Toast.makeText(activity, "已切换为自定义直连模型：" + p.label, Toast.LENGTH_SHORT).show();
+                                    dialog.dismiss();
+                                } else {
+                                    onChanged.run();
+                                    rebuildRef[0].run();
+                                    Toast.makeText(activity, "已选中 " + p.label + "，请先完善配置与密钥后即可启用直连", Toast.LENGTH_SHORT).show();
+                                }
                             },
                             () -> showCustomModelEditor(activity, agentSettings, p, () -> {
                                 onChanged.run();
@@ -347,9 +373,18 @@ public final class AgentModelPickerSheet {
             String url = etUrl.getText() == null ? "" : etUrl.getText().toString().trim();
             String cred = etCred.getText() == null ? "" : etCred.getText().toString().trim();
             agentSettings.saveOpenCodeOverride(url.isEmpty() ? null : url, cred.isEmpty() ? null : cred);
+            boolean hasCred = !agentSettings.getOpenCodeCredential().isEmpty();
+            if (hasCred) {
+                agentSettings.selectOpenCodeModel(agentSettings.getActiveOpenCodeModelId());
+                agentSettings.setAdvancedDirectModelEnabled(true);
+            }
             onSaved.run();
             dialog.dismiss();
-            Toast.makeText(activity, "OpenCode Go 配置已保存", Toast.LENGTH_SHORT).show();
+            Toast.makeText(
+                    activity,
+                    hasCred ? "OpenCode Go 密钥已保存并启用自配直连" : "OpenCode Go 配置已保存",
+                    Toast.LENGTH_SHORT
+            ).show();
         });
 
         actions.addView(btnReset);
@@ -381,7 +416,7 @@ public final class AgentModelPickerSheet {
         EditText etModelId = addFormInput(activity, root, "模型 ID（如 gpt-4o / deepseek-reasoner）",
                 editing == null ? "" : editing.modelId, false, palette);
         EditText etCred = addFormInput(activity, root,
-                editing == null ? "API 密钥" : "API 密钥（留空保持原密钥不变）",
+                editing == null ? "访问密钥" : "访问密钥（留空保持原密钥不变）",
                 "", true, palette);
 
         final String[] selectedProtocol = {
@@ -470,9 +505,10 @@ public final class AgentModelPickerSheet {
             );
             agentSettings.upsertCustomProfile(saved);
             agentSettings.selectCustomProfile(saved.id);
+            agentSettings.setAdvancedDirectModelEnabled(true);
             onSaved.run();
             dialog.dismiss();
-            Toast.makeText(activity, "已切换到自定义模型：" + saved.label, Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "已切换为自定义直连模型：" + saved.label, Toast.LENGTH_SHORT).show();
         });
         actions.addView(btnSave);
         root.addView(actions);
@@ -653,6 +689,96 @@ public final class AgentModelPickerSheet {
         lp.bottomMargin = dp(activity, 6);
         tv.setLayoutParams(lp);
         parent.addView(tv);
+    }
+
+    @NonNull
+    private static MaterialCardView createDirectChannelCard(
+            @NonNull AppCompatActivity activity,
+            @NonNull AgentModelSettings agentSettings,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull Runnable onChanged,
+            @NonNull Runnable onRebuild
+    ) {
+        MaterialCardView card = createGroupCard(activity, palette);
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+
+        boolean directEnabled = agentSettings.isAdvancedDirectModelEnabled();
+        AgentModelSettings.ResolvedEndpoint activeEp = agentSettings.resolveActiveEndpoint();
+
+        LinearLayout topRow = new LinearLayout(activity);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout texts = new LinearLayout(activity);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText(directEnabled ? "启用高级自配直连模型" : "默认走巡礼服务端");
+        tvTitle.setTextSize(14.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(directEnabled ? palette.primary : palette.textPrimary);
+        texts.addView(tvTitle);
+
+        TextView tvStatus = new TextView(activity);
+        if (directEnabled) {
+            tvStatus.setText(activeEp.isReady()
+                    ? "当前直连：" + activeEp.displayLabel
+                    : "已开启自配直连，请在下方选择模型并配置密钥后生效");
+            tvStatus.setTextColor(activeEp.isReady() ? palette.primary : palette.textSecondary);
+        } else {
+            tvStatus.setText("当前通道：巡礼服务端（开启右侧开关可直连个人模型）");
+            tvStatus.setTextColor(palette.textSecondary);
+        }
+        tvStatus.setTextSize(12f);
+        tvStatus.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(activity, 2);
+        tvStatus.setLayoutParams(stLp);
+        texts.addView(tvStatus);
+
+        topRow.addView(texts);
+
+        MaterialSwitch swDirect = new MaterialSwitch(activity);
+        swDirect.setChecked(directEnabled);
+        swDirect.setContentDescription("启用高级自配直连模型");
+        swDirect.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            UiMotionHelper.tick(buttonView);
+            agentSettings.setAdvancedDirectModelEnabled(isChecked);
+            onChanged.run();
+            onRebuild.run();
+            if (isChecked) {
+                AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
+                if (ep.isReady()) {
+                    Toast.makeText(activity, "已切换为直连模型：" + ep.displayLabel, Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(activity, "已开启自配直连，请先在下方配置密钥或添加模型", Toast.LENGTH_SHORT).show();
+                }
+            } else {
+                Toast.makeText(activity, "已切换为默认走巡礼服务端", Toast.LENGTH_SHORT).show();
+            }
+        });
+        topRow.addView(swDirect);
+        container.addView(topRow);
+
+        TextView tvExplain = new TextView(activity);
+        tvExplain.setText("默认使用巡礼服务端；若服务端对话尚未上线或希望直连个人模型，可开启自配直连并在下方选择模型与配置密钥。");
+        tvExplain.setTextSize(11.5f);
+        tvExplain.setTextColor(palette.textSecondary);
+        LinearLayout.LayoutParams exLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        exLp.topMargin = dp(activity, 6);
+        tvExplain.setLayoutParams(exLp);
+        container.addView(tvExplain);
+
+        topRow.setClickable(true);
+        topRow.setOnClickListener(v -> swDirect.setChecked(!swDirect.isChecked()));
+
+        card.addView(container);
+        return card;
     }
 
     @NonNull
