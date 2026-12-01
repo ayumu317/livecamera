@@ -90,14 +90,22 @@ public class AnimeCandidatePresentationTest {
                         result.add("anime_names", new com.google.gson.JsonArray());
                         com.google.gson.JsonArray sourced = com.google.gson.JsonParser.parseString(
                                 "[{\"name_cn\":\"灌篮高手\",\"bangumi_subject_id\":1608},"
-                                        + "{\"name_cn\":\"青春猪头少年不会梦到兔女郎学姐\",\"bangumi_subject_id\":240038}]"
+                                        + "{\"name_cn\":\"青春猪头少年不会梦到兔女郎学姐\",\"bangumi_subject_id\":240038},"
+                                        + "{\"name_cn\":\"Love Live! 第二季\",\"bangumi_subject_id\":75989,"
+                                        + "\"landmark_relation\":\"scene\",\"landmark_episode\":1,\"landmark_scene\":\"神田神社境内\"},"
+                                        + "{\"name_cn\":\"刀剑神域\",\"bangumi_subject_id\":23686,"
+                                        + "\"landmark_relation\":\"collaboration\"}]"
                         ).getAsJsonArray();
                         result.add("anime_candidates", sourced);
                         handle.invoke(activity, result.toString(), generation.invoke(activity), auto, null);
-                        assertEquals(3, candidates.getChildCount());
+                        assertEquals(5, candidates.getChildCount());
                         assertEquals("作品候选", ((TextView) candidates.getChildAt(0)).getText().toString());
                         LinearLayout sourcedCard = (LinearLayout) ((android.view.ViewGroup) candidates.getChildAt(1)).getChildAt(0);
                         assertEquals("地标关联 · Bangumi 已校验", ((TextView) sourcedCard.getChildAt(1)).getText().toString());
+                        LinearLayout sceneCard = (LinearLayout) ((android.view.ViewGroup) candidates.getChildAt(3)).getChildAt(0);
+                        assertEquals("取景 · 第 1 集 · 神田神社境内", ((TextView) sceneCard.getChildAt(1)).getText().toString());
+                        LinearLayout collabCard = (LinearLayout) ((android.view.ViewGroup) candidates.getChildAt(4)).getChildAt(0);
+                        assertEquals("官方联名或展览", ((TextView) collabCard.getChildAt(1)).getText().toString());
                     } finally {
                         client.set(activity, savedClient);
                     }

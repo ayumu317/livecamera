@@ -20,19 +20,43 @@ final class AnimeCandidateGroups {
         final String nameJa;
         final List<String> aliases;
         final int bangumiSubjectId;
+        final String landmarkRelation;
+        final int landmarkEpisode;
+        final String landmarkScene;
 
         Work(String nameCn, String nameJa, List<String> aliases) {
-            this(nameCn, nameJa, aliases, 0);
+            this(nameCn, nameJa, aliases, 0, "", 0, "");
         }
 
-        Work(String nameCn, String nameJa, List<String> aliases, int bangumiSubjectId) {
+        Work(String nameCn, String nameJa, List<String> aliases, int bangumiSubjectId,
+             String landmarkRelation, int landmarkEpisode, String landmarkScene) {
             this.nameCn = candidateTitle(nameCn);
             this.nameJa = candidateTitle(nameJa);
             this.aliases = Collections.unmodifiableList(unique(aliases));
             this.bangumiSubjectId = bangumiSubjectId;
+            this.landmarkRelation = landmarkRelation;
+            this.landmarkEpisode = landmarkEpisode;
+            this.landmarkScene = landmarkScene;
         }
 
         String preferredName() { return nameCn.isEmpty() ? nameJa : nameCn; }
+        boolean hasLandmarkSceneEvidence() {
+            return bangumiSubjectId > 0 && (landmarkRelation.isEmpty() || landmarkRelation.equals("scene"));
+        }
+
+        String landmarkEvidenceLabel() {
+            if (bangumiSubjectId <= 0) return "";
+            switch (landmarkRelation) {
+                case "scene":
+                    String label = landmarkEpisode > 0 ? "取景 · 第 " + landmarkEpisode + " 集" : "有取景资料";
+                    return landmarkScene.isEmpty() ? label : label + " · " + landmarkScene;
+                case "pilgrimage": return "官方巡礼关联 · 分镜待核实";
+                case "collaboration": return "官方联名或展览";
+                case "web_search": return "联网找到的地标线索 · 待核实";
+                default: return "地标关联 · Bangumi 已校验";
+            }
+        }
+
         List<String> displayNames() {
             List<String> names = new ArrayList<>();
             add(names, nameCn);
@@ -59,18 +83,22 @@ final class AnimeCandidateGroups {
                 if (!item.isJsonObject()) continue;
                 JsonObject object = item.getAsJsonObject();
                 Work work = new Work(text(object.get("name_cn")), text(object.get("name_ja")),
-                        strings(object.get("aliases")), subjectId(object.get("bangumi_subject_id")));
+                        strings(object.get("aliases")), subjectId(object.get("bangumi_subject_id")),
+                        text(object.get("landmark_relation")), subjectId(object.get("landmark_episode")),
+                        text(object.get("landmark_scene")));
                 if (work.preferredName().isEmpty()) continue;
                 int duplicate = -1;
                 for (int i = 0; i < groups.size(); i++) if (sameWork(groups.get(i), work)) { duplicate = i; break; }
                 if (duplicate < 0) groups.add(work);
                 else {
                     Work old = groups.get(duplicate);
+                    Work evidence = old.landmarkRelation.isEmpty() ? work : old;
                     List<String> aliases = old.searchNames();
                     aliases.addAll(work.searchNames());
                     groups.set(duplicate, new Work(old.nameCn.isEmpty() ? work.nameCn : old.nameCn,
                             old.nameJa.isEmpty() ? work.nameJa : old.nameJa, aliases,
-                            Math.max(old.bangumiSubjectId, work.bangumiSubjectId)));
+                            Math.max(old.bangumiSubjectId, work.bangumiSubjectId),
+                            evidence.landmarkRelation, evidence.landmarkEpisode, evidence.landmarkScene));
                 }
             }
         }

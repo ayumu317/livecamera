@@ -1583,10 +1583,10 @@ public class MainActivity extends AppCompatActivity {
                     int candidateSubjectId = work.bangumiSubjectId > 0
                             ? work.bangumiSubjectId
                             : (matchesConfirmed ? Math.max(0, activeSubjectId) : 0);
-                    boolean verified = candidateSubjectId > 0 || matchesConfirmed;
-                    String evidenceNote = matchesConfirmed
-                            ? "已确认当前作品"
-                            : (candidateSubjectId > 0 ? "已匹配 Bangumi 作品条目" : "视觉候选待核实");
+                    boolean verified = work.hasLandmarkSceneEvidence()
+                            || (matchesConfirmed && work.bangumiSubjectId <= 0);
+                    String evidenceNote = chooseFirstNonBlank(work.landmarkEvidenceLabel(),
+                            matchesConfirmed ? "已确认当前作品" : "视觉候选待核实");
                     String key = displayName.trim().toLowerCase(Locale.ROOT);
                     PilgrimAssistantStore.WorkCandidate candidate = new PilgrimAssistantStore.WorkCandidate(
                             displayName,
@@ -3134,8 +3134,11 @@ public class MainActivity extends AppCompatActivity {
         if (animeName.equals(parsedResult.personalCorrectionWork)) {
             content.addView(createCandidateText("来自你对这张照片的纠正", 13, false));
         }
-        if (work.bangumiSubjectId > 0) {
-            content.addView(createCandidateText("地标关联 · Bangumi 已校验", 13, false));
+        String evidence = work.landmarkEvidenceLabel();
+        if (!evidence.isEmpty()) {
+            content.addView(createCandidateText(evidence, 13, false));
+        } else if (expandSeries && !animeName.equals(parsedResult.personalCorrectionWork)) {
+            content.addView(createCandidateText("AI 推测 · 待核实", 13, false));
         }
         if (showConfirm) {
             MaterialButton button = createCandidateActionButton("选定此作品", true);
