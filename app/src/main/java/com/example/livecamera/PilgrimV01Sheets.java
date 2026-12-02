@@ -3223,6 +3223,12 @@ public final class PilgrimV01Sheets {
             pInner.addView(pTop);
 
             if (targetPlanIdRef[0] == 0) {
+                if (etNewPlanName.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) etNewPlanName.getParent()).removeView(etNewPlanName);
+                }
+                if (etNewDestName.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) etNewDestName.getParent()).removeView(etNewDestName);
+                }
                 LinearLayout.LayoutParams f1 = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 f1.topMargin = dp(activity, 10);
