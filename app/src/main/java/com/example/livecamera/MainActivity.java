@@ -1593,7 +1593,10 @@ public class MainActivity extends AppCompatActivity {
                             candidateSubjectId,
                             spotName,
                             verified,
-                            evidenceNote
+                            evidenceNote,
+                            "",
+                            "",
+                            work.landmarkRelation
                     );
                     Integer existingIdx = indexByKey.get(key);
                     if (existingIdx == null) {
@@ -3132,13 +3135,21 @@ public class MainActivity extends AppCompatActivity {
             content.addView(nameView);
         }
         if (animeName.equals(parsedResult.personalCorrectionWork)) {
-            content.addView(createCandidateText("来自你对这张照片的纠正", 13, false));
+            content.addView(createCandidateEvidenceBadge("来自你对这张照片的纠正", 1));
         }
         String evidence = work.landmarkEvidenceLabel();
         if (!evidence.isEmpty()) {
-            content.addView(createCandidateText(evidence, 13, false));
+            int tier;
+            if (work.hasLandmarkSceneEvidence()) {
+                tier = 2; // verified scene evidence (emerald)
+            } else if ("collaboration".equals(work.landmarkRelation) || "pilgrimage".equals(work.landmarkRelation)) {
+                tier = 1; // official collaboration / pilgrimage (primary)
+            } else {
+                tier = 0; // web search / pending clue (amber)
+            }
+            content.addView(createCandidateEvidenceBadge(evidence, tier));
         } else if (expandSeries && !animeName.equals(parsedResult.personalCorrectionWork)) {
-            content.addView(createCandidateText("AI 推测 · 待核实", 13, false));
+            content.addView(createCandidateEvidenceBadge("AI 推测 · 待核实", 0));
         }
         if (showConfirm) {
             MaterialButton button = createCandidateActionButton("选定此作品", true);
@@ -6319,6 +6330,53 @@ public class MainActivity extends AppCompatActivity {
         params.topMargin = bold ? dp(2) : dp(8);
         textView.setLayoutParams(params);
         return textView;
+    }
+
+    /**
+     * Semantic evidence pill for candidate cards while preserving the single TextView child contract.
+     * tier: 2 = verified scene (emerald), 1 = official collab/personal (primary), 0 = unverified/AI clue (amber).
+     */
+    private TextView createCandidateEvidenceBadge(String text, int tier) {
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        TextView badge = new TextView(this);
+        badge.setText(text);
+        badge.setTextSize(12.5f);
+        badge.setIncludeFontPadding(false);
+        badge.setLineSpacing(dp(2), 1.0f);
+        badge.setTypeface(badge.getTypeface(), android.graphics.Typeface.BOLD);
+        badge.setPadding(dp(10), dp(5), dp(10), dp(5));
+
+        int bgColor;
+        int fgColor;
+        int strokeColor;
+        if (tier == 2) {
+            bgColor = palette.isDark ? android.graphics.Color.parseColor("#16372C") : android.graphics.Color.parseColor("#EAF8F1");
+            fgColor = palette.isDark ? android.graphics.Color.parseColor("#6EE7B7") : android.graphics.Color.parseColor("#0F7B58");
+            strokeColor = palette.isDark ? android.graphics.Color.parseColor("#245B49") : android.graphics.Color.parseColor("#BEEAD3");
+        } else if (tier == 1) {
+            bgColor = palette.softPrimaryBg;
+            fgColor = palette.primary;
+            strokeColor = palette.stroke;
+        } else {
+            bgColor = palette.isDark ? android.graphics.Color.parseColor("#3B2C17") : android.graphics.Color.parseColor("#FFF7E6");
+            fgColor = palette.isDark ? android.graphics.Color.parseColor("#FCD34D") : android.graphics.Color.parseColor("#9A5400");
+            strokeColor = palette.isDark ? android.graphics.Color.parseColor("#6B4B1E") : android.graphics.Color.parseColor("#F4D49C");
+        }
+        badge.setTextColor(fgColor);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        bg.setColor(bgColor);
+        bg.setStroke(Math.max(1, dp(1)), strokeColor);
+        badge.setBackground(bg);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        params.topMargin = dp(8);
+        badge.setLayoutParams(params);
+        return badge;
     }
 
     private MaterialButton createCandidateActionButton(String text) {

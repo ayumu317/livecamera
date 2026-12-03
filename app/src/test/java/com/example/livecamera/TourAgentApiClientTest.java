@@ -1241,4 +1241,241 @@ public class TourAgentApiClientTest {
         assertNotNull(req);
         assertEquals("/v1/chat/completions", req.getPath());
     }
+
+    @Test
+    public void sendMessageWithEndpoint_cloud404_autoFallsBackToConfiguredDirectModelWithCarriedContext() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(404)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"code\":404,\"success\":false,\"data\":null,\"message\":\"接口不存在\"}"));
+
+        MockWebServer directServer = new MockWebServer();
+        directServer.start();
+        try {
+            directServer.enqueue(new MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("{\"id\":\"cmpl_fb_1\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"彩虹大桥在《东京地震8.0》有已核实取景，《虹咲学园第二季》为官方联名。\"},\"finish_reason\":\"stop\"}]}"));
+
+            TourAgentApiClient client = new TourAgentApiClient(null, server.url("/").toString());
+            AgentModelSettings.ResolvedEndpoint fallbackEp = new AgentModelSettings.ResolvedEndpoint(
+                    AgentModelSettings.PROVIDER_OPENCODE_GO,
+                    "DeepSeek V4.1 Flash",
+                    directServer.url("/v1").toString(),
+                    "deepseek-v4.1-flash",
+                    AgentModelSettings.PROTOCOL_OPENAI_CHAT,
+                    "demo-fallback-cred",
+                    "medium",
+                    true,
+                    false,
+                    300_000
+            );
+
+            List<TourAgentModels.VisionWorkCandidate> candidates = Arrays.asList(
+                    new TourAgentModels.VisionWorkCandidate(
+                            "东京地震8.0", 1728, "彩虹大桥", true, "取景 · 第 1 集 · 桥体全景", "https://example.com/scene", "scene"
+                    ),
+                    new TourAgentModels.VisionWorkCandidate(
+                            "LoveLive! 虹咲学园学园偶像同好会 第二季", 336624, "彩虹大桥", false, "官方联名或展览", "", "collaboration"
+                    )
+            );
+            TourAgentModels.AgentContextSnapshot ctx = new TourAgentModels.AgentContextSnapshot(
+                    "home_result", "东京地震8.0", 1728, "彩虹大桥", "东京都港区台场",
+                    35.6366, 139.7631, 0, "", null, null, "", ""
+            ).withVerifiedWorkCandidates(candidates);
+
+            CountDownLatch latch = new CountDownLatch(1);
+            List<String> stages = new ArrayList<>();
+            AtomicReference<TourAgentModels.AgentTurnResult> resultRef = new AtomicReference<>();
+            AtomicReference<Exception> errRef = new AtomicReference<>();
+
+            client.sendMessageWithEndpoint(
+                    "sess_cloud_fb",
+                    "刚才识别出的候选作品里哪个是真正取景的？",
+                    "ask_scene",
+                    Collections.emptyList(),
+                    ctx,
+                    null,
+                    null,
+                    false,
+                    "bearer-demo-cred",
+                    "tester",
+                    null,
+                    fallbackEp,
+                    new TourAgentApiClient.StreamCallback() {
+                        @Override
+                        public void onStage(@NonNull String stageLabel) {
+                            stages.add(stageLabel);
+                        }
+
+                        @Override
+                        public void onDelta(@NonNull String textChunk) {
+                        }
+
+                        @Override
+                        public void onCard(@NonNull TourAgentModels.AgentCard card) {
+                        }
+
+                        @Override
+                        public void onComplete(@NonNull TourAgentModels.AgentTurnResult result) {
+                            resultRef.set(result);
+                            latch.countDown();
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            errRef.set(error);
+                            latch.countDown();
+                        }
+                    }
+            );
+
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+            assertNull(errRef.get());
+            TourAgentModels.AgentTurnResult result = resultRef.get();
+            assertNotNull(result);
+            assertEquals("direct_fallback", result.mode);
+            assertTrue(result.reply.contains("东京地震8.0"));
+            assertTrue(stages.stream().anyMatch(s -> s.contains("自动切换") && s.contains("DeepSeek V4.1 Flash")));
+
+            RecordedRequest cloudReq = server.takeRequest(2, TimeUnit.SECONDS);
+            assertNotNull(cloudReq);
+            assertEquals("/api/app/agent/chat", cloudReq.getPath());
+
+            RecordedRequest directReq = directServer.takeRequest(2, TimeUnit.SECONDS);
+            assertNotNull(directReq);
+            assertEquals("/v1/chat/completions", directReq.getPath());
+            String directBody = directReq.getBody().readUtf8();
+            assertTrue("Expected 4096 max_tokens for reasoning safety", directBody.contains("\"max_tokens\":4096"));
+            assertTrue("Expected carried verified work in prompt", directBody.contains("东京地震8.0"));
+            assertTrue("Expected carried collaboration work in prompt", directBody.contains("官方联名或展览"));
+        } finally {
+            directServer.shutdown();
+        }
+    }
+
+    @Test
+    public void sendMessageWithEndpoint_cloud404_noDirectFallback_acknowledgesCarriedContextAndQuestion() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(404)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"code\":404,\"success\":false,\"data\":null,\"message\":\"接口不存在\"}"));
+
+        TourAgentApiClient client = new TourAgentApiClient(null, server.url("/").toString());
+        TourAgentModels.AgentContextSnapshot ctx = new TourAgentModels.AgentContextSnapshot(
+                "home_result", "东京地震8.0", 0, "彩虹大桥", "东京都港区",
+                35.6366, 139.7631, 0, "", null, null, "", ""
+        ).withVerifiedWorkCandidates(Collections.singletonList(
+                new TourAgentModels.VisionWorkCandidate("东京地震8.0", 1728, "彩虹大桥", true, "取景 · 第 1 集", "", "scene")
+        ));
+
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<TourAgentModels.AgentTurnResult> resultRef = new AtomicReference<>();
+        AtomicReference<Exception> errRef = new AtomicReference<>();
+
+        client.sendMessageWithEndpoint(
+                "",
+                "彩虹大桥晚上什么时候亮灯？",
+                "ask_scene",
+                Collections.emptyList(),
+                ctx,
+                null,
+                null,
+                false,
+                null,
+                "anon",
+                null,
+                null,
+                new TourAgentApiClient.StreamCallback() {
+                    @Override public void onStage(@NonNull String stageLabel) {}
+                    @Override public void onDelta(@NonNull String textChunk) {}
+                    @Override public void onCard(@NonNull TourAgentModels.AgentCard card) {}
+                    @Override public void onComplete(@NonNull TourAgentModels.AgentTurnResult result) {
+                        resultRef.set(result);
+                        latch.countDown();
+                    }
+                    @Override public void onFailure(@NonNull Exception error) {
+                        errRef.set(error);
+                        latch.countDown();
+                    }
+                }
+        );
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertNull(errRef.get());
+        TourAgentModels.AgentTurnResult res = resultRef.get();
+        assertNotNull(res);
+        assertEquals("local_fallback", res.mode);
+        assertTrue(res.reply.contains("彩虹大桥"));
+        assertTrue(res.reply.contains("什么时候亮灯"));
+        assertTrue(res.reply.contains("模型与识图"));
+    }
+
+    @Test
+    public void chat_cloud404_autoFallsBackToDirectModelForExplainDetail() throws Exception {
+        server.enqueue(new MockResponse()
+                .setResponseCode(404)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"code\":404,\"success\":false,\"data\":null,\"message\":\"接口不存在\"}"));
+
+        MockWebServer directServer = new MockWebServer();
+        directServer.start();
+        try {
+            directServer.enqueue(new MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("{\"id\":\"cmpl_detail_1\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"详细解读：此处为台场海滨公园遥望彩虹大桥的经典机位。\"}}]}"));
+
+            TourAgentApiClient client = new TourAgentApiClient(null, server.url("/").toString());
+            AgentModelSettings.ResolvedEndpoint fallbackEp = new AgentModelSettings.ResolvedEndpoint(
+                    AgentModelSettings.PROVIDER_OPENCODE_GO,
+                    "DeepSeek V4.1 Flash",
+                    directServer.url("/v1").toString(),
+                    "deepseek-v4.1-flash",
+                    AgentModelSettings.PROTOCOL_OPENAI_CHAT,
+                    "demo-fallback-cred",
+                    "medium",
+                    true,
+                    false,
+                    300_000
+            );
+            TourAgentModels.AgentContextSnapshot ctx = new TourAgentModels.AgentContextSnapshot(
+                    "home_result", "东京地震8.0", 1728, "彩虹大桥", "台场",
+                    35.6366, 139.7631, 0, "", null, null, "", ""
+            );
+
+            CountDownLatch latch = new CountDownLatch(1);
+            AtomicReference<TourAgentModels.AgentTurnResult> resultRef = new AtomicReference<>();
+            AtomicReference<Exception> errRef = new AtomicReference<>();
+
+            client.chat(
+                    "sess_detail",
+                    "请详细解读这个机位",
+                    "explain_detail",
+                    Collections.emptyList(),
+                    ctx,
+                    null,
+                    "anon",
+                    fallbackEp,
+                    new TourAgentApiClient.ApiCallback<TourAgentModels.AgentTurnResult>() {
+                        @Override public void onSuccess(@NonNull TourAgentModels.AgentTurnResult result) {
+                            resultRef.set(result);
+                            latch.countDown();
+                        }
+                        @Override public void onFailure(@NonNull Exception error) {
+                            errRef.set(error);
+                            latch.countDown();
+                        }
+                    }
+            );
+
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+            assertNull(errRef.get());
+            assertNotNull(resultRef.get());
+            assertEquals("direct_fallback", resultRef.get().mode);
+            assertTrue(resultRef.get().reply.contains("台场海滨公园"));
+        } finally {
+            directServer.shutdown();
+        }
+    }
 }

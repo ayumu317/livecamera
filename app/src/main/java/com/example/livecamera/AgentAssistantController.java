@@ -774,7 +774,13 @@ public final class AgentAssistantController {
         updateSendButtonState();
         refreshContextMeter();
         AgentModelSettings.ResolvedEndpoint directEndpoint = modelSettings.resolveEffectiveDirectEndpoint();
+        AgentModelSettings.ResolvedEndpoint fallbackDirectEndpoint = directEndpoint == null
+                ? modelSettings.resolveFallbackDirectEndpoint()
+                : null;
         String thinkingModelLabel = directEndpoint != null ? directEndpoint.displayLabel : "巡礼服务端";
+        final String[] activeBadgeLabel = {
+                thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
+        };
         startThinkingIndicator("正在由 " + thinkingModelLabel + " 联动 APP 思考并整理建议…");
         streamingReplyView = null;
         streamingBadgeView = null;
@@ -797,6 +803,7 @@ public final class AgentAssistantController {
                 authCredential,
                 appUserId,
                 directEndpoint,
+                fallbackDirectEndpoint,
                 new TourAgentApiClient.StreamCallback() {
                     final StringBuilder streamed = new StringBuilder();
                     final StringBuilder streamedReasoning = new StringBuilder();
@@ -806,6 +813,14 @@ public final class AgentAssistantController {
                     public void onStage(@NonNull String stageLabel) {
                         mainHandler.post(() -> {
                             if (destroyed) return;
+                            if (directEndpoint == null
+                                    && fallbackDirectEndpoint != null
+                                    && stageLabel.contains("自动切换")) {
+                                activeBadgeLabel[0] = fallbackDirectEndpoint.displayLabel + " · 自动直连";
+                                if (streamingBadgeView != null) {
+                                    streamingBadgeView.setText(activeBadgeLabel[0]);
+                                }
+                            }
                             startThinkingIndicator(stageLabel + "…");
                         });
                     }
@@ -817,9 +832,7 @@ public final class AgentAssistantController {
                         mainHandler.post(() -> {
                             if (destroyed) return;
                             if (streamingReplyView == null) {
-                                streamingReplyView = appendAssistantBubbleShell(
-                                        thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
-                                );
+                                streamingReplyView = appendAssistantBubbleShell(activeBadgeLabel[0]);
                             }
                             if (streamingReasoningBox != null && streamingReasoningView != null
                                     && modelSettings.isShowReasoningChainEnabled()) {
@@ -838,9 +851,7 @@ public final class AgentAssistantController {
                         mainHandler.post(() -> {
                             if (destroyed) return;
                             if (streamingReplyView == null) {
-                                streamingReplyView = appendAssistantBubbleShell(
-                                        thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
-                                );
+                                streamingReplyView = appendAssistantBubbleShell(activeBadgeLabel[0]);
                             }
                             streamingReplyView.setText(snapshot);
                             scrollToBottom();
@@ -877,19 +888,25 @@ public final class AgentAssistantController {
                             boolean isOfflineFallbackMode = "local_fallback".equals(result.mode)
                                     || "local_structured".equals(result.mode)
                                     || "local_assist".equals(result.mode);
-                            String effectiveBadgeLabel = isOfflineFallbackMode
-                                    ? "离线兜底"
-                                    : (thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel());
+                            boolean isDirectFallbackMode = "direct_fallback".equals(result.mode);
+                            String effectiveBadgeLabel;
+                            if (isOfflineFallbackMode) {
+                                effectiveBadgeLabel = "离线兜底";
+                            } else if (isDirectFallbackMode && fallbackDirectEndpoint != null) {
+                                effectiveBadgeLabel = fallbackDirectEndpoint.displayLabel + " · 自动直连";
+                            } else {
+                                effectiveBadgeLabel = activeBadgeLabel[0];
+                            }
                             String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
                             if (!finalReply.isEmpty()) {
                                 if (streamingReplyView == null) {
                                     streamingReplyView = appendAssistantBubbleShell(effectiveBadgeLabel);
-                                } else if (isOfflineFallbackMode && streamingBadgeView != null) {
-                                    streamingBadgeView.setText("离线兜底");
+                                } else if ((isOfflineFallbackMode || isDirectFallbackMode) && streamingBadgeView != null) {
+                                    streamingBadgeView.setText(effectiveBadgeLabel);
                                 }
                                 streamingReplyView.setText(finalReply);
-                            } else if (isOfflineFallbackMode && streamingBadgeView != null) {
-                                streamingBadgeView.setText("离线兜底");
+                            } else if ((isOfflineFallbackMode || isDirectFallbackMode) && streamingBadgeView != null) {
+                                streamingBadgeView.setText(effectiveBadgeLabel);
                             }
                             if (streamingReasoningView != null && streamedReasoning.length() > 0) {
                                 streamingReasoningView.setMaxLines(3);
@@ -1561,6 +1578,10 @@ public final class AgentAssistantController {
         hideContextPopover();
         String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
         String appUserId = authSession.getCurrentAppUserId();
+        AgentModelSettings.ResolvedEndpoint fallbackDirect = modelSettings.resolveEffectiveDirectEndpoint();
+        if (fallbackDirect == null) {
+            fallbackDirect = modelSettings.resolveFallbackDirectEndpoint();
+        }
 
         PilgrimV01Sheets.showLayeredGuideSheet(
                 activity,
@@ -1572,6 +1593,7 @@ public final class AgentAssistantController {
                 appUserId,
                 sessionId,
                 new ArrayList<>(messages),
+                fallbackDirect,
                 new PilgrimV01Sheets.GuideActionCallback() {
                     @Override
                     public void onConfirmSpotRequested() {
@@ -1927,7 +1949,8 @@ public final class AgentAssistantController {
                             vc.verifiedSpotEvidence,
                             vc.evidenceNote,
                             vc.sourceUrl,
-                            ""
+                            "",
+                            vc.landmarkRelation
                     ));
                 }
             }

@@ -152,6 +152,20 @@ public class TourAgentApiClient {
             @Nullable String appUserId,
             @NonNull ApiCallback<TourAgentModels.AgentTurnResult> callback
     ) {
+        chat(sessionId, message, intent, history, contextSnapshot, authCredential, appUserId, null, callback);
+    }
+
+    public void chat(
+            @Nullable String sessionId,
+            @NonNull String message,
+            @Nullable String intent,
+            @NonNull List<TourAgentModels.AgentChatMessage> history,
+            @NonNull TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable String authCredential,
+            @Nullable String appUserId,
+            @Nullable AgentModelSettings.ResolvedEndpoint fallbackDirectEndpoint,
+            @NonNull ApiCallback<TourAgentModels.AgentTurnResult> callback
+    ) {
         HttpUrl url = buildEndpoint("api/app/agent/chat");
         if (url == null) {
             callback.onFailure(new IllegalStateException("服务地址未配置"));
@@ -181,6 +195,20 @@ public class TourAgentApiClient {
                     ResponseBody body = res.body();
                     String raw = body == null ? "" : body.string();
                     if (!res.isSuccessful()) {
+                        if (code == 404
+                                && !isDomainNotFoundError(raw)
+                                && fallbackDirectEndpoint != null
+                                && fallbackDirectEndpoint.isReady()) {
+                            runDirectSingleChatFallback(
+                                    sessionId,
+                                    message,
+                                    intent,
+                                    contextSnapshot,
+                                    fallbackDirectEndpoint,
+                                    callback
+                            );
+                            return;
+                        }
                         callback.onFailure(buildSitesApiException(code, raw));
                         return;
                     }
@@ -202,6 +230,47 @@ public class TourAgentApiClient {
                 }
             }
         });
+    }
+
+    private void runDirectSingleChatFallback(
+            @Nullable String sessionId,
+            @NonNull String message,
+            @Nullable String intent,
+            @NonNull TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @NonNull AgentModelSettings.ResolvedEndpoint endpoint,
+            @NonNull ApiCallback<TourAgentModels.AgentTurnResult> callback
+    ) {
+        String effectiveSession = (sessionId == null || sessionId.trim().isEmpty())
+                ? "pa_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14)
+                : sessionId.trim();
+        String resolvedIntent = resolveLocalIntent(intent, message, contextSnapshot);
+        String systemPrompt = buildDirectSystemPrompt(contextSnapshot, null, "", false);
+        String userPrompt = buildEnrichedDirectUserPrompt(message, contextSnapshot, Collections.emptyList());
+        directClient.completeSinglePrompt(
+                endpoint,
+                effectiveSession,
+                systemPrompt,
+                userPrompt,
+                new OpenCodeDirectClient.SingleCompletionCallback() {
+                    @Override
+                    public void onSuccess(@NonNull String text) {
+                        callback.onSuccess(new TourAgentModels.AgentTurnResult(
+                                effectiveSession,
+                                resolvedIntent,
+                                Collections.emptyList(),
+                                text.trim(),
+                                Collections.emptyList(),
+                                endpoint.displayLabel,
+                                "direct_fallback"
+                        ));
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception error) {
+                        callback.onFailure(error);
+                    }
+                }
+        );
     }
 
     public void sendMessage(
@@ -227,6 +296,36 @@ public class TourAgentApiClient {
             @Nullable AppAgentBridge.LiveAppTelemetry liveTelemetry,
             @Nullable String authCredential,
             @Nullable String appUserId,
+            @NonNull StreamCallback callback
+    ) {
+        sendMessageInternal(
+                sessionId,
+                message,
+                intent,
+                history,
+                contextSnapshot,
+                compressedSummary,
+                liveTelemetry,
+                true,
+                authCredential,
+                appUserId,
+                null,
+                callback
+        );
+    }
+
+    private void sendMessageInternal(
+            @Nullable String sessionId,
+            @NonNull String message,
+            @Nullable String intent,
+            @NonNull List<TourAgentModels.AgentChatMessage> history,
+            @NonNull TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable String compressedSummary,
+            @Nullable AppAgentBridge.LiveAppTelemetry liveTelemetry,
+            boolean allowAppTakeover,
+            @Nullable String authCredential,
+            @Nullable String appUserId,
+            @Nullable AgentModelSettings.ResolvedEndpoint fallbackDirectEndpoint,
             @NonNull StreamCallback callback
     ) {
         HttpUrl url = buildEndpoint("api/app/agent/chat");
@@ -261,7 +360,26 @@ public class TourAgentApiClient {
                     if (!res.isSuccessful() || body == null) {
                         String rawErr = body == null ? "" : body.string();
                         if (code == 404 && !isDomainNotFoundError(rawErr)) {
-                            // Cloud route not deployed yet: provide seamless local pilgrimage assistance.
+                            // Cloud route not deployed yet: prefer the user's configured live direct model
+                            // before falling back to local structured assistance.
+                            if (fallbackDirectEndpoint != null && fallbackDirectEndpoint.isReady()) {
+                                callback.onStage("巡礼云端对话暂未开放，已自动切换 " + fallbackDirectEndpoint.displayLabel);
+                                runDirectModelTurn(
+                                        sessionId,
+                                        message,
+                                        intent,
+                                        history,
+                                        contextSnapshot,
+                                        compressedSummary,
+                                        liveTelemetry,
+                                        allowAppTakeover,
+                                        authCredential,
+                                        fallbackDirectEndpoint,
+                                        true,
+                                        callback
+                                );
+                                return;
+                            }
                             runLocalStructuredFallback(
                                     sessionId,
                                     message,
@@ -773,7 +891,39 @@ public class TourAgentApiClient {
             @Nullable AgentModelSettings.ResolvedEndpoint endpoint,
             @NonNull StreamCallback callback
     ) {
-        if (endpoint != null && endpoint.isReady()) {
+        sendMessageWithEndpoint(
+                sessionId,
+                message,
+                intent,
+                history,
+                contextSnapshot,
+                compressedSummary,
+                liveTelemetry,
+                allowAppTakeover,
+                authCredential,
+                appUserId,
+                endpoint,
+                null,
+                callback
+        );
+    }
+
+    public void sendMessageWithEndpoint(
+            @Nullable String sessionId,
+            @NonNull String message,
+            @Nullable String intent,
+            @NonNull List<TourAgentModels.AgentChatMessage> history,
+            @NonNull TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable String compressedSummary,
+            @Nullable AppAgentBridge.LiveAppTelemetry liveTelemetry,
+            boolean allowAppTakeover,
+            @Nullable String authCredential,
+            @Nullable String appUserId,
+            @Nullable AgentModelSettings.ResolvedEndpoint primaryDirectEndpoint,
+            @Nullable AgentModelSettings.ResolvedEndpoint fallbackDirectEndpoint,
+            @NonNull StreamCallback callback
+    ) {
+        if (primaryDirectEndpoint != null && primaryDirectEndpoint.isReady()) {
             runDirectModelTurn(
                     sessionId,
                     message,
@@ -784,12 +934,13 @@ public class TourAgentApiClient {
                     liveTelemetry,
                     allowAppTakeover,
                     authCredential,
-                    endpoint,
+                    primaryDirectEndpoint,
+                    false,
                     callback
             );
             return;
         }
-        sendMessage(
+        sendMessageInternal(
                 sessionId,
                 message,
                 intent,
@@ -797,8 +948,10 @@ public class TourAgentApiClient {
                 contextSnapshot,
                 compressedSummary,
                 liveTelemetry,
+                allowAppTakeover,
                 authCredential,
                 appUserId,
+                fallbackDirectEndpoint,
                 callback
         );
     }
@@ -893,8 +1046,9 @@ public class TourAgentApiClient {
         sb.append("1. 用简洁清晰的中文回复，绝不泄露内部技术名词（如 API、JSON、Token、Room、Anitabi、Bangumi 等）。\n");
         sb.append("2. 你已经打通 APP 信息通道，下方附有实时状态快照；当用户询问自己的手帐记录、待出行计划、当前设置、某部动漫的巡礼机位，或要求你打开某页面、切换主题/识别模式、打开相机/相册、记录手帐笔记时，请优先调用对应工具读取真实数据或执行接管，不要说「我无法查看 APP 信息」。\n");
         sb.append("3. 涉及向云端「待出行计划」新增站点时，必须调用 propose_add_spots_to_plan 生成「行程更新提案」卡片，明确提醒用户点击确认后才会写入行程，绝不可宣称已自动写入。\n");
+        sb.append("4. 当附带首页拍照识图结果与候选作品列表时，请直接围绕已携带的地点、候选作品与证据分级作答：严格区分「已核实取景来源」「官方联名/巡礼关联」与「AI 推测待核实」，切勿把推测当作实证，也不要编造未核实的具体集数或时间戳。\n");
         if (!allowAppTakeover) {
-            sb.append("4. 当前用户已在助手设置中关闭了主动接管权限，请仅提供文字建议，不要调用页面跳转或修改偏好工具。\n");
+            sb.append("5. 当前用户已在助手设置中关闭了主动接管权限，请仅提供文字建议，不要调用页面跳转或修改偏好工具。\n");
         }
         if (liveTelemetry != null) {
             sb.append("\n").append(liveTelemetry.buildPromptSummary(ctx));
@@ -916,6 +1070,7 @@ public class TourAgentApiClient {
             boolean allowAppTakeover,
             @Nullable String authCredential,
             @NonNull AgentModelSettings.ResolvedEndpoint endpoint,
+            boolean autoFallbackFromCloud,
             @NonNull StreamCallback callback
     ) {
         final String effectiveSession = (sessionId == null || sessionId.trim().isEmpty())
@@ -936,7 +1091,8 @@ public class TourAgentApiClient {
                     );
                     streamDirectLlmWithCards(
                             effectiveSession, intent, message, history, ctx, nearby,
-                            compressedSummary, liveTelemetry, allowAppTakeover, authCredential, endpoint, callback
+                            compressedSummary, liveTelemetry, allowAppTakeover, authCredential, endpoint,
+                            autoFallbackFromCloud, callback
                     );
                 }
 
@@ -944,7 +1100,8 @@ public class TourAgentApiClient {
                 public void onFailure(Exception e) {
                     streamDirectLlmWithCards(
                             effectiveSession, intent, message, history, ctx, Collections.emptyList(),
-                            compressedSummary, liveTelemetry, allowAppTakeover, authCredential, endpoint, callback
+                            compressedSummary, liveTelemetry, allowAppTakeover, authCredential, endpoint,
+                            autoFallbackFromCloud, callback
                     );
                 }
             });
@@ -952,8 +1109,88 @@ public class TourAgentApiClient {
         }
         streamDirectLlmWithCards(
                 effectiveSession, intent, message, history, ctx, Collections.emptyList(),
-                compressedSummary, liveTelemetry, allowAppTakeover, authCredential, endpoint, callback
+                compressedSummary, liveTelemetry, allowAppTakeover, authCredential, endpoint,
+                autoFallbackFromCloud, callback
         );
+    }
+
+    @NonNull
+    static String buildEnrichedDirectUserPrompt(
+            @NonNull String message,
+            @NonNull TourAgentModels.AgentContextSnapshot ctx,
+            @NonNull List<TourAgentModels.AgentStopItem> nearby
+    ) {
+        StringBuilder userPrompt = new StringBuilder();
+        userPrompt.append("用户提问：").append(message).append("\n");
+        if (!ctx.animeName.isEmpty()) userPrompt.append("当前选定/关联作品：《").append(ctx.animeName).append("》\n");
+        if (!ctx.locationName.isEmpty()) {
+            userPrompt.append("当前识别地点：").append(ctx.locationName)
+                    .append(ctx.spotConfirmed ? "（用户已确认具体机位）" : "（机位待进一步确认）")
+                    .append("\n");
+        }
+        if (!ctx.address.isEmpty()) userPrompt.append("参考地址：").append(ctx.address).append("\n");
+        if (ctx.sceneEvidence != null && ctx.sceneEvidence.isSceneVerified()) {
+            userPrompt.append("已核实分镜信息：");
+            if (!ctx.sceneEvidence.episode.isEmpty()) userPrompt.append(ctx.sceneEvidence.episode).append(" ");
+            String ts = ctx.sceneEvidence.formatTimestamp();
+            if (!ts.isEmpty()) userPrompt.append(ts).append(" ");
+            if (!ctx.sceneEvidence.note.isEmpty()) userPrompt.append(ctx.sceneEvidence.note);
+            userPrompt.append("\n");
+        }
+        PilgrimAssistantStore.VisionCandidatePartition candPartition =
+                PilgrimAssistantStore.partitionVisionCandidates(ctx.verifiedWorkCandidates, ctx.workCandidates);
+        if (!candPartition.verifiedSources.isEmpty() || !candPartition.unverifiedClues.isEmpty()) {
+            userPrompt.append("本次识图携带的候选作品与证据分级：\n");
+            int listed = 0;
+            for (TourAgentModels.VisionWorkCandidate vc : candPartition.verifiedSources) {
+                if (listed >= 6) break;
+                userPrompt.append("- [已核实取景来源] 《").append(vc.workName).append("》");
+                if (!vc.spotName.isEmpty()) userPrompt.append(" · 机位：").append(vc.spotName);
+                String note = PilgrimAssistantStore.scrubTechnicalJargon(vc.evidenceNote);
+                if (!note.isEmpty()) userPrompt.append("（").append(note).append("）");
+                userPrompt.append("\n");
+                listed++;
+            }
+            for (TourAgentModels.VisionWorkCandidate uc : candPartition.unverifiedClues) {
+                if (listed >= 12) break;
+                String tierTag = PilgrimAssistantStore.candidateRelationBadgeLabel(uc);
+                userPrompt.append("- [").append(tierTag).append("] 《").append(uc.workName).append("》");
+                if (!uc.spotName.isEmpty()) userPrompt.append(" · 地点：").append(uc.spotName);
+                String note = PilgrimAssistantStore.scrubTechnicalJargon(uc.evidenceNote);
+                if (!note.isEmpty() && !note.equals(tierTag)) userPrompt.append("（").append(note).append("）");
+                userPrompt.append("\n");
+                listed++;
+            }
+        }
+        if (!ctx.travelPlanTitle.isEmpty()) {
+            userPrompt.append("当前待出行计划：").append(ctx.travelPlanTitle)
+                    .append("（ID=").append(ctx.travelPlanId)
+                    .append("，已有 ").append(ctx.existingStops.size()).append(" 站）\n");
+        }
+        if (!nearby.isEmpty()) {
+            userPrompt.append("已查到的附近同作机位：");
+            for (int i = 0; i < nearby.size(); i++) {
+                TourAgentModels.AgentStopItem s = nearby.get(i);
+                if (i > 0) userPrompt.append("；");
+                userPrompt.append(s.name);
+                String dl = s.buildDistanceLabel();
+                if (!dl.isEmpty()) userPrompt.append("（").append(dl).append("）");
+                if (!s.episode.isEmpty()) userPrompt.append(" ").append(s.episode);
+            }
+            userPrompt.append("\n");
+        }
+        if (!ctx.diaryEntries.isEmpty()) {
+            userPrompt.append("页面附带手帐摘要（共 ").append(ctx.diaryEntries.size()).append(" 篇）：");
+            int lim = Math.min(6, ctx.diaryEntries.size());
+            for (int i = 0; i < lim; i++) {
+                TourAgentModels.AgentDiaryDigest d = ctx.diaryEntries.get(i);
+                if (i > 0) userPrompt.append("；");
+                userPrompt.append(d.work.isEmpty() ? d.location : d.work);
+                if (!d.location.isEmpty()) userPrompt.append("@").append(d.location);
+            }
+            userPrompt.append("\n");
+        }
+        return userPrompt.toString();
     }
 
     private void streamDirectLlmWithCards(
@@ -968,6 +1205,7 @@ public class TourAgentApiClient {
             boolean allowAppTakeover,
             @Nullable String authCredential,
             @NonNull AgentModelSettings.ResolvedEndpoint endpoint,
+            boolean autoFallbackFromCloud,
             @NonNull StreamCallback callback
     ) {
         final boolean requiresLogin = authCredential == null || authCredential.trim().isEmpty();
@@ -1026,40 +1264,7 @@ public class TourAgentApiClient {
         callback.onStage(stageMsg);
 
         String systemPrompt = buildDirectSystemPrompt(ctx, liveTelemetry, compressedSummary, allowAppTakeover);
-
-        StringBuilder userPrompt = new StringBuilder();
-        userPrompt.append("用户提问：").append(message).append("\n");
-        if (!ctx.animeName.isEmpty()) userPrompt.append("关联作品：《").append(ctx.animeName).append("》\n");
-        if (!ctx.locationName.isEmpty()) userPrompt.append("当前地点：").append(ctx.locationName).append("\n");
-        if (!ctx.address.isEmpty()) userPrompt.append("参考地址：").append(ctx.address).append("\n");
-        if (!ctx.travelPlanTitle.isEmpty()) {
-            userPrompt.append("当前待出行计划：").append(ctx.travelPlanTitle)
-                    .append("（ID=").append(ctx.travelPlanId)
-                    .append("，已有 ").append(ctx.existingStops.size()).append(" 站）\n");
-        }
-        if (!nearby.isEmpty()) {
-            userPrompt.append("已查到的附近同作机位：");
-            for (int i = 0; i < nearby.size(); i++) {
-                TourAgentModels.AgentStopItem s = nearby.get(i);
-                if (i > 0) userPrompt.append("；");
-                userPrompt.append(s.name);
-                String dl = s.buildDistanceLabel();
-                if (!dl.isEmpty()) userPrompt.append("（").append(dl).append("）");
-                if (!s.episode.isEmpty()) userPrompt.append(" ").append(s.episode);
-            }
-            userPrompt.append("\n");
-        }
-        if (!ctx.diaryEntries.isEmpty()) {
-            userPrompt.append("页面附带手帐摘要（共 ").append(ctx.diaryEntries.size()).append(" 篇）：");
-            int lim = Math.min(6, ctx.diaryEntries.size());
-            for (int i = 0; i < lim; i++) {
-                TourAgentModels.AgentDiaryDigest d = ctx.diaryEntries.get(i);
-                if (i > 0) userPrompt.append("；");
-                userPrompt.append(d.work.isEmpty() ? d.location : d.work);
-                if (!d.location.isEmpty()) userPrompt.append("@").append(d.location);
-            }
-            userPrompt.append("\n");
-        }
+        String userPromptText = buildEnrichedDirectUserPrompt(message, ctx, nearby);
 
         // Remove the latest user turn from history because we pass enriched userPrompt directly
         List<TourAgentModels.AgentChatMessage> priorHistory = history.size() > 1
@@ -1077,7 +1282,7 @@ public class TourAgentApiClient {
                 endpoint,
                 sessionId,
                 systemPrompt,
-                userPrompt.toString(),
+                userPromptText,
                 priorHistory,
                 toolsSchema,
                 toolExecutor,
@@ -1105,14 +1310,17 @@ public class TourAgentApiClient {
                             finalCards = new ArrayList<>(cards);
                         }
                         for (TourAgentModels.AgentCard c : finalCards) callback.onCard(c);
+                        String resultMode = fullContent.isEmpty()
+                                ? "local_fallback"
+                                : (autoFallbackFromCloud ? "direct_fallback" : endpoint.providerType);
                         callback.onComplete(new TourAgentModels.AgentTurnResult(
                                 sessionId,
                                 intent,
                                 new ArrayList<>(stages),
                                 finalReply,
                                 finalCards,
-                                resolvedModel,
-                                endpoint.providerType
+                                fullContent.isEmpty() ? "pilgrimage-local-assist" : resolvedModel,
+                                resultMode
                         ));
                     }
 
@@ -1966,7 +2174,31 @@ public class TourAgentApiClient {
                     + "」中的 " + ctx.existingStops.size() + " 处站点。建议把同片区机位集中安排在上午顺光与傍晚蓝调时段，在首页识别新机位后也可以随时一键串联加入。";
         }
         if (!ctx.animeName.isEmpty() || !ctx.locationName.isEmpty()) {
-            return "已同步当前地点「" + ctx.buildContextLabel() + "」。你可以继续让我查周边步行可达的同作机位、把这里整理进待出行计划，或给你一份拍摄光线建议。";
+            StringBuilder sb = new StringBuilder();
+            sb.append("已收到你的识图上下文「").append(ctx.buildContextLabel()).append("」");
+            PilgrimAssistantStore.VisionCandidatePartition part =
+                    PilgrimAssistantStore.partitionVisionCandidates(ctx.verifiedWorkCandidates, ctx.workCandidates);
+            if (!part.verifiedSources.isEmpty() || !part.unverifiedClues.isEmpty()) {
+                sb.append("（含 ");
+                if (!part.verifiedSources.isEmpty()) {
+                    sb.append(part.verifiedSources.size()).append(" 项已核实取景来源");
+                    if (!part.unverifiedClues.isEmpty()) sb.append("、");
+                }
+                if (!part.unverifiedClues.isEmpty()) {
+                    sb.append(part.unverifiedClues.size()).append(" 项待核实候选");
+                }
+                sb.append("）");
+            }
+            sb.append("。\n\n");
+            if (!isShortGreetingOrEmpty(message)) {
+                sb.append("当前线上对话接口尚未开放，且未检测到可用的直连模型密钥，离线兜底模式暂无法自由回答「")
+                        .append(buildQuestionSnippet(message))
+                        .append("」。\n\n");
+            }
+            sb.append("你可以立即这样继续：\n")
+                    .append("1. 点击底部「模型与识图」，配置直连模型密钥（或开启自配直连）后即可围绕本次识图结果自由追问；\n")
+                    .append("2. 打开左侧栏「作品核对」查看分级候选来源，或使用「现场导游」「路线草稿」继续规划。");
+            return sb.toString();
         }
         if (isShortGreetingOrEmpty(message)) {
             return "你好，我是你的巡礼领航助手。你可以问我周边同作机位、让我按顺路顺序编排半日/一日行程，或帮你总结已打卡的巡礼手帐。";

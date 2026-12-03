@@ -413,11 +413,12 @@ public final class PilgrimV01Sheets {
                 topRow.addView(tvName, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+                boolean isOfficial = PilgrimAssistantStore.isOfficialAssociationCandidate(cand);
                 TextView tvPending = createPillBadge(
                         activity,
-                        "待核实线索",
-                        amberTextColor(palette),
-                        amberBgColor(palette)
+                        PilgrimAssistantStore.candidateRelationBadgeLabel(cand),
+                        isOfficial ? palette.primary : amberTextColor(palette),
+                        isOfficial ? palette.softPrimaryBg : amberBgColor(palette)
                 );
                 LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -616,7 +617,7 @@ public final class PilgrimV01Sheets {
 
         TextView tvBadge = createPillBadge(
                 activity,
-                isCurrent ? "✦ 当前作品" : "已核实来源",
+                isCurrent ? "✦ 当前作品" : PilgrimAssistantStore.candidateRelationBadgeLabel(cand),
                 isCurrent ? Color.WHITE : emeraldTextColor(palette),
                 isCurrent ? palette.primary : emeraldBgColor(palette)
         );
@@ -719,6 +720,39 @@ public final class PilgrimV01Sheets {
             @Nullable String appUserId,
             @Nullable String sessionId,
             @Nullable List<TourAgentModels.AgentChatMessage> history,
+            @NonNull GuideActionCallback callback
+    ) {
+        AgentModelSettings settings = new AgentModelSettings(activity);
+        AgentModelSettings.ResolvedEndpoint fallbackDirect = settings.resolveEffectiveDirectEndpoint();
+        if (fallbackDirect == null) {
+            fallbackDirect = settings.resolveFallbackDirectEndpoint();
+        }
+        showLayeredGuideSheet(
+                activity,
+                contextSnapshot,
+                spotConfirmed,
+                verifiedEpisodeCitation,
+                apiClient,
+                authCred,
+                appUserId,
+                sessionId,
+                history,
+                fallbackDirect,
+                callback
+        );
+    }
+
+    public static void showLayeredGuideSheet(
+            @NonNull Activity activity,
+            @Nullable TourAgentModels.AgentContextSnapshot contextSnapshot,
+            boolean spotConfirmed,
+            @Nullable String verifiedEpisodeCitation,
+            @Nullable TourAgentApiClient apiClient,
+            @Nullable String authCred,
+            @Nullable String appUserId,
+            @Nullable String sessionId,
+            @Nullable List<TourAgentModels.AgentChatMessage> history,
+            @Nullable AgentModelSettings.ResolvedEndpoint fallbackDirectEndpoint,
             @NonNull GuideActionCallback callback
     ) {
         if (isActivityUnavailable(activity)) {
@@ -941,6 +975,7 @@ public final class PilgrimV01Sheets {
                     outboundSnapshot,
                     authCred,
                     appUserId,
+                    fallbackDirectEndpoint,
                     new TourAgentApiClient.ApiCallback<TourAgentModels.AgentTurnResult>() {
                         @Override
                         public void onSuccess(@NonNull TourAgentModels.AgentTurnResult result) {

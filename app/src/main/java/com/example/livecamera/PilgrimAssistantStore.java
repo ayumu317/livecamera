@@ -65,6 +65,7 @@ public final class PilgrimAssistantStore {
         @NonNull public final String evidenceNote;
         @NonNull public final String sourceUrl;
         @NonNull public final String pointId;
+        @NonNull public final String landmarkRelation;
 
         public WorkCandidate(
                 @NonNull String workName,
@@ -73,7 +74,7 @@ public final class PilgrimAssistantStore {
                 boolean hasVerifiedSpotEvidence,
                 @Nullable String evidenceNote
         ) {
-            this(workName, subjectId, spotName, hasVerifiedSpotEvidence, evidenceNote, "", "");
+            this(workName, subjectId, spotName, hasVerifiedSpotEvidence, evidenceNote, "", "", "");
         }
 
         public WorkCandidate(
@@ -85,6 +86,19 @@ public final class PilgrimAssistantStore {
                 @Nullable String sourceUrl,
                 @Nullable String pointId
         ) {
+            this(workName, subjectId, spotName, hasVerifiedSpotEvidence, evidenceNote, sourceUrl, pointId, "");
+        }
+
+        public WorkCandidate(
+                @NonNull String workName,
+                int subjectId,
+                @Nullable String spotName,
+                boolean hasVerifiedSpotEvidence,
+                @Nullable String evidenceNote,
+                @Nullable String sourceUrl,
+                @Nullable String pointId,
+                @Nullable String landmarkRelation
+        ) {
             this.workName = TourAgentModels.safeText(workName);
             this.subjectId = Math.max(0, subjectId);
             this.spotName = TourAgentModels.safeText(spotName);
@@ -92,6 +106,7 @@ public final class PilgrimAssistantStore {
             this.evidenceNote = TourAgentModels.safeText(evidenceNote);
             this.sourceUrl = TourAgentModels.safeText(sourceUrl);
             this.pointId = TourAgentModels.safeText(pointId);
+            this.landmarkRelation = TourAgentModels.safeText(landmarkRelation).toLowerCase(Locale.ROOT);
         }
 
         @NonNull
@@ -102,7 +117,8 @@ public final class PilgrimAssistantStore {
                     spotName,
                     hasVerifiedSpotEvidence,
                     evidenceNote,
-                    sourceUrl
+                    sourceUrl,
+                    landmarkRelation
             );
         }
 
@@ -116,6 +132,7 @@ public final class PilgrimAssistantStore {
             if (!evidenceNote.isEmpty()) o.addProperty("evidence_note", evidenceNote);
             if (!sourceUrl.isEmpty()) o.addProperty("source_url", sourceUrl);
             if (!pointId.isEmpty()) o.addProperty("point_id", pointId);
+            if (!landmarkRelation.isEmpty()) o.addProperty("landmark_relation", landmarkRelation);
             return o;
         }
 
@@ -132,9 +149,10 @@ public final class PilgrimAssistantStore {
                     TourAgentModels.optString(o, "source_url"),
                     TourAgentModels.optString(o, "landmark_source_url")
             );
+            String relation = TourAgentModels.optString(o, "landmark_relation");
             boolean verified = o.has("verified_spot_evidence")
                     ? TourAgentModels.optBoolean(o, "verified_spot_evidence")
-                    : (sid != null && sid > 0);
+                    : (sid != null && sid > 0 && (relation.isEmpty() || "scene".equalsIgnoreCase(relation)));
             return new WorkCandidate(
                     name,
                     sid == null ? 0 : sid,
@@ -142,7 +160,8 @@ public final class PilgrimAssistantStore {
                     verified,
                     TourAgentModels.optString(o, "evidence_note"),
                     srcUrl,
-                    TourAgentModels.optString(o, "point_id")
+                    TourAgentModels.optString(o, "point_id"),
+                    relation
             );
         }
     }
@@ -240,7 +259,47 @@ public final class PilgrimAssistantStore {
                 unverified.add(item);
             }
         }
+        verified.sort((a, b) -> Integer.compare(candidatePriorityRank(a), candidatePriorityRank(b)));
+        unverified.sort((a, b) -> Integer.compare(candidatePriorityRank(a), candidatePriorityRank(b)));
         return new VisionCandidatePartition(verified, unverified);
+    }
+
+    public static int candidatePriorityRank(@NonNull TourAgentModels.VisionWorkCandidate cand) {
+        String rel = cand.landmarkRelation;
+        if ("scene".equals(rel)) return 0;
+        if (cand.verifiedSpotEvidence) return 1;
+        if ("pilgrimage".equals(rel)) return 2;
+        if ("collaboration".equals(rel)) return 3;
+        if ("web_search".equals(rel)) return 4;
+        String note = cand.evidenceNote;
+        if (note.contains("取景")) return 0;
+        if (note.contains("官方联名") || note.contains("官方巡礼")) return 3;
+        if (note.contains("联网")) return 4;
+        return 5;
+    }
+
+    public static boolean isOfficialAssociationCandidate(@NonNull TourAgentModels.VisionWorkCandidate cand) {
+        if ("collaboration".equals(cand.landmarkRelation) || "pilgrimage".equals(cand.landmarkRelation)) {
+            return true;
+        }
+        return cand.evidenceNote.contains("官方联名") || cand.evidenceNote.contains("官方巡礼");
+    }
+
+    @NonNull
+    public static String candidateRelationBadgeLabel(@NonNull TourAgentModels.VisionWorkCandidate cand) {
+        if (cand.verifiedSpotEvidence) {
+            return "scene".equals(cand.landmarkRelation) ? "已核实取景" : "已核实来源";
+        }
+        if ("collaboration".equals(cand.landmarkRelation) || cand.evidenceNote.contains("官方联名")) {
+            return "官方联名或展览";
+        }
+        if ("pilgrimage".equals(cand.landmarkRelation) || cand.evidenceNote.contains("官方巡礼")) {
+            return "官方巡礼关联";
+        }
+        if ("web_search".equals(cand.landmarkRelation) || cand.evidenceNote.contains("联网")) {
+            return "联网线索待核实";
+        }
+        return "待核实线索";
     }
 
     /**

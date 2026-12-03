@@ -128,6 +128,7 @@ public class AccountSettingsPresentationTest {
             try (ActivityScenario<SettingsActivity> scenario = ActivityScenario.launch(SettingsActivity.class)) {
                 scenario.onActivity(a -> a.findViewById(R.id.rowManagementBackend).performClick());
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                android.os.SystemClock.sleep(350);
 
                 onView(withText(containsString("http://127.0.0.1:5176")))
                         .inRoot(isDialog())
@@ -144,7 +145,22 @@ public class AccountSettingsPresentationTest {
 
                 onView(withText("恢复默认服务地址"))
                         .inRoot(isDialog())
-                        .perform(click());
+                        .perform(new androidx.test.espresso.ViewAction() {
+                            @Override
+                            public org.hamcrest.Matcher<View> getConstraints() {
+                                return isDisplayed();
+                            }
+
+                            @Override
+                            public String getDescription() {
+                                return "perform direct click on dialog button";
+                            }
+
+                            @Override
+                            public void perform(androidx.test.espresso.UiController uiController, View view) {
+                                view.performClick();
+                            }
+                        });
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
 
                 String expectedDefault = TourManagementBackendConfig.resolveBaseUrl("", BuildConfig.MANAGEMENT_BASE_URL);
@@ -155,6 +171,21 @@ public class AccountSettingsPresentationTest {
                     TextView value = row.findViewById(R.id.tvSettingValue);
                     assertTrue(
                             "Expected default label after restore, got: " + value.getText(),
+                            value.getText().toString().contains("默认")
+                    );
+                });
+            }
+
+            // Re-open SettingsActivity after closing (simulating cold restart recovery from a dead local gateway)
+            try (ActivityScenario<SettingsActivity> restarted = ActivityScenario.launch(SettingsActivity.class)) {
+                String expectedDefault = TourManagementBackendConfig.resolveBaseUrl("", BuildConfig.MANAGEMENT_BASE_URL);
+                assertFalse(TourManagementBackendConfig.hasOverride(appContext));
+                assertEquals(expectedDefault, TourManagementBackendConfig.resolveBaseUrl(appContext));
+                restarted.onActivity(a -> {
+                    View row = a.findViewById(R.id.rowManagementBackend);
+                    TextView value = row.findViewById(R.id.tvSettingValue);
+                    assertTrue(
+                            "Expected default label to persist across restart, got: " + value.getText(),
                             value.getText().toString().contains("默认")
                     );
                 });

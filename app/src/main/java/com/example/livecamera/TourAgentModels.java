@@ -233,6 +233,7 @@ public final class TourAgentModels {
         public final boolean verifiedSpotEvidence;
         @NonNull public final String evidenceNote;
         @NonNull public final String sourceUrl;
+        @NonNull public final String landmarkRelation;
 
         public VisionWorkCandidate(
                 @NonNull String workName,
@@ -242,12 +243,25 @@ public final class TourAgentModels {
                 @Nullable String evidenceNote,
                 @Nullable String sourceUrl
         ) {
+            this(workName, subjectId, spotName, verifiedSpotEvidence, evidenceNote, sourceUrl, "");
+        }
+
+        public VisionWorkCandidate(
+                @NonNull String workName,
+                int subjectId,
+                @Nullable String spotName,
+                boolean verifiedSpotEvidence,
+                @Nullable String evidenceNote,
+                @Nullable String sourceUrl,
+                @Nullable String landmarkRelation
+        ) {
             this.workName = safeText(workName);
             this.subjectId = Math.max(0, subjectId);
             this.spotName = safeText(spotName);
             this.verifiedSpotEvidence = verifiedSpotEvidence;
             this.evidenceNote = safeText(evidenceNote);
             this.sourceUrl = safeText(sourceUrl);
+            this.landmarkRelation = safeText(landmarkRelation).toLowerCase(Locale.ROOT);
         }
 
         public boolean hasSubjectId() {
@@ -261,7 +275,10 @@ public final class TourAgentModels {
                     subjectId,
                     spotName,
                     verifiedSpotEvidence,
-                    evidenceNote
+                    evidenceNote,
+                    sourceUrl,
+                    "",
+                    landmarkRelation
             );
         }
 
@@ -274,6 +291,7 @@ public final class TourAgentModels {
             obj.addProperty("verified_spot_evidence", verifiedSpotEvidence);
             if (!evidenceNote.isEmpty()) obj.addProperty("evidence_note", evidenceNote);
             if (!sourceUrl.isEmpty()) obj.addProperty("source_url", sourceUrl);
+            if (!landmarkRelation.isEmpty()) obj.addProperty("landmark_relation", landmarkRelation);
             return obj;
         }
 
@@ -293,16 +311,18 @@ public final class TourAgentModels {
                     optString(obj, "source_url"),
                     optString(obj, "landmark_source_url")
             );
+            String relation = optString(obj, "landmark_relation");
             boolean verified = obj.has("verified_spot_evidence")
                     ? optBoolean(obj, "verified_spot_evidence")
-                    : !source.isEmpty();
+                    : (!source.isEmpty() || "scene".equalsIgnoreCase(relation));
             return new VisionWorkCandidate(
                     workName,
                     sid == null ? 0 : sid,
                     optString(obj, "spot_name"),
                     verified,
                     optString(obj, "evidence_note"),
-                    source
+                    source,
+                    relation
             );
         }
 
@@ -321,16 +341,18 @@ public final class TourAgentModels {
                     optOrgString(obj, "source_url"),
                     optOrgString(obj, "landmark_source_url")
             );
+            String relation = optOrgString(obj, "landmark_relation");
             boolean verified = obj.has("verified_spot_evidence") && !obj.isNull("verified_spot_evidence")
                     ? obj.optBoolean("verified_spot_evidence", false)
-                    : !source.isEmpty();
+                    : (!source.isEmpty() || "scene".equalsIgnoreCase(relation));
             return new VisionWorkCandidate(
                     workName,
                     sid,
                     optOrgString(obj, "spot_name"),
                     verified,
                     optOrgString(obj, "evidence_note"),
-                    source
+                    source,
+                    relation
             );
         }
     }

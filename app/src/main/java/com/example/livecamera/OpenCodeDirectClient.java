@@ -228,7 +228,7 @@ public final class OpenCodeDirectClient {
         JsonObject body = new JsonObject();
         body.addProperty("model", endpoint.modelId);
         body.addProperty("stream", false);
-        body.addProperty("max_tokens", 700);
+        body.addProperty("max_tokens", 2048);
         JsonArray msgs = new JsonArray();
         JsonObject sys = new JsonObject();
         sys.addProperty("role", "system");
@@ -341,7 +341,7 @@ public final class OpenCodeDirectClient {
         JsonObject body = new JsonObject();
         body.addProperty("model", endpoint.modelId);
         body.addProperty("stream", true);
-        body.addProperty("max_tokens", 1600);
+        body.addProperty("max_tokens", 4096);
         if (includeReasoningEffort
                 && endpoint.supportsReasoning
                 && !"none".equals(endpoint.reasoningEffort)) {
@@ -378,7 +378,7 @@ public final class OpenCodeDirectClient {
             public void onResponse(@NonNull Call call, @NonNull Response response) {
                 try (Response res = response) {
                     int code = res.code();
-                    if ((code == 400 || code == 422) && round == 0) {
+                    if ((code == 400 || code == 422) && accumulatedContent.length() == 0) {
                         if (includeReasoningEffort
                                 && (endpoint.ultraFast || (endpoint.supportsReasoning && !"none".equals(endpoint.reasoningEffort)))) {
                             executeOpenAiChatLoop(
@@ -387,7 +387,7 @@ public final class OpenCodeDirectClient {
                             );
                             return;
                         }
-                        if (includeTools) {
+                        if (includeTools && round == 0) {
                             executeOpenAiChatLoop(
                                     endpoint, sessionId, conversationMessages, null, null,
                                     false, false, round, accumulatedReasoning, accumulatedContent, callback
@@ -498,7 +498,7 @@ public final class OpenCodeDirectClient {
         }
         JsonObject body = new JsonObject();
         body.addProperty("model", endpoint.modelId);
-        body.addProperty("max_output_tokens", 1400);
+        body.addProperty("max_output_tokens", 4096);
         if (endpoint.supportsReasoning && !"none".equals(endpoint.reasoningEffort)) {
             JsonObject reasoning = new JsonObject();
             reasoning.addProperty("effort", endpoint.reasoningEffort);

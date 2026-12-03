@@ -406,6 +406,17 @@ public final class AgentModelSettings {
         return ep.isReady() ? ep : null;
     }
 
+    /**
+     * Resolves a ready configured direct endpoint (OpenCode Go or Custom) regardless of the
+     * explicit direct-mode switch, used only as an automatic live-model fallback when the
+     * Xunli cloud /api/app/agent/chat endpoint returns 404 (not deployed yet).
+     */
+    @Nullable
+    public ResolvedEndpoint resolveFallbackDirectEndpoint() {
+        ResolvedEndpoint ep = resolveActiveEndpoint();
+        return ep.isReady() ? ep : null;
+    }
+
     public static int effortAccentColorForIndex(int index) {
         int clamped = Math.max(0, Math.min(EFFORT_ACCENT_COLORS.length - 1, index));
         return EFFORT_ACCENT_COLORS[clamped];

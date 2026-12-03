@@ -1047,6 +1047,40 @@ public class PilgrimAssistantStoreTest {
         assertNoBannedTerms(msg409);
     }
 
+    @Test
+    public void partitionVisionCandidates_ordersByLandmarkRelationTierAndMapsSemanticBadges() {
+        List<TourAgentModels.VisionWorkCandidate> raw = Arrays.asList(
+                new TourAgentModels.VisionWorkCandidate("AI 推测作品", 0, "彩虹大桥", false, "AI 推测 · 待核实", "", ""),
+                new TourAgentModels.VisionWorkCandidate("联网线索作品", 9001, "彩虹大桥", false, "联网找到的地标线索 · 待核实", "", "web_search"),
+                new TourAgentModels.VisionWorkCandidate("虹咲学园第二季", 336624, "彩虹大桥", false, "官方联名或展览", "", "collaboration"),
+                new TourAgentModels.VisionWorkCandidate("官方巡礼作品", 8002, "彩虹大桥", false, "官方巡礼关联 · 分镜待核实", "", "pilgrimage"),
+                new TourAgentModels.VisionWorkCandidate("东京地震8.0", 1728, "彩虹大桥", true, "取景 · 第 1 集", "https://example.com/s", "scene")
+        );
+
+        PilgrimAssistantStore.VisionCandidatePartition part =
+                PilgrimAssistantStore.partitionVisionCandidates(raw, Collections.emptyList());
+
+        assertEquals(1, part.verifiedSources.size());
+        assertEquals("东京地震8.0", part.verifiedSources.get(0).workName);
+        assertEquals("已核实取景", PilgrimAssistantStore.candidateRelationBadgeLabel(part.verifiedSources.get(0)));
+
+        assertEquals(4, part.unverifiedClues.size());
+        assertEquals("官方巡礼作品", part.unverifiedClues.get(0).workName);
+        assertEquals("官方巡礼关联", PilgrimAssistantStore.candidateRelationBadgeLabel(part.unverifiedClues.get(0)));
+        assertTrue(PilgrimAssistantStore.isOfficialAssociationCandidate(part.unverifiedClues.get(0)));
+
+        assertEquals("虹咲学园第二季", part.unverifiedClues.get(1).workName);
+        assertEquals("官方联名或展览", PilgrimAssistantStore.candidateRelationBadgeLabel(part.unverifiedClues.get(1)));
+        assertTrue(PilgrimAssistantStore.isOfficialAssociationCandidate(part.unverifiedClues.get(1)));
+
+        assertEquals("联网线索作品", part.unverifiedClues.get(2).workName);
+        assertEquals("联网线索待核实", PilgrimAssistantStore.candidateRelationBadgeLabel(part.unverifiedClues.get(2)));
+        assertFalse(PilgrimAssistantStore.isOfficialAssociationCandidate(part.unverifiedClues.get(2)));
+
+        assertEquals("AI 推测作品", part.unverifiedClues.get(3).workName);
+        assertEquals("待核实线索", PilgrimAssistantStore.candidateRelationBadgeLabel(part.unverifiedClues.get(3)));
+    }
+
     private static void assertNoBannedTerms(String text) {
         for (String term : BANNED_UI_TERMS) {
             assertFalse("UI copy must never expose '" + term + "' in: " + text,

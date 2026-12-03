@@ -729,7 +729,9 @@ public final class AgentModelPickerSheet {
                     : "已开启自配直连，请在下方选择模型并配置密钥后生效");
             tvStatus.setTextColor(activeEp.isReady() ? palette.primary : palette.textSecondary);
         } else {
-            tvStatus.setText("当前通道：巡礼服务端（开启右侧开关可直连个人模型）");
+            tvStatus.setText(activeEp.isReady()
+                    ? "当前通道：巡礼服务端优先（云端对话暂未开放时自动切换 " + activeEp.displayLabel + "）"
+                    : "当前通道：巡礼服务端（开启右侧开关并配置密钥可直连个人模型）");
             tvStatus.setTextColor(palette.textSecondary);
         }
         tvStatus.setTextSize(12f);
