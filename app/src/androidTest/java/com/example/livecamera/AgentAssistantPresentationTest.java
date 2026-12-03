@@ -1071,6 +1071,30 @@ public class AgentAssistantPresentationTest {
         }
     }
 
+    @Test
+    public void modelPickerSheet_exposesOnlyUnifiedCustomThirdPartyChannelWithoutOpenCodeSection() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+        try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+            scenario.onActivity(activity -> {
+                View btnModels = activity.findViewById(R.id.btnAgentModelSettings);
+                assertNotNull(btnModels);
+                btnModels.performClick();
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            SystemClock.sleep(300L);
+
+            scenario.onActivity(activity -> {
+                assertNotNull("Expected unified custom model heading", findInGlobalWindows("自定义第三方模型"));
+                assertNotNull("Expected add custom model button", findInGlobalWindows("添加模型"));
+                assertTrue("Dedicated OpenCode Go section must be removed",
+                        findInGlobalWindows("OpenCode Go 频道") == null);
+                assertTrue("Dedicated OpenCode Go key row must be removed",
+                        findInGlobalWindows("OpenCode Go 频道密钥") == null);
+            });
+        }
+    }
+
     @Nullable
     private static View findTagInGlobalWindows(@NonNull String tag) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

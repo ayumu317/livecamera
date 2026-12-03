@@ -81,6 +81,7 @@ public final class AgentModelSettings {
     private static final String KEY_OPENCODE_CRED_OVERRIDE = "agent_opencode_credential";
     private static final String KEY_OPENCODE_CACHED_MODELS = "agent_opencode_cached_models";
     private static final String KEY_CUSTOM_MODELS = "agent_custom_models_json";
+    private static final String KEY_LEGACY_OPENCODE_MIGRATED = "agent_legacy_opencode_migrated";
 
     private static final Gson GSON = new Gson();
     private final SharedPreferences prefs;
@@ -214,6 +215,55 @@ public final class AgentModelSettings {
 
     public AgentModelSettings(@NonNull Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        migrateLegacyOpenCodeConfigIfNeeded();
+    }
+
+    /**
+     * One-time seamless migration: moves any previously configured legacy OpenCode Go credential
+     * into the unified Custom Third-Party Model list so existing users keep working without re-entering keys.
+     */
+    private void migrateLegacyOpenCodeConfigIfNeeded() {
+        if (prefs.getBoolean(KEY_LEGACY_OPENCODE_MIGRATED, false)) {
+            return;
+        }
+        String legacyCred = getOpenCodeCredential();
+        if (!legacyCred.isEmpty()) {
+            String legacyBase = getOpenCodeBaseUrl();
+            String legacyModelId = getActiveOpenCodeModelId();
+            List<CustomModelProfile> existing = new ArrayList<>(getCustomProfiles());
+            CustomModelProfile matched = null;
+            for (CustomModelProfile p : existing) {
+                if (p.baseUrl.equalsIgnoreCase(legacyBase) && p.modelId.equalsIgnoreCase(legacyModelId)) {
+                    matched = p;
+                    break;
+                }
+            }
+            if (matched == null) {
+                String label = prettifyModelLabel(legacyModelId);
+                for (ModelOption opt : getOpenCodeRecommendedModels()) {
+                    if (opt.id.equals(legacyModelId)) {
+                        label = opt.label;
+                        break;
+                    }
+                }
+                matched = new CustomModelProfile(
+                        "custom_migrated_direct",
+                        label,
+                        legacyBase,
+                        legacyModelId,
+                        PROTOCOL_OPENAI_CHAT,
+                        legacyCred,
+                        true
+                );
+                existing.add(0, matched);
+                saveCustomProfiles(existing);
+            }
+            if (!PROVIDER_CUSTOM.equals(prefs.getString(KEY_ACTIVE_PROVIDER, PROVIDER_CUSTOM))
+                    || getActiveCustomProfileId().isEmpty()) {
+                selectCustomProfile(matched.id);
+            }
+        }
+        prefs.edit().putBoolean(KEY_LEGACY_OPENCODE_MIGRATED, true).apply();
     }
 
     @NonNull
@@ -519,8 +569,12 @@ public final class AgentModelSettings {
         List<CustomModelProfile> current = new ArrayList<>(getCustomProfiles());
         current.removeIf(p -> p.id.equals(profileId));
         saveCustomProfiles(current);
-        if (PROVIDER_CUSTOM.equals(getActiveProvider()) && profileId.equals(getActiveCustomProfileId())) {
-            selectOpenCodeModel(DEFAULT_OPENCODE_MODEL_ID);
+        if (profileId.equals(getActiveCustomProfileId())) {
+            String nextId = current.isEmpty() ? "" : current.get(0).id;
+            prefs.edit()
+                    .putString(KEY_ACTIVE_PROVIDER, PROVIDER_CUSTOM)
+                    .putString(KEY_ACTIVE_CUSTOM_ID, nextId)
+                    .apply();
         }
     }
 
@@ -529,45 +583,51 @@ public final class AgentModelSettings {
         String effort = getReasoningEffort();
         boolean ultraFast = isUltraFastEnabled();
         int contextWindow = getContextWindowTokens();
-        if (PROVIDER_CUSTOM.equals(getActiveProvider())) {
-            String customId = getActiveCustomProfileId();
-            for (CustomModelProfile profile : getCustomProfiles()) {
+        List<CustomModelProfile> profiles = getCustomProfiles();
+        String customId = getActiveCustomProfileId();
+        CustomModelProfile chosen = null;
+        if (!customId.isEmpty()) {
+            for (CustomModelProfile profile : profiles) {
                 if (profile.id.equals(customId)) {
-                    return new ResolvedEndpoint(
-                            PROVIDER_CUSTOM,
-                            profile.label,
-                            profile.baseUrl,
-                            profile.modelId,
-                            profile.protocol,
-                            profile.credential,
-                            effort,
-                            profile.supportsReasoning,
-                            ultraFast,
-                            contextWindow
-                    );
+                    chosen = profile;
+                    break;
                 }
             }
         }
-        String modelId = getActiveOpenCodeModelId();
-        ModelOption matched = null;
-        for (ModelOption opt : getOpenCodeRecommendedModels()) {
-            if (opt.id.equals(modelId)) {
-                matched = opt;
-                break;
+        if (chosen == null && !profiles.isEmpty()) {
+            for (CustomModelProfile profile : profiles) {
+                if (!profile.baseUrl.isEmpty() && !profile.modelId.isEmpty() && !profile.credential.isEmpty()) {
+                    chosen = profile;
+                    break;
+                }
+            }
+            if (chosen == null) {
+                chosen = profiles.get(0);
             }
         }
-        String label = matched != null ? matched.label : prettifyModelLabel(modelId);
-        String protocol = matched != null ? matched.protocol : PROTOCOL_OPENAI_CHAT;
-        boolean supportsReasoning = matched == null || matched.supportsReasoning;
+        if (chosen != null) {
+            return new ResolvedEndpoint(
+                    PROVIDER_CUSTOM,
+                    chosen.label,
+                    chosen.baseUrl,
+                    chosen.modelId,
+                    chosen.protocol,
+                    chosen.credential,
+                    effort,
+                    chosen.supportsReasoning,
+                    ultraFast,
+                    contextWindow
+            );
+        }
         return new ResolvedEndpoint(
-                PROVIDER_OPENCODE_GO,
-                label,
-                getOpenCodeBaseUrl(),
-                modelId,
-                protocol,
-                getOpenCodeCredential(),
+                PROVIDER_CUSTOM,
+                "未配置第三方模型",
+                "",
+                "",
+                PROTOCOL_OPENAI_CHAT,
+                "",
                 effort,
-                supportsReasoning,
+                true,
                 ultraFast,
                 contextWindow
         );

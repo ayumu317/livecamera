@@ -242,7 +242,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Group 2: Channel & Custom Third-Party Models -->
+            <!-- Group 2: Custom Third-Party Model Channel -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -251,7 +251,7 @@
                 android:layout_marginBottom="8dp"
                 android:includeFontPadding="false"
                 android:letterSpacing="0.04"
-                android:text="频道密钥与第三方模型（与本机 Agent 对齐）"
+                android:text="自定义第三方模型渠道"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
                 android:textStyle="bold"
@@ -271,20 +271,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
-
-                    <include
-                        android:id="@+id/rowAgentOpenCodeChannel"
-                        layout="@layout/item_settings_row"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginStart="68dp"
-                        android:layout_marginEnd="16dp"
-                        android:background="@color/card_stroke"
-                        android:tag="divider_hairline" />
 
                     <include
                         android:id="@+id/rowAgentCustomModels"

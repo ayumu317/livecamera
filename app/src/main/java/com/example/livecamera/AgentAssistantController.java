@@ -3497,10 +3497,7 @@ public final class AgentAssistantController {
                 : null;
         String engineLabel;
         if (directEp != null) {
-            engineLabel = (AgentModelSettings.PROVIDER_CUSTOM.equals(directEp.providerType)
-                    ? "高级自配 · 第三方"
-                    : "高级自配 · OpenCode Go")
-                    + " · " + directEp.displayLabel;
+            engineLabel = "高级自配 · 第三方 · " + directEp.displayLabel;
         } else if (fallbackEp != null) {
             engineLabel = "巡礼服务端优先 · 备选 " + fallbackEp.displayLabel;
         } else {

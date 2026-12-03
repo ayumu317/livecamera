@@ -83,14 +83,11 @@ public final class AgentModelPickerSheet {
         titleCol.addView(tvTitle);
 
         TextView tvSub = new TextView(activity);
-        tvSub.setText("对话模型（OpenCode Go / 自定义）与首页识图配置互不干扰");
+        tvSub.setText("自定义第三方对话模型与首页识图配置互不干扰");
         tvSub.setTextSize(11.5f);
         tvSub.setTextColor(palette.textSecondary);
         titleCol.addView(tvSub);
         head.addView(titleCol);
-
-        MaterialButton btnRefresh = createPillButton(activity, "↻ 刷新", palette, false);
-        head.addView(btnRefresh);
         root.addView(head);
 
         NestedScrollView scroll = new NestedScrollView(activity);
@@ -121,63 +118,7 @@ public final class AgentModelPickerSheet {
                     () -> rebuildRef[0].run()
             ));
 
-            // Section 1: Recommended OpenCode Go models (Codex Screenshot 2 style)
-            addSectionLabel(activity, content, "推荐模型集 · OpenCode Go 频道", palette);
-            MaterialCardView openCodeCard = createGroupCard(activity, palette);
-            LinearLayout openCodeList = new LinearLayout(activity);
-            openCodeList.setOrientation(LinearLayout.VERTICAL);
-
-            boolean isOpenCodeActive = AgentModelSettings.PROVIDER_OPENCODE_GO.equals(agentSettings.getActiveProvider());
-            String activeModelId = agentSettings.getActiveOpenCodeModelId();
-            List<AgentModelSettings.ModelOption> recommended = agentSettings.getOpenCodeRecommendedModels();
-
-            for (int i = 0; i < recommended.size(); i++) {
-                final AgentModelSettings.ModelOption opt = recommended.get(i);
-                boolean selected = isOpenCodeActive && opt.id.equals(activeModelId);
-                openCodeList.addView(createModelRow(
-                        activity,
-                        opt.label,
-                        opt.subtitle,
-                        selected,
-                        palette,
-                        () -> {
-                            agentSettings.selectOpenCodeModel(opt.id);
-                            if (!agentSettings.getOpenCodeCredential().isEmpty()) {
-                                agentSettings.setAdvancedDirectModelEnabled(true);
-                                onChanged.run();
-                                Toast.makeText(activity, "已切换为直连模型：" + opt.label, Toast.LENGTH_SHORT).show();
-                                dialog.dismiss();
-                            } else {
-                                onChanged.run();
-                                rebuildRef[0].run();
-                                Toast.makeText(activity, "已选中 " + opt.label + "，请先在下方配置密钥后即可启用直连", Toast.LENGTH_SHORT).show();
-                            }
-                        }
-                ));
-                if (i < recommended.size() - 1) {
-                    openCodeList.addView(createDivider(activity, palette));
-                }
-            }
-            openCodeCard.addView(openCodeList);
-            content.addView(openCodeCard);
-
-            // OpenCode Go key status row
-            MaterialCardView keyCard = createGroupCard(activity, palette);
-            ((LinearLayout.LayoutParams) keyCard.getLayoutParams()).topMargin = dp(activity, 8);
-            keyCard.addView(createActionRow(
-                    activity,
-                    "OpenCode Go 频道密钥",
-                    agentSettings.getOpenCodeKeyStatusLabel(),
-                    "配置",
-                    palette,
-                    () -> showOpenCodeKeyDialog(activity, agentSettings, () -> {
-                        onChanged.run();
-                        rebuildRef[0].run();
-                    })
-            ));
-            content.addView(keyCard);
-
-            // Section 2: Custom Third-Party Models (aligned with local Personal Agent!)
+            // Section 1: Unified Custom Third-Party Models channel
             LinearLayout customHeader = new LinearLayout(activity);
             customHeader.setOrientation(LinearLayout.HORIZONTAL);
             customHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -188,7 +129,7 @@ public final class AgentModelPickerSheet {
             customHeader.setLayoutParams(chLp);
 
             TextView tvCustomTitle = new TextView(activity);
-            tvCustomTitle.setText("自定义第三方模型（与本机 Agent 一致）");
+            tvCustomTitle.setText("自定义第三方模型");
             tvCustomTitle.setTextSize(12f);
             tvCustomTitle.setTypeface(null, Typeface.BOLD);
             tvCustomTitle.setTextColor(palette.textSecondary);
@@ -213,17 +154,17 @@ public final class AgentModelPickerSheet {
 
             if (customs.isEmpty()) {
                 TextView empty = new TextView(activity);
-                empty.setText("尚未添加自定义第三方模型，支持任意 OpenAI / Anthropic 兼容接口。");
+                empty.setText("尚未添加自定义第三方模型。点击右上角「＋ 添加模型」，支持任意 OpenAI Chat / Responses 或 Anthropic 兼容接口。");
                 empty.setTextSize(12.5f);
                 empty.setTextColor(palette.textSecondary);
                 empty.setPadding(dp(activity, 14), dp(activity, 14), dp(activity, 14), dp(activity, 14));
                 customList.addView(empty);
             } else {
-                boolean isCustomActive = AgentModelSettings.PROVIDER_CUSTOM.equals(agentSettings.getActiveProvider());
                 String activeCustomId = agentSettings.getActiveCustomProfileId();
                 for (int i = 0; i < customs.size(); i++) {
                     final AgentModelSettings.CustomModelProfile p = customs.get(i);
-                    boolean selected = isCustomActive && p.id.equals(activeCustomId);
+                    boolean selected = p.id.equals(activeCustomId)
+                            || (activeCustomId.isEmpty() && i == 0);
                     customList.addView(createCustomModelRow(
                             activity,
                             p,
@@ -255,7 +196,7 @@ public final class AgentModelPickerSheet {
             customCard.addView(customList);
             content.addView(customCard);
 
-            // Section 3: Replicated Vision Recognition Settings (mutually independent from Agent chat models!)
+            // Section 2: Replicated Vision Recognition Settings (mutually independent from Agent chat models!)
             addSectionLabel(activity, content, "首页识图设置快捷同步（独立生效 · 互不干扰）", palette);
             MaterialCardView visionCard = createGroupCard(activity, palette);
             LinearLayout visionList = new LinearLayout(activity);
@@ -295,102 +236,7 @@ public final class AgentModelPickerSheet {
             content.addView(visionCard);
         };
 
-        btnRefresh.setOnClickListener(v -> {
-            UiMotionHelper.tick(v);
-            String cred = agentSettings.getOpenCodeCredential();
-            if (cred.isEmpty()) {
-                Toast.makeText(activity, "请先配置 OpenCode Go 密钥后再刷新模型列表", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            btnRefresh.setEnabled(false);
-            btnRefresh.setText("刷新中…");
-            OpenCodeDirectClient client = new OpenCodeDirectClient(activity);
-            client.fetchModels(
-                    agentSettings.getOpenCodeBaseUrl(),
-                    cred,
-                    "pa_sync_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8),
-                    new OpenCodeDirectClient.ModelsCallback() {
-                        @Override
-                        public void onSuccess(@NonNull List<String> modelIds) {
-                            agentSettings.saveDiscoveredOpenCodeModels(modelIds);
-                            mainHandler.post(() -> {
-                                btnRefresh.setEnabled(true);
-                                btnRefresh.setText("↻ 刷新");
-                                rebuildRef[0].run();
-                                Toast.makeText(activity, "已同步 OpenCode Go 最新模型列表（" + modelIds.size() + "）", Toast.LENGTH_SHORT).show();
-                            });
-                        }
-
-                        @Override
-                        public void onFailure(@NonNull Exception error) {
-                            mainHandler.post(() -> {
-                                btnRefresh.setEnabled(true);
-                                btnRefresh.setText("↻ 刷新");
-                                Toast.makeText(activity, "刷新失败：" + error.getMessage(), Toast.LENGTH_SHORT).show();
-                            });
-                        }
-                    }
-            );
-        });
-
         rebuildRef[0].run();
-        AppThemeStyler.applyToBottomSheet(activity, root);
-        AppThemeStyler.presentBottomSheet(dialog, root);
-    }
-
-    private static void showOpenCodeKeyDialog(
-            @NonNull AppCompatActivity activity,
-            @NonNull AgentModelSettings agentSettings,
-            @NonNull Runnable onSaved
-    ) {
-        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        BottomSheetDialog dialog = new BottomSheetDialog(activity);
-        LinearLayout root = createFormSheetRoot(activity, palette, "OpenCode Go 频道配置", "留空密钥则自动使用本机预置默认密钥；密钥仅保存在本地设备。");
-
-        EditText etUrl = addFormInput(activity, root, "接口 Base URL", agentSettings.getOpenCodeBaseUrl(), false, palette);
-        EditText etCred = addFormInput(activity, root, "覆盖密钥（留空保留当前默认）", "", true, palette);
-
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        aLp.topMargin = dp(activity, 14);
-        actions.setLayoutParams(aLp);
-
-        MaterialButton btnReset = createPillButton(activity, "恢复默认", palette, false);
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        rLp.rightMargin = dp(activity, 8);
-        btnReset.setLayoutParams(rLp);
-        btnReset.setOnClickListener(v -> {
-            agentSettings.clearOpenCodeOverride();
-            onSaved.run();
-            dialog.dismiss();
-            Toast.makeText(activity, "已恢复 OpenCode Go 默认配置", Toast.LENGTH_SHORT).show();
-        });
-
-        MaterialButton btnSave = createPillButton(activity, "保存配置", palette, true);
-        btnSave.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
-        btnSave.setOnClickListener(v -> {
-            String url = etUrl.getText() == null ? "" : etUrl.getText().toString().trim();
-            String cred = etCred.getText() == null ? "" : etCred.getText().toString().trim();
-            agentSettings.saveOpenCodeOverride(url.isEmpty() ? null : url, cred.isEmpty() ? null : cred);
-            boolean hasCred = !agentSettings.getOpenCodeCredential().isEmpty();
-            if (hasCred) {
-                agentSettings.selectOpenCodeModel(agentSettings.getActiveOpenCodeModelId());
-                agentSettings.setAdvancedDirectModelEnabled(true);
-            }
-            onSaved.run();
-            dialog.dismiss();
-            Toast.makeText(
-                    activity,
-                    hasCred ? "OpenCode Go 密钥已保存并启用自配直连" : "OpenCode Go 配置已保存",
-                    Toast.LENGTH_SHORT
-            ).show();
-        });
-
-        actions.addView(btnReset);
-        actions.addView(btnSave);
-        root.addView(actions);
-
         AppThemeStyler.applyToBottomSheet(activity, root);
         AppThemeStyler.presentBottomSheet(dialog, root);
     }
@@ -726,12 +572,12 @@ public final class AgentModelPickerSheet {
         if (directEnabled) {
             tvStatus.setText(activeEp.isReady()
                     ? "当前直连：" + activeEp.displayLabel
-                    : "已开启自配直连，请在下方选择模型并配置密钥后生效");
+                    : "已开启自配直连，请在下方点击「＋ 添加模型」后生效");
             tvStatus.setTextColor(activeEp.isReady() ? palette.primary : palette.textSecondary);
         } else {
             tvStatus.setText(activeEp.isReady()
                     ? "当前通道：巡礼服务端优先（云端对话暂未开放时自动切换 " + activeEp.displayLabel + "）"
-                    : "当前通道：巡礼服务端（开启右侧开关并配置密钥可直连个人模型）");
+                    : "当前通道：巡礼服务端（开启右侧开关并添加第三方模型可直连）");
             tvStatus.setTextColor(palette.textSecondary);
         }
         tvStatus.setTextSize(12f);
@@ -757,7 +603,7 @@ public final class AgentModelPickerSheet {
                 if (ep.isReady()) {
                     Toast.makeText(activity, "已切换为直连模型：" + ep.displayLabel, Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(activity, "已开启自配直连，请先在下方配置密钥或添加模型", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "已开启自配直连，请点击下方「＋ 添加模型」完成配置", Toast.LENGTH_SHORT).show();
                 }
             } else {
                 Toast.makeText(activity, "已切换为默认走巡礼服务端", Toast.LENGTH_SHORT).show();
@@ -767,7 +613,7 @@ public final class AgentModelPickerSheet {
         container.addView(topRow);
 
         TextView tvExplain = new TextView(activity);
-        tvExplain.setText("默认使用巡礼服务端；若服务端对话尚未上线或希望直连个人模型，可开启自配直连并在下方选择模型与配置密钥。");
+        tvExplain.setText("默认使用巡礼服务端；若服务端对话尚未上线或希望直连个人模型，可开启自配直连并在下方添加自定义第三方模型。");
         tvExplain.setTextSize(11.5f);
         tvExplain.setTextColor(palette.textSecondary);
         LinearLayout.LayoutParams exLp = new LinearLayout.LayoutParams(

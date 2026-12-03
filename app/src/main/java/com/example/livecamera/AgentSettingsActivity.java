@@ -61,7 +61,6 @@ public class AgentSettingsActivity extends AppCompatActivity {
     private View rowContextWindow;
     private View rowAutoCompact;
     private MaterialSwitch swAutoCompact;
-    private View rowOpenCodeChannel;
     private View rowCustomModels;
     private View rowVisionModel;
     private View rowVisionThinking;
@@ -115,7 +114,6 @@ public class AgentSettingsActivity extends AppCompatActivity {
         rowContextWindow = findViewById(R.id.rowAgentContextWindow);
         rowAutoCompact = findViewById(R.id.rowAgentAutoCompact);
         swAutoCompact = rowAutoCompact.findViewById(R.id.swSettingToggle);
-        rowOpenCodeChannel = findViewById(R.id.rowAgentOpenCodeChannel);
         rowCustomModels = findViewById(R.id.rowAgentCustomModels);
         rowVisionModel = findViewById(R.id.rowAgentVisionModel);
         rowVisionThinking = findViewById(R.id.rowAgentVisionThinking);
@@ -211,9 +209,6 @@ public class AgentSettingsActivity extends AppCompatActivity {
             if (swAutoCompact != null) swAutoCompact.setChecked(!swAutoCompact.isChecked());
         });
 
-        rowOpenCodeChannel.setOnClickListener(v ->
-                AgentModelPickerSheet.show(this, agentSettings, this::refreshAllRows));
-
         rowCustomModels.setOnClickListener(v ->
                 AgentModelPickerSheet.show(this, agentSettings, this::refreshAllRows));
 
@@ -259,7 +254,6 @@ public class AgentSettingsActivity extends AppCompatActivity {
         );
 
         AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
-        String providerTag = AgentModelSettings.PROVIDER_CUSTOM.equals(ep.providerType) ? "第三方" : "OpenCode Go";
 
         PaDeviceKeyStore.DeviceBinding paBinding = authSession.isLoggedIn()
                 ? paKeyStore.getBinding(authSession.getCurrentAppUserId())
@@ -291,7 +285,7 @@ public class AgentSettingsActivity extends AppCompatActivity {
                 R.drawable.ic_agent_compass,
                 "自配对话模型",
                 "开启上方高级自配直连后生效；关闭时默认走巡礼服务端模型",
-                ep.displayLabel + "（" + providerTag + "）",
+                ep.isReady() ? (ep.displayLabel + "（第三方）") : "未配置（点此添加）",
                 agentSettings.isAdvancedDirectModelEnabled() ? "直连中" : "服务端默认",
                 palette
         );
@@ -304,7 +298,7 @@ public class AgentSettingsActivity extends AppCompatActivity {
                 swAdvancedDirect,
                 R.drawable.ic_tune_model,
                 "启用高级自配直连模型",
-                "默认关闭（巡礼助手走服务端）；开启后使用下方自配 OpenCode Go 或第三方模型",
+                "默认关闭（巡礼助手走服务端）；开启后使用下方自定义第三方模型",
                 agentSettings.isAdvancedDirectModelEnabled(),
                 palette
         );
@@ -356,22 +350,12 @@ public class AgentSettingsActivity extends AppCompatActivity {
                 palette
         );
 
-        bindRow(
-                rowOpenCodeChannel,
-                R.drawable.ic_settings_tune,
-                "OpenCode Go 频道与密钥",
-                agentSettings.getOpenCodeBaseUrl(),
-                agentSettings.getOpenCodeKeyStatusLabel(),
-                null,
-                palette
-        );
-
         int customCount = agentSettings.getCustomProfiles().size();
         bindRow(
                 rowCustomModels,
                 R.drawable.ic_route_plan,
                 "自定义第三方模型管理",
-                "支持 OpenAI Chat / Responses / Anthropic 兼容接口，与本机 Agent 一致",
+                "统一管理第三方模型与访问密钥，支持 OpenAI / Anthropic 兼容接口",
                 customCount == 0 ? "未添加（点此新增）" : "已配置 " + customCount + " 个模型",
                 null,
                 palette
