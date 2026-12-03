@@ -979,6 +979,98 @@ public class AgentAssistantPresentationTest {
         }
     }
 
+    @Test
+    public void longRouteDraftCard_collapsesExtraStopsShowsHoursBadgesAndCopyAction() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        TourAuthSession auth = new TourAuthSession(appContext);
+        String appUserId = auth.getCurrentAppUserId();
+        AgentSessionStore sessionStore = new AgentSessionStore(appContext);
+        String testSessionId = "test_long_route_card_" + System.currentTimeMillis();
+
+        List<TourAgentModels.AgentStopItem> stops = Arrays.asList(
+                new TourAgentModels.AgentStopItem("第1站 须贺神社", "新宿区", "经典阶梯", 35.6852, 139.7224, "主场景", "", 0, 0, "existing", PilgrimAssistantStore.HOURS_VERIFIED, "全天开放", "你的名字。", 20),
+                new TourAgentModels.AgentStopItem("第2站 国立新美术馆", "港区", "咖啡厅", 35.6653, 139.7264, "中段", "", 900, 12, "proposed", PilgrimAssistantStore.HOURS_CLOSING_SOON, "18:00 闭馆", "你的名字。", 30),
+                new TourAgentModels.AgentStopItem("第3站 信浓町天桥", "新宿区", "黄昏桥段", 35.6801, 139.7202, "傍晚", "", 600, 8, "proposed", PilgrimAssistantStore.HOURS_UNKNOWN, "", "你的名字。", 15),
+                new TourAgentModels.AgentStopItem("第4站 四谷站", "新宿区", "汇合点", 35.6860, 139.7306, "前段", "", 500, 7, "proposed", PilgrimAssistantStore.HOURS_VERIFIED, "全天开放", "你的名字。", 15),
+                new TourAgentModels.AgentStopItem("第5站 东京站丸之内", "千代田区", "延伸机位", 35.6812, 139.7671, "延伸", "", 1500, 18, "proposed", PilgrimAssistantStore.HOURS_VERIFIED, "全天开放", "你的名字。", 20),
+                new TourAgentModels.AgentStopItem("第6站 涩谷晴空展望", "涩谷区", "夜景机位", 35.6580, 139.7016, "夜景", "", 1200, 15, "proposed", PilgrimAssistantStore.HOURS_CLOSING_SOON, "21:30 截止", "你的名字。", 25)
+        );
+        TourAgentModels.AgentCard routeCard = new TourAgentModels.AgentCard(
+                "route_draft",
+                "route_long_test",
+                "", "", "",
+                "你的名字。 · 顺路顺序建议",
+                "共 6 站 · 草稿尚未写入",
+                "draft",
+                0,
+                "你的名字。 巡礼路线",
+                false,
+                "", "",
+                null,
+                stops,
+                null,
+                "", ""
+        );
+        List<TourAgentModels.AgentChatMessage> msgs = Arrays.asList(
+                new TourAgentModels.AgentChatMessage(true, "帮我排 6 个点位的一日顺路巡礼", null, ""),
+                new TourAgentModels.AgentChatMessage(false, "已为你整理 6 处顺路点位与闭馆风险提醒。", Collections.singletonList(routeCard), "direct_fallback")
+        );
+        AgentSessionStore.SavedSession saved = new AgentSessionStore.SavedSession(
+                testSessionId,
+                "长路线折叠验收",
+                "",
+                "",
+                false,
+                "2026-12-03T05:00:00Z",
+                "2026-12-03T05:01:00Z",
+                "",
+                0,
+                0,
+                TourAgentModels.AgentContextSnapshot.empty(),
+                msgs
+        );
+        sessionStore.saveOrUpdateSession(appUserId, saved);
+
+        try {
+            Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+            try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+                scenario.onActivity(activity -> {
+                    AgentAssistantController controller = activity.getAgentController();
+                    assertNotNull(controller);
+                    controller.restoreSavedSession(saved);
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    View feed = activity.findViewById(R.id.layoutAgentFeed);
+                    assertNotNull(feed);
+                    assertNotNull("Expected copy action on assistant bubble", findViewWithExactText(feed, "复制"));
+                    assertNotNull("Expected closing soon risk summary", findViewContainingText(feed, "临近关门"));
+                    assertNotNull("Expected stop 1 visible", findViewContainingText(feed, "第1站 须贺神社"));
+                    View expandBtn = findViewContainingText(feed, "展开其余 2 站");
+                    assertNotNull("Long route (>4 stops) must render collapse toggle", expandBtn);
+                    View stop5Before = findViewContainingText(feed, "第5站 东京站丸之内");
+                    assertNotNull(stop5Before);
+                    assertFalse("Stop 5 should be collapsed initially", stop5Before.isShown());
+
+                    expandBtn.performClick();
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    View feed = activity.findViewById(R.id.layoutAgentFeed);
+                    View collapseBtn = findViewContainingText(feed, "收起部分站点");
+                    assertNotNull("Toggle should update to collapse label", collapseBtn);
+                    View stop6After = findViewContainingText(feed, "第6站 涩谷晴空展望");
+                    assertNotNull(stop6After);
+                    assertTrue("Stop 6 should be visible after expanding", stop6After.isShown());
+                });
+            }
+        } finally {
+            sessionStore.deleteSession(appUserId, testSessionId);
+        }
+    }
+
     @Nullable
     private static View findTagInGlobalWindows(@NonNull String tag) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

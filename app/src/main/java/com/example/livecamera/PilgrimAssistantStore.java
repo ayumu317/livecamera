@@ -567,6 +567,93 @@ public final class PilgrimAssistantStore {
         }
     }
 
+    public static final class RouteCardSummary {
+        public final int stopCount;
+        public final int totalWalkMinutes;
+        public final int totalStayMinutes;
+        public final int totalEstimatedMinutes;
+        public final int closingSoonCount;
+        public final int unknownHoursCount;
+        @NonNull public final String durationLabel;
+        @NonNull public final String riskLabel;
+
+        public RouteCardSummary(
+                int stopCount,
+                int totalWalkMinutes,
+                int totalStayMinutes,
+                int closingSoonCount,
+                int unknownHoursCount,
+                @NonNull String durationLabel,
+                @NonNull String riskLabel
+        ) {
+            this.stopCount = stopCount;
+            this.totalWalkMinutes = totalWalkMinutes;
+            this.totalStayMinutes = totalStayMinutes;
+            this.totalEstimatedMinutes = totalWalkMinutes + totalStayMinutes;
+            this.closingSoonCount = closingSoonCount;
+            this.unknownHoursCount = unknownHoursCount;
+            this.durationLabel = durationLabel;
+            this.riskLabel = riskLabel;
+        }
+    }
+
+    @NonNull
+    public static RouteCardSummary summarizeRouteStops(@Nullable List<TourAgentModels.AgentStopItem> stops) {
+        if (stops == null || stops.isEmpty()) {
+            return new RouteCardSummary(0, 0, 0, 0, 0, "", "");
+        }
+        int count = 0;
+        int walk = 0;
+        int stay = 0;
+        int closingSoon = 0;
+        int unknownHours = 0;
+        for (TourAgentModels.AgentStopItem s : stops) {
+            if (s == null) continue;
+            count++;
+            if (s.walkMinutes != null && s.walkMinutes > 0) {
+                walk += s.walkMinutes;
+            }
+            stay += Math.max(10, s.stayMinutes);
+            if (HOURS_CLOSING_SOON.equals(s.openHoursStatus)) {
+                closingSoon++;
+            } else if (HOURS_UNKNOWN.equals(s.openHoursStatus)) {
+                unknownHours++;
+            }
+        }
+        int total = walk + stay;
+        String duration;
+        if (total >= 60) {
+            int hrs = total / 60;
+            int mins = total % 60;
+            duration = mins == 0
+                    ? ("共 " + count + " 站 · 约 " + hrs + " 小时")
+                    : ("共 " + count + " 站 · 约 " + hrs + " 小时 " + mins + " 分钟");
+        } else {
+            duration = "共 " + count + " 站 · 约 " + total + " 分钟";
+        }
+        String risk = "";
+        if (closingSoon > 0 && unknownHours > 0) {
+            risk = closingSoon + " 站临近关门 · " + unknownHours + " 站开放时间待确认";
+        } else if (closingSoon > 0) {
+            risk = closingSoon + " 站临近关门，建议优先前往";
+        } else if (unknownHours > 0) {
+            risk = unknownHours + " 站开放时间待确认";
+        }
+        return new RouteCardSummary(count, walk, stay, closingSoon, unknownHours, duration, risk);
+    }
+
+    @NonNull
+    public static String formatStopHoursBadge(@NonNull TourAgentModels.AgentStopItem stop) {
+        String cleanLabel = scrubTechnicalJargon(stop.openHoursLabel);
+        if (HOURS_CLOSING_SOON.equals(stop.openHoursStatus)) {
+            return cleanLabel.isEmpty() ? "临近关门" : "临近关门 · " + cleanLabel;
+        }
+        if (HOURS_UNKNOWN.equals(stop.openHoursStatus)) {
+            return cleanLabel.isEmpty() ? UNKNOWN_HOURS_LABEL : cleanLabel;
+        }
+        return cleanLabel;
+    }
+
     public static class WorkRouteDraft {
         @NonNull public final String draftKey;
         @NonNull public final String workName;

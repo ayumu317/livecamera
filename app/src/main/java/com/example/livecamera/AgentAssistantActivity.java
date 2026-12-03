@@ -46,6 +46,11 @@ public class AgentAssistantActivity extends AppCompatActivity {
     @Nullable private AgentAssistantController controller;
     @Nullable private AgentSidebarController sidebarController;
     @Nullable private MyPaWorkspaceController myPaController;
+
+    @Nullable
+    AgentAssistantController getAgentController() {
+        return controller;
+    }
     @Nullable private OnBackPressedCallback drawerBackCallback;
 
     private String activeTab = TAB_PILGRIM;

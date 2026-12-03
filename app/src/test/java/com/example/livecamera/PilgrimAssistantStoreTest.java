@@ -1081,6 +1081,43 @@ public class PilgrimAssistantStoreTest {
         assertEquals("待核实线索", PilgrimAssistantStore.candidateRelationBadgeLabel(part.unverifiedClues.get(3)));
     }
 
+    @Test
+    public void summarizeRouteStops_computesDurationClosingRiskAndHoursBadges() {
+        List<TourAgentModels.AgentStopItem> stops = Arrays.asList(
+                new TourAgentModels.AgentStopItem(
+                        "须贺神社阶梯", "新宿区须贺町", "经典取景地", 35.6852, 139.7224,
+                        "剧场版", "", 0, 0, "existing",
+                        PilgrimAssistantStore.HOURS_VERIFIED, "全天开放", "你的名字。", 20
+                ),
+                new TourAgentModels.AgentStopItem(
+                        "国立新美术馆", "港区六本木", "咖啡厅取景", 35.6653, 139.7264,
+                        "剧场版", "", 1200, 15, "proposed",
+                        PilgrimAssistantStore.HOURS_CLOSING_SOON, "18:00 闭馆", "你的名字。", 30
+                ),
+                new TourAgentModels.AgentStopItem(
+                        "信浓町天桥", "新宿区信浓町", "黄昏通话桥段", 35.6801, 139.7202,
+                        "剧场版", "", 600, 10, "proposed",
+                        PilgrimAssistantStore.HOURS_UNKNOWN, "", "你的名字。", 15
+                )
+        );
+
+        PilgrimAssistantStore.RouteCardSummary summary = PilgrimAssistantStore.summarizeRouteStops(stops);
+        assertEquals(3, summary.stopCount);
+        assertEquals(25, summary.totalWalkMinutes);
+        assertEquals(65, summary.totalStayMinutes);
+        assertEquals(90, summary.totalEstimatedMinutes);
+        assertEquals(1, summary.closingSoonCount);
+        assertEquals(1, summary.unknownHoursCount);
+        assertEquals("共 3 站 · 约 1 小时 30 分钟", summary.durationLabel);
+        assertEquals("1 站临近关门 · 1 站开放时间待确认", summary.riskLabel);
+        assertNoBannedTerms(summary.durationLabel);
+        assertNoBannedTerms(summary.riskLabel);
+
+        assertEquals("全天开放", PilgrimAssistantStore.formatStopHoursBadge(stops.get(0)));
+        assertEquals("临近关门 · 18:00 闭馆", PilgrimAssistantStore.formatStopHoursBadge(stops.get(1)));
+        assertEquals("开放时间待确认", PilgrimAssistantStore.formatStopHoursBadge(stops.get(2)));
+    }
+
     private static void assertNoBannedTerms(String text) {
         for (String term : BANNED_UI_TERMS) {
             assertFalse("UI copy must never expose '" + term + "' in: " + text,
