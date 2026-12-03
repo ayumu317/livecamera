@@ -12,7 +12,18 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.RootMatchers.isDialog;
+import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
+import static androidx.test.espresso.matcher.ViewMatchers.withText;
+import static org.hamcrest.Matchers.containsString;
 import static org.junit.Assert.*;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import androidx.test.core.app.ApplicationProvider;
 
 @RunWith(AndroidJUnit4.class)
 public class AccountSettingsPresentationTest {
@@ -98,6 +109,62 @@ public class AccountSettingsPresentationTest {
                             .scrollTo(0, row.getTop()));
             });
             capture("settings-backend");
+        }
+    }
+
+    @Test
+    public void managementBackendDialog_showsAllActionsAndRestoresDefault() throws Exception {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        SharedPreferences prefs = appContext.getSharedPreferences(
+                TourManagementBackendConfig.PREFS_NAME, Context.MODE_PRIVATE);
+        boolean hadOverride = prefs.contains(TourManagementBackendConfig.PREF_MANAGEMENT_BASE_URL_OVERRIDE);
+        String savedOverride = prefs.getString(TourManagementBackendConfig.PREF_MANAGEMENT_BASE_URL_OVERRIDE, "");
+
+        try {
+            TourManagementBackendConfig.saveOverride(appContext, "http://127.0.0.1:5176");
+            assertTrue(TourManagementBackendConfig.hasOverride(appContext));
+            assertEquals("http://127.0.0.1:5176", TourManagementBackendConfig.resolveBaseUrl(appContext));
+
+            try (ActivityScenario<SettingsActivity> scenario = ActivityScenario.launch(SettingsActivity.class)) {
+                scenario.onActivity(a -> a.findViewById(R.id.rowManagementBackend).performClick());
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                onView(withText(containsString("http://127.0.0.1:5176")))
+                        .inRoot(isDialog())
+                        .check(matches(isDisplayed()));
+                onView(withText("编辑后台地址"))
+                        .inRoot(isDialog())
+                        .check(matches(isDisplayed()));
+                onView(withText("恢复默认服务地址"))
+                        .inRoot(isDialog())
+                        .check(matches(isDisplayed()));
+                onView(withText("测试当前连接"))
+                        .inRoot(isDialog())
+                        .check(matches(isDisplayed()));
+
+                onView(withText("恢复默认服务地址"))
+                        .inRoot(isDialog())
+                        .perform(click());
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                String expectedDefault = TourManagementBackendConfig.resolveBaseUrl("", BuildConfig.MANAGEMENT_BASE_URL);
+                assertFalse(TourManagementBackendConfig.hasOverride(appContext));
+                assertEquals(expectedDefault, TourManagementBackendConfig.resolveBaseUrl(appContext));
+                scenario.onActivity(a -> {
+                    View row = a.findViewById(R.id.rowManagementBackend);
+                    TextView value = row.findViewById(R.id.tvSettingValue);
+                    assertTrue(
+                            "Expected default label after restore, got: " + value.getText(),
+                            value.getText().toString().contains("默认")
+                    );
+                });
+            }
+        } finally {
+            if (hadOverride) {
+                TourManagementBackendConfig.saveOverride(appContext, savedOverride);
+            } else {
+                TourManagementBackendConfig.clearOverride(appContext);
+            }
         }
     }
 }

@@ -5,9 +5,12 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -15,11 +18,13 @@ import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
@@ -577,23 +582,89 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void openManagementBackendDialog() {
-        String[] actions = new String[] {"编辑后台地址", "恢复默认服务地址", "测试当前连接"};
-        new MaterialAlertDialogBuilder(this)
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        String currentUrl = TourManagementBackendConfig.resolveBaseUrl(this);
+        boolean hasOverride = TourManagementBackendConfig.hasOverride(this);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(dp(20), dp(12), dp(20), dp(4));
+
+        TextView tvAddress = new TextView(this);
+        tvAddress.setText("当前地址（" + (hasOverride ? "调试覆盖" : "默认线上") + "）：\n" + currentUrl);
+        tvAddress.setTextSize(13f);
+        tvAddress.setTextColor(palette.textSecondary);
+        tvAddress.setTextIsSelectable(true);
+        tvAddress.setLineSpacing(dp(3), 1f);
+        tvAddress.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable addrBg = new GradientDrawable();
+        addrBg.setShape(GradientDrawable.RECTANGLE);
+        addrBg.setCornerRadius(dp(12));
+        addrBg.setColor(palette.surfaceElevated);
+        addrBg.setStroke(dp(1), palette.stroke);
+        tvAddress.setBackground(addrBg);
+        LinearLayout.LayoutParams addrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        addrLp.bottomMargin = dp(12);
+        container.addView(tvAddress, addrLp);
+
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+
+        container.addView(createBackendActionButton("编辑后台地址", palette, false, () -> {
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            showBackendEditDialog();
+        }));
+        container.addView(createBackendActionButton("恢复默认服务地址", palette, hasOverride, () -> {
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            TourManagementBackendConfig.clearOverride(this);
+            refreshSettingRows();
+            Toast.makeText(this, "已恢复默认服务地址", Toast.LENGTH_SHORT).show();
+        }));
+        container.addView(createBackendActionButton("测试当前连接", palette, false, () -> {
+            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            testManagementBackendConnection();
+        }));
+
+        dialogRef[0] = new MaterialAlertDialogBuilder(this)
                 .setTitle("后台连接")
-                .setMessage("当前地址：\n" + TourManagementBackendConfig.resolveBaseUrl(this))
-                .setItems(actions, (dialog, which) -> {
-                    if (which == 0) {
-                        showBackendEditDialog();
-                    } else if (which == 1) {
-                        TourManagementBackendConfig.clearOverride(this);
-                        refreshSettingRows();
-                        Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
-                    } else {
-                        testManagementBackendConnection();
-                    }
-                })
+                .setView(container)
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private MaterialButton createBackendActionButton(
+            @NonNull String label,
+            @NonNull AppThemeStyler.Palette palette,
+            boolean emphasized,
+            @NonNull Runnable onClick
+    ) {
+        MaterialButton btn = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        btn.setText(label);
+        btn.setAllCaps(false);
+        btn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        btn.setCornerRadius(dp(12));
+        btn.setTextSize(14f);
+        btn.setInsetTop(0);
+        btn.setInsetBottom(0);
+        btn.setMinHeight(dp(44));
+        btn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        if (emphasized) {
+            btn.setTextColor(palette.primary);
+            btn.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btn.setStrokeColor(ColorStateList.valueOf(palette.primary));
+            btn.setStrokeWidth(dp(1));
+        } else {
+            btn.setTextColor(palette.textPrimary);
+            btn.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
+            btn.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btn.setStrokeWidth(dp(1));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        btn.setLayoutParams(lp);
+        btn.setOnClickListener(v -> onClick.run());
+        return btn;
     }
 
     private void showBackendEditDialog() {
