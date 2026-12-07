@@ -47,7 +47,7 @@ public final class PilgrimAssistantStore {
 
     public static final String UNVERIFIED_SCENE_NOTE = "此点位对应的具体桥段待核实";
     public static final String UNKNOWN_HOURS_LABEL = "开放时间待确认";
-    public static final String BACKUP_UNKNOWN_SECTION_TITLE = "备选（开放时间待确认）";
+    public static final String BACKUP_UNKNOWN_SECTION_TITLE = "备选站点";
     public static final int MAX_ROUTE_PREVIEW_STOPS = 6;
 
     private static final Gson GSON = new Gson();
@@ -496,7 +496,7 @@ public final class PilgrimAssistantStore {
             brief.append("• 现场概览：该区域与《").append(work).append("》圣地巡礼高度相关，建议先在下方核对具体机位，确认后将为你补充实景角度与导航入口。");
         } else {
             brief.append("欢迎来到《").append(work).append("》取景地「").append(spot.isEmpty() ? "当前点位" : spot).append("」。\n");
-            brief.append("• 现场看点（无剧透）：留意建筑轮廓、步道透视与天际线比例，推荐站在外侧安全步行道取景同框。");
+            brief.append("• 现场看点：留意建筑轮廓、步道透视与天际线比例，推荐站在外侧安全步行道取景同框。");
             if (hasBeat) {
                 brief.append("\n• 已核实画面线索：").append(citation);
             } else {
@@ -512,7 +512,7 @@ public final class PilgrimAssistantStore {
             detail.append("1. 作品与地标关联：").append(spot.isEmpty() ? "当前巡礼区域" : "「" + spot + "」")
                     .append("在《").append(work).append("》的现实舞台脉络中承担了重要日常或转场氛围，适合结合周边同作机位串联游览。\n");
             if (hasBeat) {
-                detail.append("2. 动画桥段与取景意义（已核实）：对应 ").append(citation)
+                detail.append("2. 动画桥段与取景意义：对应 ").append(citation)
                         .append("，建议比对原片构图中的光影方向与站位高度，可还原角色视角。\n");
             } else {
                 detail.append("2. 动画桥段说明：").append(UNVERIFIED_SCENE_NOTE)

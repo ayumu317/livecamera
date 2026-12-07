@@ -32,6 +32,7 @@ import androidx.core.widget.CompoundButtonCompat;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
@@ -768,15 +769,16 @@ public final class PilgrimV01Sheets {
         final BottomSheetDialog dialog = new BottomSheetDialog(activity);
         final String ctxLabel = ctx.buildContextLabel();
         final String subtitle = ctxLabel.isEmpty()
-                ? "默认展示无剧透现场讲解，按需展开深度解读"
-                : ctxLabel + " · 默认无剧透";
-        final LinearLayout root = createStyledSheetRoot(activity, palette, "无剧透现场导游解说", subtitle);
+                ? "现场导览讲解，按需展开深度解读"
+                : ctxLabel;
+        final LinearLayout root = createStyledSheetRoot(activity, palette, "现场导游解说", subtitle);
         final LinearLayout content = AppThemeStyler.createSheetScrollContainer(activity, root);
 
-        // Status badges row
-        LinearLayout statusRow = new LinearLayout(activity);
-        statusRow.setOrientation(LinearLayout.HORIZONTAL);
-        statusRow.setGravity(Gravity.CENTER_VERTICAL);
+        // Status badges row (wrapping ChipGroup prevents right-edge clipping)
+        ChipGroup statusRow = new ChipGroup(activity);
+        statusRow.setSingleLine(false);
+        statusRow.setChipSpacingHorizontal(dp(activity, 8));
+        statusRow.setChipSpacingVertical(dp(activity, 6));
         LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         srLp.bottomMargin = dp(activity, 12);
@@ -802,10 +804,7 @@ public final class PilgrimV01Sheets {
                     guide.hasVerifiedSceneBeat ? palette.primary : amberTextColor(palette),
                     guide.hasVerifiedSceneBeat ? palette.softPrimaryBg : amberBgColor(palette)
             );
-            LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            bbLp.setMarginStart(dp(activity, 8));
-            statusRow.addView(beatBadge, bbLp);
+            statusRow.addView(beatBadge);
         } else {
             statusRow.addView(createPillBadge(
                     activity,
@@ -828,7 +827,7 @@ public final class PilgrimV01Sheets {
         briefInner.setPadding(dp(activity, 16), dp(activity, 14), dp(activity, 16), dp(activity, 14));
 
         TextView tvBriefTitle = new TextView(activity);
-        tvBriefTitle.setText("现场导览要点（无剧透）");
+        tvBriefTitle.setText("现场导览要点");
         tvBriefTitle.setTextColor(palette.primary);
         tvBriefTitle.setTextSize(13f);
         tvBriefTitle.setTypeface(null, Typeface.BOLD);
@@ -1067,16 +1066,15 @@ public final class PilgrimV01Sheets {
         tvHead.setTypeface(null, Typeface.BOLD);
         inner.addView(tvHead);
 
-        // Separate verification status pills for Work / Spot / Shot
-        HorizontalScrollView statusScroll = new HorizontalScrollView(activity);
-        statusScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout.LayoutParams ssLp = new LinearLayout.LayoutParams(
+        // Separate verification status pills for Work / Spot / Shot (wraps cleanly on narrow cards)
+        ChipGroup pillRow = new ChipGroup(activity);
+        pillRow.setSingleLine(false);
+        pillRow.setChipSpacingHorizontal(dp(activity, 6));
+        pillRow.setChipSpacingVertical(dp(activity, 6));
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ssLp.topMargin = dp(activity, 6);
-        statusScroll.setLayoutParams(ssLp);
-
-        LinearLayout pillRow = new LinearLayout(activity);
-        pillRow.setOrientation(LinearLayout.HORIZONTAL);
+        prLp.topMargin = dp(activity, 6);
+        pillRow.setLayoutParams(prLp);
 
         TextView workPill = createPillBadge(
                 activity,
@@ -1084,10 +1082,7 @@ public final class PilgrimV01Sheets {
                 pres.workVerified ? emeraldTextColor(palette) : amberTextColor(palette),
                 pres.workVerified ? emeraldBgColor(palette) : amberBgColor(palette)
         );
-        LinearLayout.LayoutParams wpLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wpLp.setMarginEnd(dp(activity, 6));
-        pillRow.addView(workPill, wpLp);
+        pillRow.addView(workPill);
 
         TextView spotPill = createPillBadge(
                 activity,
@@ -1095,10 +1090,7 @@ public final class PilgrimV01Sheets {
                 pres.spotVerified ? emeraldTextColor(palette) : amberTextColor(palette),
                 pres.spotVerified ? emeraldBgColor(palette) : amberBgColor(palette)
         );
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        spLp.setMarginEnd(dp(activity, 6));
-        pillRow.addView(spotPill, spLp);
+        pillRow.addView(spotPill);
 
         TextView scenePill = createPillBadge(
                 activity,
@@ -1107,8 +1099,7 @@ public final class PilgrimV01Sheets {
                 pres.sceneVerified ? emeraldBgColor(palette) : amberBgColor(palette)
         );
         pillRow.addView(scenePill);
-        statusScroll.addView(pillRow);
-        inner.addView(statusScroll);
+        inner.addView(pillRow);
 
         if (pres.sceneVerified) {
             StringBuilder beatLine = new StringBuilder("已核实分镜：");
@@ -2539,10 +2530,7 @@ public final class PilgrimV01Sheets {
             final List<String> names = new ArrayList<>();
             for (TourAgentModels.RoutePreviewResult.AlternativeStop alt : pres.unverifiedAlternatives) {
                 CheckBox cb = new CheckBox(activity);
-                String reasonPart = alt.reason.isEmpty()
-                        ? PilgrimAssistantStore.UNKNOWN_HOURS_LABEL
-                        : PilgrimAssistantStore.scrubTechnicalJargon(alt.reason);
-                cb.setText(alt.stop.name + "（" + reasonPart + "）");
+                cb.setText(alt.stop.name);
                 cb.setTextColor(palette.textBody);
                 cb.setTextSize(12.8f);
                 cb.setChecked(checkedUnverifiedNames.contains(alt.stop.name));

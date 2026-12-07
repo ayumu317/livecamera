@@ -419,7 +419,7 @@ public class AgentAssistantPresentationTest {
 
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                 scenario.onActivity(activity -> {
-                    View guideHeading = findInGlobalWindows("无剧透现场导游解说");
+                    View guideHeading = findInGlobalWindows("现场导游解说");
                     View confirmSpotBtn = findInGlobalWindows("确认当前机位，解锁场景解说与导航");
                     assertNotNull("Layered guide sheet heading should be visible", guideHeading);
                     assertNotNull("Confirm spot button should be visible when spotConfirmed is false", confirmSpotBtn);
@@ -967,7 +967,7 @@ public class AgentAssistantPresentationTest {
                     InstrumentationRegistry.getInstrumentation().waitForIdleSync();
 
                     scenario.onActivity(activity -> {
-                        assertNotNull("Layered guide heading", findInGlobalWindows("无剧透现场导游解说"));
+                        assertNotNull("Layered guide heading", findInGlobalWindows("现场导游解说"));
                         View note = findExactTextInGlobalWindows(PilgrimAssistantStore.UNVERIFIED_SCENE_NOTE);
                         assertNotNull("Unverified scene tag must render exactly", note);
                         assertEquals("此点位对应的具体桥段待核实", ((TextView) note).getText().toString());

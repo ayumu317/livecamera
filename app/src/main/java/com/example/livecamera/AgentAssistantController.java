@@ -1450,7 +1450,7 @@ public final class AgentAssistantController {
         } else if (spotConfirmed && !currentContext.animeName.isEmpty()) {
             guideBadge = "已解锁";
         } else if (!currentContext.animeName.isEmpty() || !currentContext.locationName.isEmpty()) {
-            guideBadge = "无剧透";
+            guideBadge = "导览";
         } else {
             guideBadge = "";
         }
@@ -1770,7 +1770,7 @@ public final class AgentAssistantController {
                     spotConfirmed,
                     resolveVerifiedEpisodeCitation()
             );
-            appendLocalAssistantBubble("无剧透导览", guide.briefSpoilerFree);
+            appendLocalAssistantBubble("现场导览", guide.briefSpoilerFree);
             refreshContextMeter();
             scrollToBottom();
         }
@@ -3759,7 +3759,7 @@ public final class AgentAssistantController {
                             || "local_structured".equals(msg.mode)
                             || "local_assist".equals(msg.mode);
                     String badgeLabel = "pilgrim_v01".equals(msg.mode)
-                            ? "无剧透导览"
+                            ? "现场导览"
                             : (offlineMode ? "离线兜底" : "已保存回复");
                     appendRestoredAssistantBubble(badgeLabel, msg.text);
                 }

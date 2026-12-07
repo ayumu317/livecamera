@@ -936,7 +936,7 @@ public class PilgrimAssistantStoreTest {
                         Collections.emptyList(), Collections.singletonList(altUnknown), "", null
                 ));
         assertTrue(pNoEligible.requiresUnverifiedSelection);
-        assertTrue(pNoEligible.noticeText.contains("备选（开放时间待确认）"));
+        assertTrue(pNoEligible.noticeText.contains(PilgrimAssistantStore.BACKUP_UNKNOWN_SECTION_TITLE));
 
         PilgrimAssistantStore.RoutePreviewPresentation pHoursConflict =
                 PilgrimAssistantStore.presentRoutePreviewResult(new TourAgentModels.RoutePreviewResult(
