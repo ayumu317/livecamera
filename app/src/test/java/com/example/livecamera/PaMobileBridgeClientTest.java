@@ -923,4 +923,41 @@ public class PaMobileBridgeClientTest {
                 errRef.get() instanceof PaMobileModels.PaApiException);
         return (PaMobileModels.PaApiException) errRef.get();
     }
+
+    @Test
+    public void ensureDeviceSession_coalescesConcurrentHandshakesIntoSingleChallenge() throws Exception {
+        enqueueSessionHandshake();
+        PaMobileBridgeClient client = new PaMobileBridgeClient(null, server.url("/").toString());
+        PaDeviceKeyStore.InMemoryP256Signer signer = new PaDeviceKeyStore.InMemoryP256Signer();
+
+        CountDownLatch latch = new CountDownLatch(3);
+        List<String> receivedSessions = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        List<Exception> errors = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        PaMobileBridgeClient.ApiCallback<PaMobileModels.PaDeviceSession> cb =
+                new PaMobileBridgeClient.ApiCallback<PaMobileModels.PaDeviceSession>() {
+                    @Override
+                    public void onSuccess(@NonNull PaMobileModels.PaDeviceSession data) {
+                        receivedSessions.add(data.deviceSession);
+                        latch.countDown();
+                    }
+
+                    @Override
+                    public void onFailure(@NonNull Exception error) {
+                        errors.add(error);
+                        latch.countDown();
+                    }
+                };
+
+        client.ensureDeviceSession(DEMO_CREDENTIAL, DEMO_DEVICE_ID, signer, false, cb);
+        client.ensureDeviceSession(DEMO_CREDENTIAL, DEMO_DEVICE_ID, signer, false, cb);
+        client.ensureDeviceSession(DEMO_CREDENTIAL, DEMO_DEVICE_ID, signer, false, cb);
+
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertTrue("Expected no errors but got: " + errors, errors.isEmpty());
+        assertEquals(3, receivedSessions.size());
+        for (String s : receivedSessions) {
+            assertEquals(DEMO_SESSION_43, s);
+        }
+        assertEquals(2, server.getRequestCount());
+    }
 }

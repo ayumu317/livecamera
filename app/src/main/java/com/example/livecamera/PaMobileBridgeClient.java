@@ -58,6 +58,8 @@ public final class PaMobileBridgeClient {
     private final Object sessionLock = new Object();
     @Nullable private String cachedSessionDeviceId;
     @Nullable private PaMobileModels.PaDeviceSession cachedSession;
+    @Nullable private String inFlightSessionDeviceId;
+    @Nullable private List<ApiCallback<PaMobileModels.PaDeviceSession>> inFlightSessionWaiters;
 
     public interface ApiCallback<T> {
         void onSuccess(@NonNull T data);
@@ -89,8 +91,11 @@ public final class PaMobileBridgeClient {
 
     public PaMobileBridgeClient(@Nullable Context context, @Nullable String baseUrl) {
         this.baseUrl = TourManagementBackendConfig.normalizeBaseUrl(baseUrl);
-        this.restClient = SitesHttpClientFactory.create(context, false);
-        this.sseClient = this.restClient.newBuilder()
+        OkHttpClient sharedBase = SitesHttpClientFactory.create(context, false);
+        this.restClient = sharedBase.newBuilder()
+                .retryOnConnectionFailure(true)
+                .build();
+        this.sseClient = sharedBase.newBuilder()
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .retryOnConnectionFailure(false)
@@ -101,6 +106,17 @@ public final class PaMobileBridgeClient {
         synchronized (sessionLock) {
             cachedSessionDeviceId = null;
             cachedSession = null;
+        }
+    }
+
+    private void invalidateCachedSessionIfMatches(@NonNull String deviceId, @NonNull String failedSessionValue) {
+        synchronized (sessionLock) {
+            if (deviceId.equals(cachedSessionDeviceId)
+                    && cachedSession != null
+                    && failedSessionValue.equals(cachedSession.deviceSession)) {
+                cachedSessionDeviceId = null;
+                cachedSession = null;
+            }
         }
     }
 
@@ -155,15 +171,13 @@ public final class PaMobileBridgeClient {
     }
 
     @Nullable
-    private PaMobileModels.PaDeviceSession getUsableCachedSession(@NonNull String deviceId) {
-        synchronized (sessionLock) {
-            if (cachedSession != null
-                    && deviceId.equals(cachedSessionDeviceId)
-                    && cachedSession.isUsable(System.currentTimeMillis())) {
-                return cachedSession;
-            }
-            return null;
+    private PaMobileModels.PaDeviceSession getUsableCachedSessionLocked(@NonNull String deviceId) {
+        if (cachedSession != null
+                && deviceId.equals(cachedSessionDeviceId)
+                && cachedSession.isUsable(System.currentTimeMillis())) {
+            return cachedSession;
         }
+        return null;
     }
 
     private void cacheSession(@NonNull String deviceId, @NonNull PaMobileModels.PaDeviceSession session) {
@@ -344,15 +358,68 @@ public final class PaMobileBridgeClient {
             callback.onFailure(new PaMobileModels.PaApiException(401, PaMobileModels.ERR_LOGIN_REQUIRED, null));
             return;
         }
-        String cleanId = deviceId.trim();
-        if (!forceRefresh) {
-            PaMobileModels.PaDeviceSession existing = getUsableCachedSession(cleanId);
-            if (existing != null) {
-                callback.onSuccess(existing);
-                return;
+        final String cleanId = deviceId.trim();
+        PaMobileModels.PaDeviceSession reusable = null;
+        boolean startNewHandshake = false;
+        synchronized (sessionLock) {
+            if (!forceRefresh) {
+                reusable = getUsableCachedSessionLocked(cleanId);
+            }
+            if (reusable == null) {
+                if (inFlightSessionWaiters != null && cleanId.equals(inFlightSessionDeviceId)) {
+                    inFlightSessionWaiters.add(callback);
+                } else {
+                    if (forceRefresh && cleanId.equals(cachedSessionDeviceId)) {
+                        cachedSessionDeviceId = null;
+                        cachedSession = null;
+                    }
+                    inFlightSessionDeviceId = cleanId;
+                    inFlightSessionWaiters = new ArrayList<>();
+                    inFlightSessionWaiters.add(callback);
+                    startNewHandshake = true;
+                }
             }
         }
-        requestChallengeAndSign(accountToken, cleanId, signer, callback);
+        if (reusable != null) {
+            callback.onSuccess(reusable);
+            return;
+        }
+        if (!startNewHandshake) {
+            return;
+        }
+        requestChallengeAndSign(accountToken, cleanId, signer, new ApiCallback<PaMobileModels.PaDeviceSession>() {
+            @Override
+            public void onSuccess(@NonNull PaMobileModels.PaDeviceSession session) {
+                List<ApiCallback<PaMobileModels.PaDeviceSession>> waiters;
+                synchronized (sessionLock) {
+                    cachedSessionDeviceId = cleanId;
+                    cachedSession = session;
+                    waiters = inFlightSessionWaiters;
+                    inFlightSessionDeviceId = null;
+                    inFlightSessionWaiters = null;
+                }
+                if (waiters != null) {
+                    for (ApiCallback<PaMobileModels.PaDeviceSession> waiter : waiters) {
+                        waiter.onSuccess(session);
+                    }
+                }
+            }
+
+            @Override
+            public void onFailure(@NonNull Exception error) {
+                List<ApiCallback<PaMobileModels.PaDeviceSession>> waiters;
+                synchronized (sessionLock) {
+                    waiters = inFlightSessionWaiters;
+                    inFlightSessionDeviceId = null;
+                    inFlightSessionWaiters = null;
+                }
+                if (waiters != null) {
+                    for (ApiCallback<PaMobileModels.PaDeviceSession> waiter : waiters) {
+                        waiter.onFailure(error);
+                    }
+                }
+            }
+        });
     }
 
     private void requestChallengeAndSign(
@@ -480,7 +547,7 @@ public final class PaMobileBridgeClient {
             boolean alreadyRetried,
             @NonNull ApiCallback<PaMobileModels.PaTasksSnapshot> callback
     ) {
-        ensureDeviceSession(accountToken, deviceId, signer, alreadyRetried, new ApiCallback<PaMobileModels.PaDeviceSession>() {
+        ensureDeviceSession(accountToken, deviceId, signer, false, new ApiCallback<PaMobileModels.PaDeviceSession>() {
             @Override
             public void onSuccess(@NonNull PaMobileModels.PaDeviceSession session) {
                 HttpUrl url = endpoint("tasks");
@@ -506,7 +573,7 @@ public final class PaMobileBridgeClient {
                             if (!res.isSuccessful()) {
                                 PaMobileModels.PaApiException apiErr = parseApiError(res.code(), raw);
                                 if (!alreadyRetried && apiErr.isDeviceSessionRequired()) {
-                                    clearCachedDeviceSession();
+                                    invalidateCachedSessionIfMatches(deviceId, session.deviceSession);
                                     fetchTasksInternal(accountToken, deviceId, signer, true, callback);
                                     return;
                                 }
@@ -547,7 +614,7 @@ public final class PaMobileBridgeClient {
             boolean alreadyRetried,
             @NonNull ApiCallback<PaMobileModels.PaTaskProjection> callback
     ) {
-        ensureDeviceSession(accountToken, deviceId, signer, alreadyRetried, new ApiCallback<PaMobileModels.PaDeviceSession>() {
+        ensureDeviceSession(accountToken, deviceId, signer, false, new ApiCallback<PaMobileModels.PaDeviceSession>() {
             @Override
             public void onSuccess(@NonNull PaMobileModels.PaDeviceSession session) {
                 HttpUrl url = endpoint("tasks/" + taskId);
@@ -573,7 +640,7 @@ public final class PaMobileBridgeClient {
                             if (!res.isSuccessful()) {
                                 PaMobileModels.PaApiException apiErr = parseApiError(res.code(), raw);
                                 if (!alreadyRetried && apiErr.isDeviceSessionRequired()) {
-                                    clearCachedDeviceSession();
+                                    invalidateCachedSessionIfMatches(deviceId, session.deviceSession);
                                     fetchTaskDetailInternal(accountToken, deviceId, taskId, signer, true, callback);
                                     return;
                                 }
@@ -791,7 +858,7 @@ public final class PaMobileBridgeClient {
             boolean alreadyRetried,
             @NonNull ApiCallback<T> callback
     ) {
-        ensureDeviceSession(accountCred, deviceId, signer, alreadyRetried, new ApiCallback<PaMobileModels.PaDeviceSession>() {
+        ensureDeviceSession(accountCred, deviceId, signer, false, new ApiCallback<PaMobileModels.PaDeviceSession>() {
             @Override
             public void onSuccess(@NonNull PaMobileModels.PaDeviceSession session) {
                 HttpUrl url = endpoint(relativePath);
@@ -820,7 +887,7 @@ public final class PaMobileBridgeClient {
                             if (!res.isSuccessful()) {
                                 PaMobileModels.PaApiException apiErr = parseApiError(res.code(), raw);
                                 if (!alreadyRetried && apiErr.isDeviceSessionRequired()) {
-                                    clearCachedDeviceSession();
+                                    invalidateCachedSessionIfMatches(deviceId, session.deviceSession);
                                     executeDeviceSessionRequest(
                                             accountCred,
                                             deviceId,
@@ -898,7 +965,7 @@ public final class PaMobileBridgeClient {
             @NonNull EventStreamListener listener
     ) {
         if (closed.get()) return;
-        ensureDeviceSession(accountToken, deviceId, signer, alreadyRetried, new ApiCallback<PaMobileModels.PaDeviceSession>() {
+        ensureDeviceSession(accountToken, deviceId, signer, false, new ApiCallback<PaMobileModels.PaDeviceSession>() {
             @Override
             public void onSuccess(@NonNull PaMobileModels.PaDeviceSession session) {
                 if (closed.get()) return;
@@ -939,7 +1006,7 @@ public final class PaMobileBridgeClient {
                                     return;
                                 }
                                 if (apiErr.isDeviceSessionRequired()) {
-                                    clearCachedDeviceSession();
+                                    invalidateCachedSessionIfMatches(deviceId, session.deviceSession);
                                     if (!alreadyRetried) {
                                         connectSseInternal(accountToken, deviceId, signer, true, closed, activeCallRef, listener);
                                         return;
