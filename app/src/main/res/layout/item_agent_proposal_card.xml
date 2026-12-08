@@ -13,11 +13,28 @@
     app:strokeColor="#F4C97A"
     app:strokeWidth="1.5dp">
 
-    <LinearLayout
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:layout_height="wrap_content">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- Ticket Accent Strip -->
+            <View
+                android:id="@+id/viewProposalTopAccent"
+                android:layout_width="match_parent"
+                android:layout_height="3dp"
+                android:background="@drawable/bg_overseas_badge"
+                android:tag="keep_style" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -151,5 +168,28 @@
             app:cornerRadius="14dp"
             app:elevation="0dp"
             tools:ignore="HardcodedText" />
-    </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Pilgrimage Stamp Celebration Overlay (popped via UiMotionHelper.playPersistentStamp on confirm) -->
+        <TextView
+            android:id="@+id/tvProposalStampOverlay"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="42dp"
+            android:layout_marginEnd="14dp"
+            android:background="@drawable/bg_agent_badge_done"
+            android:includeFontPadding="false"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:rotation="-7"
+            android:tag="keep_style"
+            android:text="已写入 ✓"
+            android:textColor="#0F7B58"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            tools:ignore="HardcodedText" />
+    </FrameLayout>
 </com.google.android.material.card.MaterialCardView>

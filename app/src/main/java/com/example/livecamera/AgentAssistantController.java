@@ -162,6 +162,7 @@ public final class AgentAssistantController {
     @Nullable private final View btnContextPopoverCompact;
     @Nullable private final View btnContextPopoverLimit;
     private final NestedScrollView scrollMessages;
+    @Nullable private final MaterialButton btnScrollBottom;
     private final View cardWelcome;
     private final LinearLayout layoutFeed;
     private final View layoutThinkingPill;
@@ -227,6 +228,7 @@ public final class AgentAssistantController {
         this.btnContextPopoverCompact = workspaceRoot.findViewById(R.id.btnContextPopoverCompact);
         this.btnContextPopoverLimit = workspaceRoot.findViewById(R.id.btnContextPopoverLimit);
         this.scrollMessages = workspaceRoot.findViewById(R.id.scrollAgentMessages);
+        this.btnScrollBottom = workspaceRoot.findViewById(R.id.btnAgentScrollBottom);
         this.cardWelcome = workspaceRoot.findViewById(R.id.cardAgentWelcome);
         this.layoutFeed = workspaceRoot.findViewById(R.id.layoutAgentFeed);
         this.layoutThinkingPill = workspaceRoot.findViewById(R.id.layoutAgentThinkingPill);
@@ -251,6 +253,8 @@ public final class AgentAssistantController {
         refreshModelControls();
         refreshLiveAppChannel(false);
         refreshContextMeter();
+        updateSendButtonState(false);
+        animateWelcomeEntry();
 
         if (!currentContext.initialPrompt.isEmpty()) {
             mainHandler.postDelayed(() -> {
@@ -392,7 +396,7 @@ public final class AgentAssistantController {
             btnEffortPopoverModel.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
                 hideReasoningPopover();
-                AgentModelPickerSheet.show(activity, modelSettings, this::refreshModelControls);
+                AgentModelPickerSheet.showQuickModelSwitcher(activity, modelSettings, this::refreshModelControls);
             });
         }
         if (btnEffortPopoverFast != null) {
@@ -471,6 +475,58 @@ public final class AgentAssistantController {
                 refreshContextMeter();
             }
         });
+
+        if (btnScrollBottom != null) {
+            UiMotionHelper.attachSpringPress(btnScrollBottom);
+            btnScrollBottom.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                scrollToBottomSmooth();
+                btnScrollBottom.setVisibility(View.GONE);
+            });
+        }
+        if (scrollMessages != null) {
+            scrollMessages.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener)
+                    (v, scrollX, scrollY, oldScrollX, oldScrollY) -> updateScrollBottomButtonVisibility());
+        }
+    }
+
+    private void animateWelcomeEntry() {
+        if (cardWelcome == null || cardWelcome.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        UiMotionHelper.springPopIn(cardWelcome, 0L);
+        UiMotionHelper.staggerSpringPopIn(
+                55L,
+                rootView.findViewById(R.id.chipQuickNearby),
+                rootView.findViewById(R.id.chipQuickPlan),
+                rootView.findViewById(R.id.chipQuickDiary),
+                rootView.findViewById(R.id.chipQuickPhotoTips)
+        );
+    }
+
+    private void updateScrollBottomButtonVisibility() {
+        if (btnScrollBottom == null || scrollMessages == null) return;
+        boolean shouldShow = layoutFeed.getChildCount() > 0 && !isNearBottom();
+        if (shouldShow && btnScrollBottom.getVisibility() != View.VISIBLE) {
+            AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+            btnScrollBottom.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
+            btnScrollBottom.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btnScrollBottom.setIconTint(ColorStateList.valueOf(palette.primary));
+            btnScrollBottom.setVisibility(View.VISIBLE);
+            UiMotionHelper.springPopIn(btnScrollBottom, 0L);
+        } else if (!shouldShow && btnScrollBottom.getVisibility() == View.VISIBLE) {
+            btnScrollBottom.setVisibility(View.GONE);
+        }
+    }
+
+    private void scrollToBottomSmooth() {
+        if (scrollMessages == null || scrollMessages.getChildCount() == 0) return;
+        scrollMessages.post(() -> {
+            if (scrollMessages == null || scrollMessages.getChildCount() == 0) return;
+            View child = scrollMessages.getChildAt(0);
+            int targetY = Math.max(0, child.getBottom() - scrollMessages.getHeight() + scrollMessages.getPaddingBottom());
+            scrollMessages.smoothScrollTo(0, targetY);
+        });
     }
 
     private void toggleReasoningPopover() {
@@ -480,13 +536,13 @@ public final class AgentAssistantController {
         } else {
             hideContextPopover();
             refreshModelControls();
-            cardReasoningPopover.setVisibility(View.VISIBLE);
-            UiMotionHelper.staggerFadeSlideIn(0L, cardReasoningPopover);
+            UiMotionHelper.animatePopoverShow(cardReasoningPopover);
         }
     }
 
     private void hideReasoningPopover() {
         if (cardReasoningPopover != null && cardReasoningPopover.getVisibility() == View.VISIBLE) {
+            cardReasoningPopover.animate().cancel();
             cardReasoningPopover.setVisibility(View.GONE);
         }
     }
@@ -498,13 +554,13 @@ public final class AgentAssistantController {
         } else {
             hideReasoningPopover();
             refreshContextMeter();
-            cardContextPopover.setVisibility(View.VISIBLE);
-            UiMotionHelper.staggerFadeSlideIn(0L, cardContextPopover);
+            UiMotionHelper.animatePopoverShow(cardContextPopover);
         }
     }
 
     private void hideContextPopover() {
         if (cardContextPopover != null && cardContextPopover.getVisibility() == View.VISIBLE) {
+            cardContextPopover.animate().cancel();
             cardContextPopover.setVisibility(View.GONE);
         }
     }
@@ -657,10 +713,16 @@ public final class AgentAssistantController {
                     + AgentContextCompactor.formatTokenCount(usage.contextWindowTokens));
         }
         if (btnCompactContext != null) {
+            boolean showInlineCompact = usage.usagePercent >= 75 || isCompacting;
+            boolean wasGone = btnCompactContext.getVisibility() != View.VISIBLE;
+            btnCompactContext.setVisibility(showInlineCompact ? View.VISIBLE : View.GONE);
             btnCompactContext.setEnabled(!isCompacting && !isRequestRunning);
             btnCompactContext.setAlpha((isCompacting || isRequestRunning) ? 0.55f : 1.0f);
             btnCompactContext.setText(isCompacting ? "压缩中" : "压缩");
-            btnCompactContext.setTextColor(palette.primary);
+            btnCompactContext.setTextColor(usage.usagePercent >= 85 ? Color.parseColor("#DC2626") : palette.primary);
+            if (showInlineCompact && wasGone) {
+                UiMotionHelper.springPopIn(btnCompactContext, 0L);
+            }
         }
     }
 
@@ -1130,7 +1192,7 @@ public final class AgentAssistantController {
         inner.addView(actions);
         card.addView(inner);
         layoutFeed.addView(card);
-        UiMotionHelper.staggerFadeSlideIn(0L, card);
+        UiMotionHelper.springPopIn(card, 0L);
     }
 
     private void appendSceneEvidenceToFeed(@NonNull TourAgentModels.SceneEvidence evidence) {
@@ -1143,7 +1205,7 @@ public final class AgentAssistantController {
                 spotConfirmed
         );
         layoutFeed.addView(evidenceCard);
-        UiMotionHelper.staggerFadeSlideIn(25L, evidenceCard);
+        UiMotionHelper.springPopIn(evidenceCard, 30L);
     }
 
     private void appendUserBubble(@NonNull String text) {
@@ -1172,6 +1234,7 @@ public final class AgentAssistantController {
 
         wrapper.addView(bubble);
         layoutFeed.addView(wrapper);
+        UiMotionHelper.springPopIn(bubble, 0L);
     }
 
     @NonNull
@@ -1320,7 +1383,7 @@ public final class AgentAssistantController {
 
         card.addView(inner);
         layoutFeed.addView(card);
-        UiMotionHelper.staggerFadeSlideIn(0L, card);
+        UiMotionHelper.springPopIn(card, 0L);
         return tvBody;
     }
 
@@ -2349,6 +2412,7 @@ public final class AgentAssistantController {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         LayoutInflater inflater = LayoutInflater.from(activity);
+        List<View> spotCardViews = new ArrayList<>();
 
         for (TourAgentModels.AgentStopItem spot : card.spots) {
             View itemView = inflater.inflate(R.layout.item_agent_spot_card, row, false);
@@ -2391,13 +2455,15 @@ public final class AgentAssistantController {
             btnNav.setOnClickListener(v -> openExternalNavigation(spot));
 
             row.addView(itemView);
+            spotCardViews.add(itemView);
         }
 
         hsv.addView(row);
         inner.addView(hsv);
         box.addView(inner);
         layoutFeed.addView(box);
-        UiMotionHelper.staggerFadeSlideIn(35L, box);
+        UiMotionHelper.springPopIn(box, 20L);
+        UiMotionHelper.staggerSpringPopInList(65L, spotCardViews);
     }
 
     private void appendRouteDraftCard(@NonNull TourAgentModels.AgentCard card) {
@@ -2522,7 +2588,7 @@ public final class AgentAssistantController {
 
         box.addView(inner);
         layoutFeed.addView(box);
-        UiMotionHelper.staggerFadeSlideIn(45L, box);
+        UiMotionHelper.springPopIn(box, 35L);
     }
 
     private void appendActionProposalCard(@NonNull TourAgentModels.AgentCard proposal) {
@@ -2718,7 +2784,7 @@ public final class AgentAssistantController {
         });
 
         layoutFeed.addView(view);
-        UiMotionHelper.staggerFadeSlideIn(60L, view);
+        UiMotionHelper.springPopIn(view, 50L);
     }
 
     private void refreshCardProposalViaPrepare(
@@ -3006,7 +3072,13 @@ public final class AgentAssistantController {
         tvSubtitle.setText(result.message + skipPart);
         layoutActions.setVisibility(View.GONE);
         btnOpenPlan.setVisibility(View.VISIBLE);
-        UiMotionHelper.confirm(card);
+        UiMotionHelper.flashAmberBorder(card);
+        View stampOverlay = card.findViewById(R.id.tvProposalStampOverlay);
+        if (stampOverlay != null) {
+            UiMotionHelper.playPersistentStamp(stampOverlay);
+        } else {
+            UiMotionHelper.confirm(card);
+        }
         Toast.makeText(activity, result.message, Toast.LENGTH_SHORT).show();
         persistCurrentSessionIfNonEmpty();
         notifyPendingCount();
@@ -3236,8 +3308,27 @@ public final class AgentAssistantController {
     }
 
     private void updateSendButtonState() {
-        btnSend.setAlpha(isRequestRunning ? 0.72f : 1.0f);
-        btnSend.setContentDescription(isRequestRunning ? "停止生成" : "发送给巡礼助手");
+        updateSendButtonState(true);
+    }
+
+    private void updateSendButtonState(boolean animate) {
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        btnSend.setAlpha(1.0f);
+        btnSend.setIconTint(ColorStateList.valueOf(Color.WHITE));
+        if (isRequestRunning) {
+            btnSend.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#EF4444")));
+            btnSend.setCornerRadius(dp(10));
+            btnSend.setIconResource(R.drawable.ic_stop_square);
+            btnSend.setContentDescription("停止生成");
+        } else {
+            btnSend.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
+            btnSend.setCornerRadius(dp(18));
+            btnSend.setIconResource(R.drawable.ic_send_arrow);
+            btnSend.setContentDescription("发送给巡礼助手");
+        }
+        if (animate) {
+            UiMotionHelper.pulseMorph(btnSend);
+        }
     }
 
     private void notifyPendingCount() {
@@ -3374,7 +3465,7 @@ public final class AgentAssistantController {
 
         card.addView(inner);
         layoutFeed.addView(card);
-        UiMotionHelper.staggerFadeSlideIn(20L, card);
+        UiMotionHelper.springPopIn(card, 20L);
         scrollToBottom();
     }
 
@@ -3451,7 +3542,7 @@ public final class AgentAssistantController {
 
         card.addView(inner);
         layoutFeed.addView(card);
-        UiMotionHelper.staggerFadeSlideIn(0L, card);
+        UiMotionHelper.springPopIn(card, 0L);
     }
 
     private void showPaConnectivitySheet() {
@@ -3694,6 +3785,10 @@ public final class AgentAssistantController {
 
         if (cardWelcome != null) {
             cardWelcome.setVisibility(View.VISIBLE);
+            animateWelcomeEntry();
+        }
+        if (btnScrollBottom != null) {
+            btnScrollBottom.setVisibility(View.GONE);
         }
         notifyPendingCount();
         refreshContextMeter();

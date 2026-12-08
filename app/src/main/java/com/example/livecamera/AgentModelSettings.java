@@ -80,6 +80,7 @@ public final class AgentModelSettings {
     private static final String KEY_OPENCODE_BASE_OVERRIDE = "agent_opencode_base_url";
     private static final String KEY_OPENCODE_CRED_OVERRIDE = "agent_opencode_credential";
     private static final String KEY_OPENCODE_CACHED_MODELS = "agent_opencode_cached_models";
+    private static final String KEY_CHANNEL_CACHED_MODELS_PREFIX = "agent_channel_models_";
     private static final String KEY_CUSTOM_MODELS = "agent_custom_models_json";
     private static final String KEY_LEGACY_OPENCODE_MIGRATED = "agent_legacy_opencode_migrated";
 
@@ -294,13 +295,103 @@ public final class AgentModelSettings {
                         if (!item.isJsonPrimitive()) continue;
                         String id = item.getAsString().trim();
                         if (id.isEmpty() || map.containsKey(id) || isEmbeddingOrNonChatModel(id)) continue;
-                        map.put(id, new ModelOption(id, prettifyModelLabel(id), "OpenCode Go 频道模型", PROTOCOL_OPENAI_CHAT, true));
+                        map.put(id, new ModelOption(id, prettifyModelLabel(id), "渠道可用模型", PROTOCOL_OPENAI_CHAT, true));
                     }
                 }
             } catch (Exception ignored) {
             }
         }
         return new ArrayList<>(map.values());
+    }
+
+    /**
+     * Returns selectable models within the same third-party channel (baseUrl).
+     * Merges any live-fetched /models cache for this baseUrl with built-in recommended models when applicable.
+     */
+    @NonNull
+    public List<ModelOption> getChannelModelOptions(@NonNull String baseUrl) {
+        String normalized = trimTrailingSlash(baseUrl);
+        Map<String, ModelOption> map = new LinkedHashMap<>();
+        boolean matchesDefaultCatalog = !normalized.isEmpty()
+                && (normalized.equalsIgnoreCase(getOpenCodeBaseUrl())
+                || normalized.toLowerCase(Locale.US).contains("opencode.ai"));
+        if (matchesDefaultCatalog) {
+            for (ModelOption opt : getOpenCodeRecommendedModels()) {
+                map.put(opt.id, opt);
+            }
+        }
+        String cachedJson = prefs.getString(channelModelsCacheKey(normalized), "");
+        if (cachedJson != null && !cachedJson.trim().isEmpty()) {
+            try {
+                JsonElement el = JsonParser.parseString(cachedJson);
+                if (el.isJsonArray()) {
+                    for (JsonElement item : el.getAsJsonArray()) {
+                        if (!item.isJsonPrimitive()) continue;
+                        String id = item.getAsString().trim();
+                        if (id.isEmpty() || map.containsKey(id) || isEmbeddingOrNonChatModel(id)) continue;
+                        map.put(id, new ModelOption(id, prettifyModelLabel(id), "渠道可用模型", PROTOCOL_OPENAI_CHAT, true));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return new ArrayList<>(map.values());
+    }
+
+    public void saveDiscoveredChannelModels(@NonNull String baseUrl, @NonNull List<String> modelIds) {
+        String normalized = trimTrailingSlash(baseUrl);
+        if (normalized.isEmpty()) return;
+        JsonArray arr = new JsonArray();
+        for (String id : modelIds) {
+            if (id != null && !id.trim().isEmpty() && !isEmbeddingOrNonChatModel(id.trim())) {
+                arr.add(id.trim());
+            }
+        }
+        String json = GSON.toJson(arr);
+        SharedPreferences.Editor editor = prefs.edit().putString(channelModelsCacheKey(normalized), json);
+        if (normalized.equalsIgnoreCase(getOpenCodeBaseUrl())
+                || normalized.toLowerCase(Locale.US).contains("opencode.ai")) {
+            editor.putString(KEY_OPENCODE_CACHED_MODELS, json);
+        }
+        editor.apply();
+    }
+
+    @Nullable
+    public CustomModelProfile switchCustomProfileModel(
+            @NonNull String profileId,
+            @NonNull String newModelId,
+            @Nullable String newLabel
+    ) {
+        String cleanModelId = newModelId.trim();
+        if (cleanModelId.isEmpty()) return null;
+        List<CustomModelProfile> current = new ArrayList<>(getCustomProfiles());
+        for (int i = 0; i < current.size(); i++) {
+            CustomModelProfile p = current.get(i);
+            if (p.id.equals(profileId)) {
+                String resolvedLabel = (newLabel != null && !newLabel.trim().isEmpty())
+                        ? newLabel.trim()
+                        : prettifyModelLabel(cleanModelId);
+                CustomModelProfile updated = new CustomModelProfile(
+                        p.id,
+                        resolvedLabel,
+                        p.baseUrl,
+                        cleanModelId,
+                        p.protocol,
+                        p.credential,
+                        p.supportsReasoning
+                );
+                current.set(i, updated);
+                saveCustomProfiles(current);
+                selectCustomProfile(updated.id);
+                return updated;
+            }
+        }
+        return null;
+    }
+
+    @NonNull
+    private static String channelModelsCacheKey(@NonNull String normalizedBaseUrl) {
+        return KEY_CHANNEL_CACHED_MODELS_PREFIX + Integer.toHexString(normalizedBaseUrl.toLowerCase(Locale.US).hashCode());
     }
 
     public void saveDiscoveredOpenCodeModels(@NonNull List<String> modelIds) {

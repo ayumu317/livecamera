@@ -3,10 +3,16 @@ package com.example.livecamera;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.OvershootInterpolator;
 import android.widget.TextView;
+
+import com.google.android.material.button.MaterialButton;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
@@ -40,8 +46,11 @@ public class AgentAssistantActivity extends AppCompatActivity {
     private View layoutComposer;
     private View layoutPilgrimWorkspace;
     private View layoutMyPaWorkspace;
+    private View layoutModeTabs;
+    @Nullable private View viewTabIndicator;
     private TextView tabModePilgrim;
     private TextView tabModeMyPa;
+    private boolean tabIndicatorInitialized = false;
     @Nullable private TextView tvHeaderBadge;
     @Nullable private AgentAssistantController controller;
     @Nullable private AgentSidebarController sidebarController;
@@ -96,6 +105,8 @@ public class AgentAssistantActivity extends AppCompatActivity {
         layoutComposer = findViewById(R.id.layoutAgentComposer);
         layoutPilgrimWorkspace = findViewById(R.id.layoutAgentWorkspace);
         layoutMyPaWorkspace = findViewById(R.id.layoutMyPaWorkspace);
+        layoutModeTabs = findViewById(R.id.layoutAgentModeTabs);
+        viewTabIndicator = findViewById(R.id.viewAgentTabIndicator);
         tabModePilgrim = findViewById(R.id.tabModePilgrim);
         tabModeMyPa = findViewById(R.id.tabModeMyPa);
         tvHeaderBadge = layoutHeader.findViewById(R.id.tvSecondaryHeaderBadge);
@@ -105,10 +116,16 @@ public class AgentAssistantActivity extends AppCompatActivity {
                 this,
                 layoutHeader,
                 "巡礼助手",
-                "圣地考据 · 路线编排 · 手帐领航",
+                null,
                 null
         );
-        reserveHeaderActionClearance();
+        if (layoutModeTabs != null) {
+            layoutModeTabs.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if ((r - l) != (or - ol)) {
+                    positionTabIndicator(TAB_MY_PA.equals(activeTab), false);
+                }
+            });
+        }
 
         drawerBackCallback = new OnBackPressedCallback(false) {
             @Override
@@ -163,6 +180,19 @@ public class AgentAssistantActivity extends AppCompatActivity {
             btnSidebar.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
                 openDrawer();
+            });
+        }
+
+        View btnTopNewChat = findViewById(R.id.btnAgentTopNewChat);
+        if (btnTopNewChat != null) {
+            UiMotionHelper.attachSpringPress(btnTopNewChat);
+            btnTopNewChat.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                selectTab(TAB_PILGRIM);
+                if (controller != null) {
+                    controller.startNewChatFromSidebar("");
+                }
+                refreshSidebar();
             });
         }
 
@@ -422,10 +452,9 @@ public class AgentAssistantActivity extends AppCompatActivity {
                 this,
                 layoutHeader,
                 showMyPa ? "我的 PA" : "巡礼助手",
-                showMyPa ? "本人桌面 Personal Agent · 进度与交付" : "圣地考据 · 路线编排 · 手帐领航",
+                null,
                 null
         );
-        reserveHeaderActionClearance();
         if (tvHeaderBadge != null) {
             if (showMyPa) {
                 tvHeaderBadge.setText(lastMyPaBadge);
@@ -435,6 +464,8 @@ public class AgentAssistantActivity extends AppCompatActivity {
         }
 
         renderTabPills(showMyPa);
+        positionTabIndicator(showMyPa, tabIndicatorInitialized);
+        tabIndicatorInitialized = true;
 
         if (myPaController != null) {
             if (showMyPa) {
@@ -447,31 +478,73 @@ public class AgentAssistantActivity extends AppCompatActivity {
 
     private void renderTabPills(boolean myPaSelected) {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
-        float radius = 14f * getResources().getDisplayMetrics().density;
+        float density = getResources().getDisplayMetrics().density;
+        float radius = 16f * density;
+
+        if (viewTabIndicator != null) {
+            GradientDrawable indicatorBg = new GradientDrawable();
+            indicatorBg.setCornerRadius(radius);
+            indicatorBg.setColor(palette.surface);
+            indicatorBg.setStroke(Math.max(1, Math.round(density)), palette.stroke);
+            viewTabIndicator.setBackground(indicatorBg);
+        }
 
         if (tabModePilgrim != null) {
-            if (!myPaSelected) {
-                GradientDrawable activeBg = new GradientDrawable();
-                activeBg.setCornerRadius(radius);
-                activeBg.setColor(palette.surface);
-                tabModePilgrim.setBackground(activeBg);
-                tabModePilgrim.setTextColor(palette.primary);
-            } else {
-                tabModePilgrim.setBackground(null);
-                tabModePilgrim.setTextColor(palette.textSecondary);
-            }
+            tabModePilgrim.setBackground(null);
+            tabModePilgrim.setTextColor(!myPaSelected ? palette.primary : palette.textSecondary);
         }
         if (tabModeMyPa != null) {
-            if (myPaSelected) {
-                GradientDrawable activeBg = new GradientDrawable();
-                activeBg.setCornerRadius(radius);
-                activeBg.setColor(palette.surface);
-                tabModeMyPa.setBackground(activeBg);
-                tabModeMyPa.setTextColor(palette.primary);
-            } else {
-                tabModeMyPa.setBackground(null);
-                tabModeMyPa.setTextColor(palette.textSecondary);
+            tabModeMyPa.setBackground(null);
+            tabModeMyPa.setTextColor(myPaSelected ? palette.primary : palette.textSecondary);
+        }
+
+        int glassFill = palette.isDark
+                ? Color.argb(215, Color.red(palette.surfaceElevated), Color.green(palette.surfaceElevated), Color.blue(palette.surfaceElevated))
+                : Color.argb(220, 255, 255, 255);
+        int glassBorder = Color.argb(palette.isDark ? 230 : 210, Color.red(palette.stroke), Color.green(palette.stroke), Color.blue(palette.stroke));
+        int[] headerBtnIds = {R.id.btnSecondaryBack, R.id.btnAgentSidebar, R.id.btnAgentTopNewChat, R.id.btnAgentTopSettings};
+        for (int btnId : headerBtnIds) {
+            View v = findViewById(btnId);
+            if (v instanceof MaterialButton) {
+                MaterialButton btn = (MaterialButton) v;
+                btn.setBackgroundTintList(ColorStateList.valueOf(glassFill));
+                btn.setIconTint(ColorStateList.valueOf(palette.primary));
+                btn.setStrokeColor(ColorStateList.valueOf(glassBorder));
+                btn.setStrokeWidth(Math.max(1, Math.round(density)));
             }
+        }
+    }
+
+    private void positionTabIndicator(boolean myPaSelected, boolean animate) {
+        if (viewTabIndicator == null || layoutModeTabs == null) {
+            return;
+        }
+        Runnable apply = () -> {
+            if (viewTabIndicator == null || layoutModeTabs == null) return;
+            int innerW = layoutModeTabs.getWidth() - layoutModeTabs.getPaddingStart() - layoutModeTabs.getPaddingEnd();
+            if (innerW <= 0) return;
+            int halfW = innerW / 2;
+            ViewGroup.LayoutParams lp = viewTabIndicator.getLayoutParams();
+            if (lp != null && lp.width != halfW) {
+                lp.width = halfW;
+                viewTabIndicator.setLayoutParams(lp);
+            }
+            float targetX = myPaSelected ? halfW : 0f;
+            viewTabIndicator.animate().cancel();
+            if (animate && ValueAnimator.areAnimatorsEnabled()) {
+                viewTabIndicator.animate()
+                        .translationX(targetX)
+                        .setDuration(260L)
+                        .setInterpolator(new OvershootInterpolator(1.3f))
+                        .start();
+            } else {
+                viewTabIndicator.setTranslationX(targetX);
+            }
+        };
+        if (layoutModeTabs.getWidth() > 0) {
+            apply.run();
+        } else {
+            layoutModeTabs.post(apply);
         }
     }
 
@@ -482,6 +555,12 @@ public class AgentAssistantActivity extends AppCompatActivity {
             controller.refreshModelControls();
             controller.refreshLiveAppChannel();
         }
+        View root = findViewById(R.id.mainAgentAssistant);
+        if (root != null) {
+            AppThemeStyler.applyToSecondaryScreen(this, root);
+        }
+        renderTabPills(TAB_MY_PA.equals(activeTab));
+        positionTabIndicator(TAB_MY_PA.equals(activeTab), false);
         if (myPaController != null) {
             myPaController.onResume();
         }

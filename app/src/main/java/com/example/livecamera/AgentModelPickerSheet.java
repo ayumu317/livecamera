@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -104,11 +105,12 @@ public final class AgentModelPickerSheet {
         scroll.addView(content);
         root.addView(scroll);
 
+        final boolean[] expandedQuickModels = {false};
         final Runnable[] rebuildRef = new Runnable[1];
         rebuildRef[0] = () -> {
             content.removeAllViews();
 
-            // Section 0: Chat model channel switch (Pilgrimage Server default vs Advanced Direct Model)
+            // Section 0: Chat model channel switch (Pilgrimage Server default vs Custom Direct Model)
             addSectionLabel(activity, content, "对话模型通道", palette);
             content.addView(createDirectChannelCard(
                     activity,
@@ -118,7 +120,20 @@ public final class AgentModelPickerSheet {
                     () -> rebuildRef[0].run()
             ));
 
-            // Section 1: Unified Custom Third-Party Models channel
+            // Section 1: Standalone Quick Model Switcher (placed above Custom Third-Party Models)
+            addQuickModelSwitchSection(
+                    activity,
+                    content,
+                    agentSettings,
+                    palette,
+                    mainHandler,
+                    dialog,
+                    expandedQuickModels,
+                    onChanged,
+                    () -> rebuildRef[0].run()
+            );
+
+            // Section 2: Unified Custom Third-Party Models channel
             LinearLayout customHeader = new LinearLayout(activity);
             customHeader.setOrientation(LinearLayout.HORIZONTAL);
             customHeader.setGravity(Gravity.CENTER_VERTICAL);
@@ -183,6 +198,16 @@ public final class AgentModelPickerSheet {
                                     Toast.makeText(activity, "已选中 " + p.label + "，请先完善配置与密钥后即可启用直连", Toast.LENGTH_SHORT).show();
                                 }
                             },
+                            () -> showChannelModelChooser(
+                                    activity,
+                                    agentSettings,
+                                    p,
+                                    mainHandler,
+                                    () -> {
+                                        onChanged.run();
+                                        rebuildRef[0].run();
+                                    }
+                            ),
                             () -> showCustomModelEditor(activity, agentSettings, p, () -> {
                                 onChanged.run();
                                 rebuildRef[0].run();
@@ -241,6 +266,283 @@ public final class AgentModelPickerSheet {
         AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
+    /**
+     * Compact Codex-style in-chat model switcher invoked directly from the reasoning popover model label.
+     */
+    public static void showQuickModelSwitcher(
+            @NonNull AppCompatActivity activity,
+            @NonNull AgentModelSettings agentSettings,
+            @NonNull Runnable onChanged
+    ) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        final BottomSheetDialog dialog = new BottomSheetDialog(activity);
+
+        LinearLayout root = createFormSheetRoot(
+                activity,
+                palette,
+                "切换对话模型",
+                "在巡礼服务端与已配置渠道模型之间快速切换"
+        );
+
+        NestedScrollView scroll = new NestedScrollView(activity);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min(dp(activity, 430), (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.56f))
+        ));
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content);
+        root.addView(scroll);
+
+        final boolean[] alwaysExpanded = {true};
+        final Runnable[] rebuildRef = new Runnable[1];
+        rebuildRef[0] = () -> {
+            content.removeAllViews();
+            addQuickModelSwitchSection(
+                    activity,
+                    content,
+                    agentSettings,
+                    palette,
+                    mainHandler,
+                    dialog,
+                    alwaysExpanded,
+                    onChanged,
+                    () -> rebuildRef[0].run()
+            );
+        };
+        rebuildRef[0].run();
+
+        MaterialButton btnManage = createPillButton(activity, "管理自定义第三方模型与识图设置 ›", palette, false);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.topMargin = dp(activity, 12);
+        btnManage.setLayoutParams(mLp);
+        btnManage.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            dialog.dismiss();
+            show(activity, agentSettings, onChanged);
+        });
+        root.addView(btnManage);
+
+        AppThemeStyler.applyToBottomSheet(activity, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private static void addQuickModelSwitchSection(
+            @NonNull AppCompatActivity activity,
+            @NonNull LinearLayout parent,
+            @NonNull AgentModelSettings agentSettings,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull Handler mainHandler,
+            @NonNull BottomSheetDialog parentDialog,
+            @NonNull boolean[] expandedState,
+            @NonNull Runnable onChanged,
+            @NonNull Runnable onRebuild
+    ) {
+        List<AgentModelSettings.CustomModelProfile> customs = agentSettings.getCustomProfiles();
+        AgentModelSettings.CustomModelProfile activeProfile = resolvePrimaryCustomProfile(agentSettings, customs);
+        boolean directEnabled = agentSettings.isAdvancedDirectModelEnabled();
+        String baseUrl = activeProfile != null ? activeProfile.baseUrl : "";
+        String cred = activeProfile != null ? activeProfile.credential : "";
+        String activeModelId = activeProfile != null ? activeProfile.modelId : "";
+
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hLp.topMargin = dp(activity, 14);
+        hLp.bottomMargin = dp(activity, 6);
+        header.setLayoutParams(hLp);
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText("模型切换");
+        tvTitle.setTextSize(12f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(palette.textSecondary);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(tvTitle);
+
+        if (activeProfile != null && !baseUrl.isEmpty() && !cred.isEmpty()) {
+            MaterialButton btnRefresh = createPillButton(activity, "↻ 刷新列表", palette, false);
+            btnRefresh.setMinHeight(dp(activity, 30));
+            btnRefresh.setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4));
+            btnRefresh.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                btnRefresh.setEnabled(false);
+                btnRefresh.setText("拉取中…");
+                new OpenCodeDirectClient(activity).fetchModels(
+                        baseUrl,
+                        cred,
+                        "quick_switch_" + UUID.randomUUID().toString().substring(0, 6),
+                        new OpenCodeDirectClient.ModelsCallback() {
+                            @Override
+                            public void onSuccess(@NonNull List<String> modelIds) {
+                                agentSettings.saveDiscoveredChannelModels(baseUrl, modelIds);
+                                mainHandler.post(() -> {
+                                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                                    Toast.makeText(activity, "已刷新 " + modelIds.size() + " 个渠道模型", Toast.LENGTH_SHORT).show();
+                                    onRebuild.run();
+                                });
+                            }
+
+                            @Override
+                            public void onFailure(@NonNull Exception error) {
+                                mainHandler.post(() -> {
+                                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                                    btnRefresh.setEnabled(true);
+                                    btnRefresh.setText("↻ 刷新列表");
+                                    String msg = error.getMessage() == null ? "拉取失败" : error.getMessage();
+                                    Toast.makeText(activity, "刷新模型失败：" + msg, Toast.LENGTH_SHORT).show();
+                                });
+                            }
+                        }
+                );
+            });
+            header.addView(btnRefresh);
+        }
+        parent.addView(header);
+
+        MaterialCardView card = createGroupCard(activity, palette);
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        // First option: Pilgrimage Server Default
+        list.addView(createModelRow(
+                activity,
+                "巡礼服务端（默认）",
+                "默认云端巡礼对话通道",
+                !directEnabled,
+                palette,
+                () -> {
+                    agentSettings.setAdvancedDirectModelEnabled(false);
+                    onChanged.run();
+                    Toast.makeText(activity, "已切换为巡礼服务端（默认）", Toast.LENGTH_SHORT).show();
+                    parentDialog.dismiss();
+                }
+        ));
+
+        // Channel models (from active third-party channel, plus any distinct custom profiles)
+        List<AgentModelSettings.ModelOption> channelModels = !baseUrl.isEmpty()
+                ? agentSettings.getChannelModelOptions(baseUrl)
+                : new ArrayList<>();
+
+        // Ensure all user-added custom models are selectable too
+        List<AgentModelSettings.ModelOption> merged = new ArrayList<>();
+        for (AgentModelSettings.CustomModelProfile p : customs) {
+            boolean dup = false;
+            for (AgentModelSettings.ModelOption opt : merged) {
+                if (opt.id.equalsIgnoreCase(p.modelId)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                merged.add(new AgentModelSettings.ModelOption(
+                        p.modelId,
+                        p.label,
+                        p.modelId + " · 已配置",
+                        p.protocol,
+                        p.supportsReasoning
+                ));
+            }
+        }
+        for (AgentModelSettings.ModelOption opt : channelModels) {
+            boolean dup = false;
+            for (AgentModelSettings.ModelOption existing : merged) {
+                if (existing.id.equalsIgnoreCase(opt.id)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                merged.add(opt);
+            }
+        }
+
+        final int collapsedLimit = 5;
+        int visibleCount = expandedState[0] ? merged.size() : Math.min(collapsedLimit, merged.size());
+        for (int i = 0; i < visibleCount; i++) {
+            final AgentModelSettings.ModelOption opt = merged.get(i);
+            list.addView(createDivider(activity, palette));
+            boolean isSelected = directEnabled && activeProfile != null && opt.id.equalsIgnoreCase(activeModelId);
+            String sub = opt.subtitle.isEmpty() ? opt.id : opt.subtitle;
+            list.addView(createModelRow(
+                    activity,
+                    opt.label,
+                    sub,
+                    isSelected,
+                    palette,
+                    () -> {
+                        // First check if a separate custom profile already matches this modelId
+                        AgentModelSettings.CustomModelProfile exactProfile = null;
+                        for (AgentModelSettings.CustomModelProfile p : customs) {
+                            if (p.modelId.equalsIgnoreCase(opt.id)) {
+                                exactProfile = p;
+                                break;
+                            }
+                        }
+                        if (exactProfile != null) {
+                            agentSettings.selectCustomProfile(exactProfile.id);
+                            agentSettings.setAdvancedDirectModelEnabled(true);
+                            onChanged.run();
+                            Toast.makeText(activity, "已切换模型：" + exactProfile.label, Toast.LENGTH_SHORT).show();
+                            parentDialog.dismiss();
+                        } else if (activeProfile != null) {
+                            agentSettings.switchCustomProfileModel(activeProfile.id, opt.id, opt.label);
+                            agentSettings.setAdvancedDirectModelEnabled(true);
+                            onChanged.run();
+                            Toast.makeText(activity, "已切换模型：" + opt.label, Toast.LENGTH_SHORT).show();
+                            parentDialog.dismiss();
+                        } else {
+                            Toast.makeText(activity, "请先在下方添加自定义第三方模型渠道与密钥", Toast.LENGTH_SHORT).show();
+                        }
+                    }
+            ));
+        }
+
+        if (merged.size() > collapsedLimit) {
+            list.addView(createDivider(activity, palette));
+            TextView tvToggle = new TextView(activity);
+            int remaining = merged.size() - collapsedLimit;
+            tvToggle.setText(expandedState[0] ? "收起部分模型 ▴" : ("展开全部 " + merged.size() + " 个渠道模型（还有 " + remaining + " 个） ▾"));
+            tvToggle.setTextSize(12f);
+            tvToggle.setTypeface(null, Typeface.BOLD);
+            tvToggle.setTextColor(palette.primary);
+            tvToggle.setGravity(Gravity.CENTER);
+            tvToggle.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
+            tvToggle.setClickable(true);
+            tvToggle.setFocusable(true);
+            tvToggle.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                expandedState[0] = !expandedState[0];
+                onRebuild.run();
+            });
+            list.addView(tvToggle);
+        }
+
+        card.addView(list);
+        parent.addView(card);
+    }
+
+    @Nullable
+    private static AgentModelSettings.CustomModelProfile resolvePrimaryCustomProfile(
+            @NonNull AgentModelSettings agentSettings,
+            @NonNull List<AgentModelSettings.CustomModelProfile> customs
+    ) {
+        if (customs.isEmpty()) return null;
+        String activeId = agentSettings.getActiveCustomProfileId();
+        for (AgentModelSettings.CustomModelProfile p : customs) {
+            if (p.id.equals(activeId)) return p;
+        }
+        return customs.get(0);
+    }
+
     private static void showCustomModelEditor(
             @NonNull AppCompatActivity activity,
             @NonNull AgentModelSettings agentSettings,
@@ -264,6 +566,43 @@ public final class AgentModelPickerSheet {
         EditText etCred = addFormInput(activity, root,
                 editing == null ? "访问密钥" : "访问密钥（留空保持原密钥不变）",
                 "", true, palette);
+
+        MaterialButton btnFetchChannelModels = createPillButton(activity, "↻ 从渠道拉取并自选模型", palette, false);
+        LinearLayout.LayoutParams fetchLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fetchLp.topMargin = dp(activity, 8);
+        btnFetchChannelModels.setLayoutParams(fetchLp);
+        btnFetchChannelModels.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            String url = etBaseUrl.getText() == null ? "" : etBaseUrl.getText().toString().trim();
+            String cred = etCred.getText() == null ? "" : etCred.getText().toString().trim();
+            if (cred.isEmpty() && editing != null) cred = editing.credential;
+            if (url.isEmpty() || (!url.startsWith("https://") && !url.startsWith("http://"))) {
+                Toast.makeText(activity, "请先填写有效的 Base URL", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (cred.isEmpty()) {
+                Toast.makeText(activity, "请先填写访问密钥后再拉取渠道模型", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String currentId = etModelId.getText() == null ? "" : etModelId.getText().toString().trim();
+            showChannelModelPickerForEditor(
+                    activity,
+                    agentSettings,
+                    url,
+                    cred,
+                    currentId,
+                    new Handler(Looper.getMainLooper()),
+                    (pickedId, pickedLabel) -> {
+                        etModelId.setText(pickedId);
+                        if (etLabel.getText() == null || etLabel.getText().toString().trim().isEmpty()
+                                || (editing != null && etLabel.getText().toString().trim().equals(editing.label))) {
+                            etLabel.setText(pickedLabel);
+                        }
+                    }
+            );
+        });
+        root.addView(btnFetchChannelModels);
 
         final String[] selectedProtocol = {
                 editing == null ? AgentModelSettings.PROTOCOL_OPENAI_CHAT : editing.protocol
@@ -562,7 +901,7 @@ public final class AgentModelPickerSheet {
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView tvTitle = new TextView(activity);
-        tvTitle.setText(directEnabled ? "启用高级自配直连模型" : "默认走巡礼服务端");
+        tvTitle.setText("使用自定义模型直连");
         tvTitle.setTextSize(14.5f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setTextColor(directEnabled ? palette.primary : palette.textPrimary);
@@ -571,13 +910,13 @@ public final class AgentModelPickerSheet {
         TextView tvStatus = new TextView(activity);
         if (directEnabled) {
             tvStatus.setText(activeEp.isReady()
-                    ? "当前直连：" + activeEp.displayLabel
-                    : "已开启自配直连，请在下方点击「＋ 添加模型」后生效");
+                    ? "当前：已启用自配直连"
+                    : "已开启，请在下方添加自定义第三方模型");
             tvStatus.setTextColor(activeEp.isReady() ? palette.primary : palette.textSecondary);
         } else {
             tvStatus.setText(activeEp.isReady()
-                    ? "当前通道：巡礼服务端优先（云端对话暂未开放时自动切换 " + activeEp.displayLabel + "）"
-                    : "当前通道：巡礼服务端（开启右侧开关并添加第三方模型可直连）");
+                    ? "当前：巡礼服务端（云端暂不可用时自动切换自配通道）"
+                    : "当前：巡礼服务端");
             tvStatus.setTextColor(palette.textSecondary);
         }
         tvStatus.setTextSize(12f);
@@ -592,7 +931,7 @@ public final class AgentModelPickerSheet {
 
         MaterialSwitch swDirect = new MaterialSwitch(activity);
         swDirect.setChecked(directEnabled);
-        swDirect.setContentDescription("启用高级自配直连模型");
+        swDirect.setContentDescription("使用自定义模型直连");
         swDirect.setOnCheckedChangeListener((buttonView, isChecked) -> {
             UiMotionHelper.tick(buttonView);
             agentSettings.setAdvancedDirectModelEnabled(isChecked);
@@ -601,19 +940,19 @@ public final class AgentModelPickerSheet {
             if (isChecked) {
                 AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
                 if (ep.isReady()) {
-                    Toast.makeText(activity, "已切换为直连模型：" + ep.displayLabel, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "已启用自定义模型直连", Toast.LENGTH_SHORT).show();
                 } else {
-                    Toast.makeText(activity, "已开启自配直连，请点击下方「＋ 添加模型」完成配置", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "已开启直连，请点击下方「＋ 添加模型」完成配置", Toast.LENGTH_SHORT).show();
                 }
             } else {
-                Toast.makeText(activity, "已切换为默认走巡礼服务端", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, "已切回巡礼服务端", Toast.LENGTH_SHORT).show();
             }
         });
         topRow.addView(swDirect);
         container.addView(topRow);
 
         TextView tvExplain = new TextView(activity);
-        tvExplain.setText("默认使用巡礼服务端；若服务端对话尚未上线或希望直连个人模型，可开启自配直连并在下方添加自定义第三方模型。");
+        tvExplain.setText("关闭时优先由巡礼服务端处理对话；开启后直接调用下方选中的自定义模型。");
         tvExplain.setTextSize(11.5f);
         tvExplain.setTextColor(palette.textSecondary);
         LinearLayout.LayoutParams exLp = new LinearLayout.LayoutParams(
@@ -700,6 +1039,7 @@ public final class AgentModelPickerSheet {
             boolean selected,
             @NonNull AppThemeStyler.Palette palette,
             @NonNull Runnable onSelect,
+            @NonNull Runnable onPickChannelModel,
             @NonNull Runnable onEdit
     ) {
         LinearLayout row = new LinearLayout(activity);
@@ -722,22 +1062,221 @@ public final class AgentModelPickerSheet {
         tvTitle.setTextSize(14f);
         tvTitle.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
         tvTitle.setTextColor(selected ? palette.primary : palette.textPrimary);
+        tvTitle.setMaxLines(1);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(tvTitle);
 
         TextView tvSub = new TextView(activity);
         tvSub.setText(p.modelId + " · " + protocolLabel(p.protocol) + " · " + AgentModelSettings.maskCredential(p.credential));
         tvSub.setTextSize(11.5f);
         tvSub.setTextColor(palette.textSecondary);
+        tvSub.setMaxLines(2);
+        tvSub.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(tvSub);
         row.addView(texts);
 
+        MaterialButton btnSwitchModel = createPillButton(activity, "换模型", palette, false);
+        btnSwitchModel.setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6));
+        LinearLayout.LayoutParams smLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        smLp.leftMargin = dp(activity, 6);
+        smLp.rightMargin = dp(activity, 5);
+        btnSwitchModel.setLayoutParams(smLp);
+        btnSwitchModel.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            onPickChannelModel.run();
+        });
+        row.addView(btnSwitchModel);
+
         MaterialButton btnEdit = createPillButton(activity, "编辑", palette, false);
+        btnEdit.setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6));
         btnEdit.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             onEdit.run();
         });
         row.addView(btnEdit);
         return row;
+    }
+
+    private interface ChannelModelPickedCallback {
+        void onPicked(@NonNull String modelId, @NonNull String label);
+    }
+
+    private static void showChannelModelChooser(
+            @NonNull AppCompatActivity activity,
+            @NonNull AgentModelSettings agentSettings,
+            @NonNull AgentModelSettings.CustomModelProfile profile,
+            @NonNull Handler mainHandler,
+            @NonNull Runnable onUpdated
+    ) {
+        showChannelModelPickerDialog(
+                activity,
+                agentSettings,
+                profile.baseUrl,
+                profile.credential,
+                profile.modelId,
+                mainHandler,
+                (pickedId, pickedLabel) -> {
+                    agentSettings.switchCustomProfileModel(profile.id, pickedId, pickedLabel);
+                    onUpdated.run();
+                    Toast.makeText(activity, "已切换渠道模型：" + pickedLabel, Toast.LENGTH_SHORT).show();
+                }
+        );
+    }
+
+    private static void showChannelModelPickerForEditor(
+            @NonNull AppCompatActivity activity,
+            @NonNull AgentModelSettings agentSettings,
+            @NonNull String baseUrl,
+            @NonNull String credential,
+            @NonNull String currentModelId,
+            @NonNull Handler mainHandler,
+            @NonNull ChannelModelPickedCallback callback
+    ) {
+        showChannelModelPickerDialog(
+                activity,
+                agentSettings,
+                baseUrl,
+                credential,
+                currentModelId,
+                mainHandler,
+                callback
+        );
+    }
+
+    private static void showChannelModelPickerDialog(
+            @NonNull AppCompatActivity activity,
+            @NonNull AgentModelSettings agentSettings,
+            @NonNull String baseUrl,
+            @NonNull String credential,
+            @NonNull String currentModelId,
+            @NonNull Handler mainHandler,
+            @NonNull ChannelModelPickedCallback callback
+    ) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        final BottomSheetDialog sheet = new BottomSheetDialog(activity);
+        final OpenCodeDirectClient directClient = new OpenCodeDirectClient(activity);
+
+        LinearLayout root = createFormSheetRoot(
+                activity,
+                palette,
+                "选择渠道内模型",
+                "同一接口与密钥下可随时切换该渠道提供的其他模型，支持实时拉取最新列表。"
+        );
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.bottomMargin = dp(activity, 8);
+        bar.setLayoutParams(bLp);
+
+        TextView tvCount = new TextView(activity);
+        tvCount.setTextSize(12f);
+        tvCount.setTextColor(palette.textSecondary);
+        tvCount.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(tvCount);
+
+        MaterialButton btnRefresh = createPillButton(activity, "↻ 刷新列表", palette, false);
+        bar.addView(btnRefresh);
+        root.addView(bar);
+
+        NestedScrollView scroll = new NestedScrollView(activity);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.min(dp(activity, 400), (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.52f))
+        ));
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+
+        MaterialCardView listCard = createGroupCard(activity, palette);
+        LinearLayout listBox = new LinearLayout(activity);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        listCard.addView(listBox);
+        scroll.addView(listCard);
+        root.addView(scroll);
+
+        final Runnable renderOptions = () -> {
+            listBox.removeAllViews();
+            List<AgentModelSettings.ModelOption> options = agentSettings.getChannelModelOptions(baseUrl);
+            tvCount.setText(options.isEmpty() ? "暂未发现模型，请点右侧刷新" : ("共 " + options.size() + " 个可选模型"));
+            if (options.isEmpty()) {
+                TextView empty = new TextView(activity);
+                empty.setText("正在或尚未获取到该渠道的模型列表，点击右上角「↻ 刷新列表」尝试从 /models 拉取。");
+                empty.setTextSize(12.5f);
+                empty.setTextColor(palette.textSecondary);
+                empty.setPadding(dp(activity, 14), dp(activity, 14), dp(activity, 14), dp(activity, 14));
+                listBox.addView(empty);
+                return;
+            }
+            for (int i = 0; i < options.size(); i++) {
+                final AgentModelSettings.ModelOption opt = options.get(i);
+                boolean isCurrent = opt.id.equalsIgnoreCase(currentModelId);
+                String sub = opt.subtitle.isEmpty() ? opt.id : (opt.id + " · " + opt.subtitle);
+                listBox.addView(createModelRow(
+                        activity,
+                        opt.label,
+                        sub,
+                        isCurrent,
+                        palette,
+                        () -> {
+                            callback.onPicked(opt.id, opt.label);
+                            sheet.dismiss();
+                        }
+                ));
+                if (i < options.size() - 1) {
+                    listBox.addView(createDivider(activity, palette));
+                }
+            }
+        };
+
+        final Runnable triggerFetch = () -> {
+            if (baseUrl.trim().isEmpty() || credential.trim().isEmpty()) {
+                Toast.makeText(activity, "当前配置缺少 Base URL 或密钥，无法拉取列表", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            btnRefresh.setEnabled(false);
+            btnRefresh.setText("拉取中…");
+            directClient.fetchModels(baseUrl, credential, "model_picker_" + UUID.randomUUID().toString().substring(0, 6),
+                    new OpenCodeDirectClient.ModelsCallback() {
+                        @Override
+                        public void onSuccess(@NonNull List<String> modelIds) {
+                            agentSettings.saveDiscoveredChannelModels(baseUrl, modelIds);
+                            mainHandler.post(() -> {
+                                if (activity.isFinishing() || activity.isDestroyed()) return;
+                                btnRefresh.setEnabled(true);
+                                btnRefresh.setText("↻ 刷新列表");
+                                renderOptions.run();
+                                Toast.makeText(activity, "已同步 " + modelIds.size() + " 个渠道模型", Toast.LENGTH_SHORT).show();
+                            });
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            mainHandler.post(() -> {
+                                if (activity.isFinishing() || activity.isDestroyed()) return;
+                                btnRefresh.setEnabled(true);
+                                btnRefresh.setText("↻ 刷新列表");
+                                String msg = error.getMessage() == null ? "拉取失败" : error.getMessage();
+                                Toast.makeText(activity, "刷新模型列表失败：" + msg, Toast.LENGTH_SHORT).show();
+                            });
+                        }
+                    });
+        };
+
+        btnRefresh.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            triggerFetch.run();
+        });
+
+        renderOptions.run();
+        if (agentSettings.getChannelModelOptions(baseUrl).isEmpty() && !credential.trim().isEmpty()) {
+            triggerFetch.run();
+        }
+
+        AppThemeStyler.applyToBottomSheet(activity, root);
+        AppThemeStyler.presentBottomSheet(sheet, root);
     }
 
     @NonNull

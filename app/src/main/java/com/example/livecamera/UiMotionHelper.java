@@ -20,6 +20,7 @@ import androidx.annotation.Nullable;
 import com.google.android.material.card.MaterialCardView;
 
 import java.lang.ref.WeakReference;
+import java.util.List;
 import java.util.WeakHashMap;
 
 /**
@@ -31,6 +32,8 @@ public final class UiMotionHelper {
     private static final int AMBER_STROKE_COLOR = Color.parseColor("#F59E0B");
     private static final long AMBER_FLASH_DURATION_MS = 650L;
     private static final long STAGGER_ITEM_DURATION_MS = 240L;
+    private static final long SPRING_POP_DURATION_MS = 300L;
+    private static final long POPOVER_SHOW_DURATION_MS = 260L;
     private static final long ERROR_SHAKE_DURATION_MS = 340L;
 
     private static final WeakHashMap<View, WeakReference<ObjectAnimator>> ACTIVE_SHAKES =
@@ -132,6 +135,161 @@ public final class UiMotionHelper {
             }
             visibleIndex++;
         }
+    }
+
+    /**
+     * Brisk spring pop-in for newly inserted cards, bubbles, and floating UI chips.
+     * Animates compositor-only properties (alpha, translationY, scaleX, scaleY) with a light overshoot.
+     */
+    public static void springPopIn(@Nullable View view, long delayMs) {
+        if (view == null) {
+            return;
+        }
+        view.animate().cancel();
+        if (!areAnimatorsEnabled()) {
+            view.setAlpha(1f);
+            view.setTranslationY(0f);
+            view.setScaleX(1f);
+            view.setScaleY(1f);
+            return;
+        }
+        float offsetPx = dp(view, 18f);
+        view.setAlpha(0f);
+        view.setTranslationY(offsetPx);
+        view.setScaleX(0.92f);
+        view.setScaleY(0.92f);
+        view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay(Math.max(0L, delayMs))
+                .setDuration(SPRING_POP_DURATION_MS)
+                .setInterpolator(new OvershootInterpolator(1.35f))
+                .withEndAction(() -> view.animate().setStartDelay(0L))
+                .start();
+    }
+
+    public static void staggerSpringPopIn(long stepDelayMs, @Nullable View... views) {
+        if (views == null || views.length == 0) {
+            return;
+        }
+        long safeStep = Math.max(0L, stepDelayMs);
+        int visibleIndex = 0;
+        for (View view : views) {
+            if (view == null || view.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            springPopIn(view, visibleIndex * safeStep);
+            visibleIndex++;
+        }
+    }
+
+    public static void staggerSpringPopInList(long stepDelayMs, @Nullable List<? extends View> views) {
+        if (views == null || views.isEmpty()) {
+            return;
+        }
+        long safeStep = Math.max(0L, stepDelayMs);
+        int visibleIndex = 0;
+        for (View view : views) {
+            if (view == null || view.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            springPopIn(view, visibleIndex * safeStep);
+            visibleIndex++;
+        }
+    }
+
+    /**
+     * Brisk bottom-anchored spring reveal for floating popovers (reasoning slider, context ring popover).
+     * Sets visibility to VISIBLE synchronously so callers and UI tests immediately observe open state.
+     */
+    public static void animatePopoverShow(@Nullable View popover) {
+        if (popover == null) {
+            return;
+        }
+        popover.animate().cancel();
+        popover.setVisibility(View.VISIBLE);
+        if (!areAnimatorsEnabled()) {
+            popover.setAlpha(1f);
+            popover.setTranslationY(0f);
+            popover.setScaleX(1f);
+            popover.setScaleY(1f);
+            return;
+        }
+        popover.setAlpha(0f);
+        popover.setTranslationY(dp(popover, 12f));
+        popover.setScaleX(0.91f);
+        popover.setScaleY(0.91f);
+        if (popover.getHeight() > 0) {
+            popover.setPivotX(popover.getWidth() * 0.5f);
+            popover.setPivotY(popover.getHeight());
+        }
+        popover.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay(0L)
+                .setDuration(POPOVER_SHOW_DURATION_MS)
+                .setInterpolator(new OvershootInterpolator(1.45f))
+                .start();
+    }
+
+    /**
+     * Quick spring micro-pulse when a button morphs state (e.g., Send arrow <-> Stop square).
+     */
+    public static void pulseMorph(@Nullable View view) {
+        if (view == null) {
+            return;
+        }
+        view.animate().cancel();
+        if (!areAnimatorsEnabled()) {
+            view.setScaleX(1f);
+            view.setScaleY(1f);
+            return;
+        }
+        view.setScaleX(0.86f);
+        view.setScaleY(0.86f);
+        view.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setStartDelay(0L)
+                .setDuration(220L)
+                .setInterpolator(new OvershootInterpolator(1.75f))
+                .start();
+    }
+
+    /**
+     * Persistent pilgrimage stamp pop-in (remains visible on confirmed travel-plan proposal tickets).
+     */
+    public static void playPersistentStamp(@Nullable View stampView) {
+        if (stampView == null) {
+            return;
+        }
+        stampView.animate().cancel();
+        stampView.setVisibility(View.VISIBLE);
+        confirm(stampView);
+        if (!areAnimatorsEnabled()) {
+            stampView.setAlpha(1f);
+            stampView.setScaleX(1f);
+            stampView.setScaleY(1f);
+            stampView.setRotation(-7f);
+            return;
+        }
+        stampView.setAlpha(0f);
+        stampView.setScaleX(1.72f);
+        stampView.setScaleY(1.72f);
+        stampView.setRotation(-16f);
+        stampView.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .rotation(-7f)
+                .setStartDelay(0L)
+                .setDuration(320L)
+                .setInterpolator(new OvershootInterpolator(2.0f))
+                .start();
     }
 
     public static void shakeError(@Nullable View view) {

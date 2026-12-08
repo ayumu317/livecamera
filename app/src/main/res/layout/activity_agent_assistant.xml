@@ -13,43 +13,171 @@
         android:layout_height="match_parent"
         android:background="@drawable/bg_journey_page">
 
-        <FrameLayout
-            android:id="@+id/layoutAgentHeaderWrap"
+        <!-- Unified Compact Single-Row Glass Header: Back + Left Drawer Trigger + Center Spring Segmented Switcher + New Chat + Settings -->
+        <LinearLayout
+            android:id="@+id/layoutAgentHeader"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:background="@drawable/bg_secondary_glass_header"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="10dp"
+            android:tag="secondary_glass_header"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
 
-            <include
-                android:id="@+id/layoutAgentHeader"
-                layout="@layout/view_secondary_glass_header"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
+            <!-- Hidden semantic title/badge synced by AppThemeStyler.bindSecondaryHeader for accessibility & test contracts -->
+            <TextView
+                android:id="@+id/tvSecondaryHeaderTitle"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:text="巡礼助手"
+                android:visibility="gone"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/tvSecondaryHeaderBadge"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSecondaryBack"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:contentDescription="返回上一页"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="36dp"
+                android:minHeight="36dp"
+                android:padding="0dp"
+                android:stateListAnimator="@null"
+                app:backgroundTint="@color/glass_button_background"
+                app:cornerRadius="18dp"
+                app:elevation="0dp"
+                app:icon="@drawable/ic_arrow_back"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="18dp"
+                app:iconTint="@color/brand_primary"
+                app:rippleColor="@color/glass_button_ripple"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp"
+                tools:ignore="HardcodedText" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnAgentSidebar"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_gravity="bottom|end"
-                android:layout_marginEnd="60dp"
-                android:layout_marginBottom="13dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
                 android:contentDescription="打开历史会话与巡礼工具侧边栏"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
                 android:insetBottom="0dp"
-                android:minWidth="38dp"
-                android:minHeight="38dp"
+                android:minWidth="36dp"
+                android:minHeight="36dp"
                 android:padding="0dp"
                 android:stateListAnimator="@null"
                 app:backgroundTint="@color/glass_button_background"
-                app:cornerRadius="19dp"
+                app:cornerRadius="18dp"
                 app:elevation="0dp"
                 app:icon="@drawable/ic_sidebar_panel"
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
-                app:iconSize="18dp"
+                app:iconSize="17dp"
+                app:iconTint="@color/brand_primary"
+                app:rippleColor="@color/glass_button_ripple"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp"
+                tools:ignore="HardcodedText" />
+
+            <!-- Center Spring-Animated Segmented Switcher: 巡礼助手 / 我的 PA -->
+            <FrameLayout
+                android:id="@+id/layoutAgentModeTabs"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_account_field"
+                android:padding="3dp"
+                android:tag="surface_inset">
+
+                <View
+                    android:id="@+id/viewAgentTabIndicator"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="start|center_vertical"
+                    android:tag="keep_style" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tabModePilgrim"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:ellipsize="end"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="✦ 巡礼助手"
+                        android:textColor="@color/brand_primary"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+
+                    <TextView
+                        android:id="@+id/tabModeMyPa"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:ellipsize="end"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:text="◈ 我的 PA"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAgentTopNewChat"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:contentDescription="开启新对话"
+                android:insetLeft="0dp"
+                android:insetTop="0dp"
+                android:insetRight="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="36dp"
+                android:minHeight="36dp"
+                android:padding="0dp"
+                android:stateListAnimator="@null"
+                app:backgroundTint="@color/glass_button_background"
+                app:cornerRadius="18dp"
+                app:elevation="0dp"
+                app:icon="@drawable/ic_compose_chat"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="17dp"
                 app:iconTint="@color/brand_primary"
                 app:rippleColor="@color/glass_button_ripple"
                 app:strokeColor="@color/card_stroke"
@@ -58,76 +186,29 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnAgentTopSettings"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_gravity="bottom|end"
-                android:layout_marginEnd="14dp"
-                android:layout_marginBottom="13dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
                 android:contentDescription="打开巡礼助手设置"
                 android:insetLeft="0dp"
                 android:insetTop="0dp"
                 android:insetRight="0dp"
                 android:insetBottom="0dp"
-                android:minWidth="38dp"
-                android:minHeight="38dp"
+                android:minWidth="36dp"
+                android:minHeight="36dp"
                 android:padding="0dp"
                 android:stateListAnimator="@null"
                 app:backgroundTint="@color/glass_button_background"
-                app:cornerRadius="19dp"
+                app:cornerRadius="18dp"
                 app:elevation="0dp"
                 app:icon="@drawable/ic_settings_tune"
                 app:iconGravity="textStart"
                 app:iconPadding="0dp"
-                app:iconSize="18dp"
+                app:iconSize="17dp"
                 app:iconTint="@color/brand_primary"
                 app:rippleColor="@color/glass_button_ripple"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp"
-                tools:ignore="HardcodedText" />
-        </FrameLayout>
-
-        <!-- Dual Entry Segmented Switcher: 巡礼助手 / 我的 PA -->
-        <LinearLayout
-            android:id="@+id/layoutAgentModeTabs"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:layout_marginTop="8dp"
-            android:layout_marginEnd="16dp"
-            android:background="@drawable/bg_account_field"
-            android:orientation="horizontal"
-            android:padding="4dp"
-            android:tag="surface_inset"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/layoutAgentHeaderWrap">
-
-            <TextView
-                android:id="@+id/tabModePilgrim"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:text="✦ 巡礼助手"
-                android:textColor="@color/brand_primary"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                tools:ignore="HardcodedText" />
-
-            <TextView
-                android:id="@+id/tabModeMyPa"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:text="◈ 我的 PA"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp"
-                android:textStyle="bold"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
 
@@ -139,7 +220,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/layoutAgentModeTabs" />
+            app:layout_constraintTop_toBottomOf="@id/layoutAgentHeader" />
 
         <include
             android:id="@+id/layoutMyPaWorkspace"
@@ -150,7 +231,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/layoutAgentModeTabs" />
+            app:layout_constraintTop_toBottomOf="@id/layoutAgentHeader" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
