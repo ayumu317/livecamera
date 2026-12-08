@@ -90,6 +90,13 @@ public class AgentSettingsActivity extends AppCompatActivity {
         refreshAllRows();
         AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainAgentSettings));
         ViewCompat.requestApplyInsets(findViewById(R.id.mainAgentSettings));
+        UiMotionHelper.staggerSpringPopIn(
+                55L,
+                findViewById(R.id.cardAgentSettingsModelGroup),
+                findViewById(R.id.cardAgentSettingsExperienceGroup),
+                findViewById(R.id.cardAgentSettingsVisionGroup),
+                findViewById(R.id.cardAgentSettingsMyPaGroup)
+        );
     }
 
     @Override
@@ -253,8 +260,6 @@ public class AgentSettingsActivity extends AppCompatActivity {
                 agentSettings.getContextWindowDisplayLabel()
         );
 
-        AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
-
         PaDeviceKeyStore.DeviceBinding paBinding = authSession.isLoggedIn()
                 ? paKeyStore.getBinding(authSession.getCurrentAppUserId())
                 : null;
@@ -280,13 +285,14 @@ public class AgentSettingsActivity extends AppCompatActivity {
                 palette
         );
 
+        AgentModelSettings.ResolvedEndpoint directEp = agentSettings.resolveEffectiveDirectEndpoint();
         bindRow(
                 rowActiveModel,
                 R.drawable.ic_agent_compass,
-                "自配对话模型",
-                "开启上方高级自配直连后生效；关闭时默认走巡礼服务端模型",
-                ep.isReady() ? (ep.displayLabel + "（第三方）") : "未配置（点此添加）",
-                agentSettings.isAdvancedDirectModelEnabled() ? "直连中" : "服务端默认",
+                "当前对话模型",
+                "点此切换巡礼服务端或自选渠道内的模型",
+                directEp == null ? "巡礼服务端（默认）" : directEp.displayLabel,
+                agentSettings.isAdvancedDirectModelEnabled() ? "自配直连" : "服务端",
                 palette
         );
 
@@ -297,8 +303,8 @@ public class AgentSettingsActivity extends AppCompatActivity {
                 rowAdvancedDirect,
                 swAdvancedDirect,
                 R.drawable.ic_tune_model,
-                "启用高级自配直连模型",
-                "默认关闭（巡礼助手走服务端）；开启后使用下方自定义第三方模型",
+                "使用自定义模型直连",
+                "关闭时优先走巡礼服务端；开启后直连你自配的第三方模型",
                 agentSettings.isAdvancedDirectModelEnabled(),
                 palette
         );
@@ -371,8 +377,8 @@ public class AgentSettingsActivity extends AppCompatActivity {
         bindRow(
                 rowVisionModel,
                 R.drawable.ic_sparkles_auto,
-                "识图模型（独立生效）",
-                "仅作用于首页拍照识图，与当前助手对话模型互不干扰",
+                "识图模型",
+                "仅作用于首页拍照识图，与对话模型独立",
                 visionModelLabel,
                 null,
                 palette
@@ -380,8 +386,8 @@ public class AgentSettingsActivity extends AppCompatActivity {
         bindRow(
                 rowVisionThinking,
                 R.drawable.ic_settings_tune,
-                "识图解析深度（独立生效）",
-                "仅控制首页识图解析深度，与上方推理滑块独立",
+                "识图解析深度",
+                "仅控制首页识图解析深度，与对话滑块独立",
                 visionThinkingLabel,
                 null,
                 palette

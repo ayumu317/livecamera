@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/cardAgentSpotItem"
-    android:layout_width="210dp"
+    android:layout_width="224dp"
     android:layout_height="wrap_content"
     android:layout_marginEnd="10dp"
     android:tag="surface_inset"
@@ -21,7 +21,7 @@
         <FrameLayout
             android:id="@+id/layoutSpotThumbWrap"
             android:layout_width="match_parent"
-            android:layout_height="108dp"
+            android:layout_height="112dp"
             android:background="@color/image_placeholder">
 
             <ImageView
@@ -48,6 +48,22 @@
                 android:visibility="gone"
                 tools:text="第 03 话"
                 tools:visibility="visible" />
+
+            <TextView
+                android:id="@+id/tvAgentSpotCheckinBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_margin="8dp"
+                android:includeFontPadding="false"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="3dp"
+                android:tag="keep_style"
+                android:textSize="10.5sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:text="✓ 已打卡"
+                tools:visibility="visible" />
         </FrameLayout>
 
         <LinearLayout
@@ -56,23 +72,59 @@
             android:orientation="vertical"
             android:padding="12dp">
 
-            <TextView
-                android:id="@+id/tvAgentSpotName"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvAgentSpotName"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="2"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold"
+                    tools:text="梦之大桥 · 西侧观景台" />
+
+                <TextView
+                    android:id="@+id/tvAgentSpotCheckinInline"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:includeFontPadding="false"
+                    android:paddingHorizontal="7dp"
+                    android:paddingVertical="2dp"
+                    android:tag="keep_style"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    tools:text="✓ 已打卡" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvAgentSpotWork"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
-                android:maxLines="2"
-                android:textColor="@color/text_primary"
-                android:textSize="13.5sp"
-                android:textStyle="bold"
-                tools:text="梦之大桥 · 西侧观景台" />
+                android:maxLines="1"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:visibility="gone"
+                tools:text="《LoveLive! 虹咲学园》"
+                tools:visibility="visible" />
 
             <TextView
                 android:id="@+id/tvAgentSpotMeta"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
+                android:layout_marginTop="4dp"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
@@ -81,29 +133,58 @@
                 android:textStyle="bold"
                 tools:text="步行约 11 分钟" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAgentSpotNavigate"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="34dp"
-                android:layout_marginTop="9dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minHeight="34dp"
-                android:paddingHorizontal="10dp"
-                android:text="地图导航"
-                android:textAllCaps="false"
-                android:textColor="@color/brand_primary"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                app:backgroundTint="@color/chip_brand_background"
-                app:cornerRadius="12dp"
-                app:elevation="0dp"
-                app:icon="@drawable/ic_map_pin"
-                app:iconGravity="textStart"
-                app:iconPadding="4dp"
-                app:iconSize="14dp"
-                app:iconTint="@color/brand_primary"
-                tools:ignore="HardcodedText" />
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAgentSpotNavigate"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="34dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="导航"
+                    android:textAllCaps="false"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/chip_brand_background"
+                    app:cornerRadius="12dp"
+                    app:elevation="0dp"
+                    app:icon="@drawable/ic_map_pin"
+                    app:iconGravity="textStart"
+                    app:iconPadding="3dp"
+                    app:iconSize="13dp"
+                    app:iconTint="@color/brand_primary"
+                    tools:ignore="HardcodedText" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAgentSpotAddCandidate"
+                    android:layout_width="0dp"
+                    android:layout_height="34dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="34dp"
+                    android:paddingHorizontal="8dp"
+                    android:text="＋ 候选"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/surface_primary"
+                    app:cornerRadius="12dp"
+                    app:elevation="0dp"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp"
+                    tools:ignore="HardcodedText" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

@@ -513,7 +513,7 @@
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 
-    <!-- Footer Bar: Hairline Divider + My PA & Settings -->
+    <!-- Footer Bar: Hairline Divider + Active Model Summary & Compact Actions -->
     <LinearLayout
         android:id="@+id/layoutSidebarFooter"
         android:layout_width="match_parent"
@@ -528,17 +528,68 @@
             android:background="@color/card_stroke" />
 
         <LinearLayout
+            android:id="@+id/layoutSidebarModelRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginTop="10dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:minHeight="36dp"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp">
+
+            <TextView
+                android:id="@+id/tvSidebarModelDot"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="✦"
+                android:textColor="@color/brand_primary"
+                android:textSize="11.5sp"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/tvSidebarActiveModel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="巡礼服务端 · 中"
+                android:textColor="@color/text_primary"
+                android:textSize="12.5sp"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/tvSidebarModelSwitchHint"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="切换 ›"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="12dp"
-            android:paddingTop="10dp">
+            android:paddingTop="8dp">
 
             <TextView
                 android:id="@+id/btnSidebarSwitchMyPa"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
+                android:layout_height="36dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:clickable="true"
@@ -550,14 +601,14 @@
                 android:maxLines="1"
                 android:paddingHorizontal="10dp"
                 android:text="◈ 我的 PA"
-                android:textColor="@color/text_primary"
-                android:textSize="13.5sp"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
                 tools:ignore="HardcodedText" />
 
             <TextView
                 android:id="@+id/btnSidebarSettings"
                 android:layout_width="0dp"
-                android:layout_height="38dp"
+                android:layout_height="36dp"
                 android:layout_weight="1"
                 android:clickable="true"
                 android:ellipsize="end"
@@ -567,9 +618,9 @@
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:paddingHorizontal="10dp"
-                android:text="设置"
-                android:textColor="@color/text_primary"
-                android:textSize="13.5sp"
+                android:text="助手设置"
+                android:textColor="@color/brand_primary"
+                android:textSize="13sp"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
     </LinearLayout>

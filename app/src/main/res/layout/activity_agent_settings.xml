@@ -37,7 +37,7 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- Group 0: My Personal Agent Desktop Bridge -->
+            <!-- Group 1 (Top Priority): Chat Model, Reasoning & Context -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -45,65 +45,14 @@
                 android:layout_marginBottom="8dp"
                 android:includeFontPadding="false"
                 android:letterSpacing="0.04"
-                android:text="我的 PA · 桌面端联机与设备"
+                android:text="对话模型与推理"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
 
             <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="20dp"
-                android:tag="grouped_card"
-                app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="20dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/card_stroke"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
-
-                    <include
-                        android:id="@+id/rowAgentMyPaBridge"
-                        layout="@layout/item_settings_row"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginStart="68dp"
-                        android:layout_marginEnd="16dp"
-                        android:background="@color/card_stroke"
-                        android:tag="divider_hairline" />
-
-                    <include
-                        android:id="@+id/rowAgentMyPaDevices"
-                        layout="@layout/item_settings_row"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Group 1: Model & Reasoning Engine (Server Default + Advanced Self-Configured) -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginBottom="8dp"
-                android:includeFontPadding="false"
-                android:letterSpacing="0.04"
-                android:text="高级自配模型与推理引擎（默认走巡礼服务端）"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                tools:ignore="HardcodedText" />
-
-            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAgentSettingsModelGroup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:tag="grouped_card"
@@ -117,20 +66,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
-
-                    <include
-                        android:id="@+id/rowAgentAdvancedDirect"
-                        layout="@layout/item_settings_switch_row"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginStart="68dp"
-                        android:layout_marginEnd="16dp"
-                        android:background="@color/card_stroke"
-                        android:tag="divider_hairline" />
 
                     <include
                         android:id="@+id/rowAgentActiveModel"
@@ -221,6 +156,34 @@
                         android:tag="divider_hairline" />
 
                     <include
+                        android:id="@+id/rowAgentAdvancedDirect"
+                        layout="@layout/item_settings_switch_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
+                        android:id="@+id/rowAgentCustomModels"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
                         android:id="@+id/rowAgentContextWindow"
                         layout="@layout/item_settings_row"
                         android:layout_width="match_parent"
@@ -242,97 +205,7 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Group 2: Custom Third-Party Model Channel -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginTop="20dp"
-                android:layout_marginBottom="8dp"
-                android:includeFontPadding="false"
-                android:letterSpacing="0.04"
-                android:text="自定义第三方模型渠道"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                tools:ignore="HardcodedText" />
-
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:tag="grouped_card"
-                app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="20dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/card_stroke"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
-
-                    <include
-                        android:id="@+id/rowAgentCustomModels"
-                        layout="@layout/item_settings_row"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Group 3: Independent Vision Recognition Shortcuts -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginTop="20dp"
-                android:layout_marginBottom="8dp"
-                android:includeFontPadding="false"
-                android:letterSpacing="0.04"
-                android:text="识图模型快捷同步（独立生效 · 与对话模型互不干扰）"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                tools:ignore="HardcodedText" />
-
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:tag="grouped_card"
-                app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="20dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/card_stroke"
-                app:strokeWidth="1dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical">
-
-                    <include
-                        android:id="@+id/rowAgentVisionModel"
-                        layout="@layout/item_settings_row"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginStart="68dp"
-                        android:layout_marginEnd="16dp"
-                        android:background="@color/card_stroke"
-                        android:tag="divider_hairline" />
-
-                    <include
-                        android:id="@+id/rowAgentVisionThinking"
-                        layout="@layout/item_settings_row"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Group 4: Assistant Experience & Safety Guardrails (Extensible) -->
+            <!-- Group 2: Assistant Experience & Safety Guardrails -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -348,6 +221,7 @@
                 tools:ignore="HardcodedText" />
 
             <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAgentSettingsExperienceGroup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:tag="grouped_card"
@@ -392,6 +266,112 @@
 
                     <include
                         android:id="@+id/rowAgentSafetyGuard"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Group 3: Independent Vision Recognition Shortcuts -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginTop="20dp"
+                android:layout_marginBottom="8dp"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.04"
+                android:text="首页识图快捷设置"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAgentSettingsVisionGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:tag="grouped_card"
+                app:cardBackgroundColor="@color/surface_primary"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <include
+                        android:id="@+id/rowAgentVisionModel"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
+                        android:id="@+id/rowAgentVisionThinking"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Group 4: My Personal Agent Desktop Bridge -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginTop="20dp"
+                android:layout_marginBottom="8dp"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.04"
+                android:text="我的 PA · 桌面端联机与设备"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardAgentSettingsMyPaGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:tag="grouped_card"
+                app:cardBackgroundColor="@color/surface_primary"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <include
+                        android:id="@+id/rowAgentMyPaBridge"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
+                        android:id="@+id/rowAgentMyPaDevices"
                         layout="@layout/item_settings_row"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content" />

@@ -28,6 +28,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.ImageViewCompat;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
@@ -166,8 +167,13 @@ public final class AgentSidebarController {
     // Footer bar
     private final View layoutSidebarFooter;
     private final View viewSidebarFooterDivider;
+    @Nullable private final View layoutSidebarModelRow;
+    @Nullable private final TextView tvSidebarModelDot;
+    @Nullable private final TextView tvSidebarActiveModel;
+    @Nullable private final TextView tvSidebarModelSwitchHint;
     private final TextView btnSidebarSwitchMyPa;
     private final TextView btnSidebarSettings;
+    private final AgentModelSettings modelSettings;
 
     // Dynamic UI state
     private final Set<String> collapsedProjectIds = new HashSet<>();
@@ -235,8 +241,13 @@ public final class AgentSidebarController {
 
         this.layoutSidebarFooter = sidebarRoot.findViewById(R.id.layoutSidebarFooter);
         this.viewSidebarFooterDivider = sidebarRoot.findViewById(R.id.viewSidebarFooterDivider);
+        this.layoutSidebarModelRow = sidebarRoot.findViewById(R.id.layoutSidebarModelRow);
+        this.tvSidebarModelDot = sidebarRoot.findViewById(R.id.tvSidebarModelDot);
+        this.tvSidebarActiveModel = sidebarRoot.findViewById(R.id.tvSidebarActiveModel);
+        this.tvSidebarModelSwitchHint = sidebarRoot.findViewById(R.id.tvSidebarModelSwitchHint);
         this.btnSidebarSwitchMyPa = sidebarRoot.findViewById(R.id.btnSidebarSwitchMyPa);
         this.btnSidebarSettings = sidebarRoot.findViewById(R.id.btnSidebarSettings);
+        this.modelSettings = new AgentModelSettings(activity);
 
         bindStaticListeners();
         applyThemeAndInsets(0, 0);
@@ -303,9 +314,10 @@ public final class AgentSidebarController {
         tintImage(ivSidebarInTripIcon, palette.textSecondary);
         tvSidebarInTripTitle.setTextColor(palette.textPrimary);
 
-        // Footer compact buttons
-        styleFooterButton(btnSidebarSwitchMyPa, true);
-        styleFooterButton(btnSidebarSettings, false);
+        // Footer compact buttons (de-emphasize duplicate My PA tab, highlight Settings)
+        styleFooterButton(btnSidebarSwitchMyPa, false);
+        styleFooterButton(btnSidebarSettings, true);
+        renderFooterModelSummary();
 
         renderToolBadges();
         renderSessionTree();
@@ -316,8 +328,31 @@ public final class AgentSidebarController {
         this.latestBadges = badges;
         this.palette = AppThemeStyler.resolvePalette(activity);
         styleHeaderButtons();
+        renderFooterModelSummary();
         renderToolBadges();
         renderSessionTree();
+    }
+
+    private void renderFooterModelSummary() {
+        if (layoutSidebarModelRow == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(11));
+        bg.setColor(palette.surfaceElevated);
+        bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+        layoutSidebarModelRow.setBackground(bg);
+        if (tvSidebarModelDot != null) {
+            tvSidebarModelDot.setTextColor(palette.primary);
+        }
+        if (tvSidebarModelSwitchHint != null) {
+            tvSidebarModelSwitchHint.setTextColor(palette.textSecondary);
+        }
+        if (tvSidebarActiveModel != null) {
+            AgentModelSettings.ResolvedEndpoint ep = modelSettings.resolveEffectiveDirectEndpoint();
+            String modelName = ep == null ? "巡礼服务端" : ep.displayLabel;
+            String effort = AgentModelSettings.effortLabelForIndex(modelSettings.getReasoningEffortIndex());
+            tvSidebarActiveModel.setText(modelName + " · " + effort);
+            tvSidebarActiveModel.setTextColor(palette.textPrimary);
+        }
     }
 
     // =========================================================================
@@ -400,6 +435,28 @@ public final class AgentSidebarController {
             callbacks.onRequestCloseDrawer();
             callbacks.onOpenInTripAlerts();
         });
+
+        if (layoutSidebarModelRow != null) {
+            UiMotionHelper.attachSpringPress(layoutSidebarModelRow);
+            layoutSidebarModelRow.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideKeyboard();
+                callbacks.onRequestCloseDrawer();
+                if (activity instanceof AppCompatActivity) {
+                    AgentModelPickerSheet.showQuickModelSwitcher((AppCompatActivity) activity, modelSettings, () -> {
+                        renderFooterModelSummary();
+                        if (activity instanceof AgentAssistantActivity) {
+                            AgentAssistantController c = ((AgentAssistantActivity) activity).getAgentController();
+                            if (c != null) {
+                                c.refreshModelControls();
+                            }
+                        }
+                    });
+                } else {
+                    callbacks.onOpenSettings();
+                }
+            });
+        }
 
         UiMotionHelper.attachSpringPress(btnSidebarSwitchMyPa);
         btnSidebarSwitchMyPa.setOnClickListener(v -> {
@@ -834,20 +891,47 @@ public final class AgentSidebarController {
         row.setFocusable(true);
         row.setMinimumHeight(dp(40));
         row.setPadding(
-                indentedUnderProject ? dp(30) : dp(10),
+                indentedUnderProject ? (isActive ? dp(24) : dp(30)) : (isActive ? dp(6) : dp(10)),
                 dp(6),
                 dp(2),
                 dp(6)
         );
-        row.setBackground(createRoundedRipple(
-                isActive ? palette.softPrimaryBg : Color.TRANSPARENT,
-                dp(12)
-        ));
+        if (isActive) {
+            GradientDrawable activeShape = new GradientDrawable();
+            activeShape.setShape(GradientDrawable.RECTANGLE);
+            activeShape.setCornerRadius(dp(12));
+            activeShape.setColor(palette.softPrimaryBg);
+            activeShape.setStroke(Math.max(1, dp(1)), withAlpha(palette.primary, palette.isDark ? 95 : 52));
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.RECTANGLE);
+            mask.setCornerRadius(dp(12));
+            mask.setColor(Color.WHITE);
+            row.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(withAlpha(palette.primary, palette.isDark ? 55 : 30)),
+                    activeShape,
+                    mask
+            ));
+        } else {
+            row.setBackground(createRoundedRipple(Color.TRANSPARENT, dp(12)));
+        }
 
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowLp.topMargin = dp(2);
         row.setLayoutParams(rowLp);
+
+        // Crisp brand-color left accent pill on active session
+        if (isActive) {
+            View accentBar = new View(activity);
+            GradientDrawable barBg = new GradientDrawable();
+            barBg.setShape(GradientDrawable.RECTANGLE);
+            barBg.setCornerRadius(dp(2));
+            barBg.setColor(palette.primary);
+            accentBar.setBackground(barBg);
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(3), dp(18));
+            barLp.setMarginEnd(dp(7));
+            row.addView(accentBar, barLp);
+        }
 
         // Subtle pin dot when pinned
         if (session.pinned) {

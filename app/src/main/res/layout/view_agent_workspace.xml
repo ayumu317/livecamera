@@ -111,33 +111,34 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- Zero-Input Guided Welcome Card -->
+            <!-- Airy Zero-Input Guided Welcome Desk (Borderless on ambient canvas) -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardAgentWelcome"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:tag="grouped_card"
-                app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="24dp"
+                android:tag="keep_style"
+                app:cardBackgroundColor="@android:color/transparent"
+                app:cardCornerRadius="0dp"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/card_stroke"
-                app:strokeWidth="1dp">
+                app:strokeWidth="0dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="18dp">
+                    android:paddingTop="14dp"
+                    android:paddingBottom="8dp">
 
                     <TextView
+                        android:id="@+id/tvAgentWelcomeBadge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_overseas_badge"
                         android:includeFontPadding="false"
-                        android:paddingHorizontal="10dp"
+                        android:paddingHorizontal="11dp"
                         android:paddingVertical="4dp"
                         android:tag="keep_style"
-                        android:text="✦ 巡礼领航助手"
+                        android:text="✦ 巡礼领航"
                         android:textColor="@android:color/white"
                         android:textSize="10.5sp"
                         android:textStyle="bold"
@@ -148,9 +149,10 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
+                        android:letterSpacing="-0.01"
                         android:text="想去哪部作品的沿途看看？"
                         android:textColor="@color/text_primary"
-                        android:textSize="18sp"
+                        android:textSize="21sp"
                         android:textStyle="bold"
                         tools:ignore="HardcodedText" />
 
@@ -158,12 +160,22 @@
                         android:id="@+id/tvAgentWelcomeSub"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp"
+                        android:layout_marginTop="6dp"
                         android:lineSpacingExtra="4dp"
-                        android:text="我可以帮你查周边同作机位、按步行距离排顺路半日游，或总结手帐足迹。涉及修改行程前都会先给你核对确认。"
+                        android:text="查周边同作机位、排顺路路线或整理手帐足迹，写入行程前都会先给你核对确认。"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12.5sp"
+                        android:textSize="13sp"
                         tools:ignore="HardcodedText" />
+
+                    <!-- Context-Aware Dynamic Suggestions (populated from carried context / travel plans / recent diary) -->
+                    <LinearLayout
+                        android:id="@+id/layoutAgentDynamicSuggestions"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:orientation="vertical"
+                        android:visibility="gone"
+                        tools:visibility="visible" />
 
                     <!-- 2x2 Quick Intent Cards -->
                     <LinearLayout
@@ -182,8 +194,9 @@
                             android:background="@drawable/bg_work_info_card"
                             android:clickable="true"
                             android:focusable="true"
+                            android:minHeight="76dp"
                             android:orientation="vertical"
-                            android:padding="12dp"
+                            android:padding="13dp"
                             android:tag="surface_inset">
 
                             <TextView
@@ -192,15 +205,16 @@
                                 android:includeFontPadding="false"
                                 android:text="✦ 查附近圣地"
                                 android:textColor="@color/brand_primary"
-                                android:textSize="13sp"
+                                android:textSize="13.5sp"
                                 android:textStyle="bold"
                                 tools:ignore="HardcodedText" />
 
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
-                                android:text="找同作顺路机位与步行距离"
+                                android:layout_marginTop="5dp"
+                                android:lineSpacingExtra="2dp"
+                                android:text="同作顺路机位与步行距离"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp"
                                 tools:ignore="HardcodedText" />
@@ -215,8 +229,9 @@
                             android:background="@drawable/bg_work_info_card"
                             android:clickable="true"
                             android:focusable="true"
+                            android:minHeight="76dp"
                             android:orientation="vertical"
-                            android:padding="12dp"
+                            android:padding="13dp"
                             android:tag="surface_inset">
 
                             <TextView
@@ -225,14 +240,15 @@
                                 android:includeFontPadding="false"
                                 android:text="✦ 顺路排行程"
                                 android:textColor="@color/brand_primary"
-                                android:textSize="13sp"
+                                android:textSize="13.5sp"
                                 android:textStyle="bold"
                                 tools:ignore="HardcodedText" />
 
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
+                                android:layout_marginTop="5dp"
+                                android:lineSpacingExtra="2dp"
                                 android:text="生成时间轴提案，确认后写入"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp"
@@ -256,8 +272,9 @@
                             android:background="@drawable/bg_work_info_card"
                             android:clickable="true"
                             android:focusable="true"
+                            android:minHeight="76dp"
                             android:orientation="vertical"
-                            android:padding="12dp"
+                            android:padding="13dp"
                             android:tag="surface_inset">
 
                             <TextView
@@ -266,14 +283,15 @@
                                 android:includeFontPadding="false"
                                 android:text="✦ 总结巡礼手帐"
                                 android:textColor="@color/brand_primary"
-                                android:textSize="13sp"
+                                android:textSize="13.5sp"
                                 android:textStyle="bold"
                                 tools:ignore="HardcodedText" />
 
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
+                                android:layout_marginTop="5dp"
+                                android:lineSpacingExtra="2dp"
                                 android:text="梳理打卡足迹与补拍建议"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp"
@@ -289,8 +307,9 @@
                             android:background="@drawable/bg_work_info_card"
                             android:clickable="true"
                             android:focusable="true"
+                            android:minHeight="76dp"
                             android:orientation="vertical"
-                            android:padding="12dp"
+                            android:padding="13dp"
                             android:tag="surface_inset">
 
                             <TextView
@@ -299,14 +318,15 @@
                                 android:includeFontPadding="false"
                                 android:text="✦ 机位拍摄攻略"
                                 android:textColor="@color/brand_primary"
-                                android:textSize="13sp"
+                                android:textSize="13.5sp"
                                 android:textStyle="bold"
                                 tools:ignore="HardcodedText" />
 
                             <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:layout_marginTop="4dp"
+                                android:layout_marginTop="5dp"
+                                android:lineSpacingExtra="2dp"
                                 android:text="询问黄金光线时段与取景角度"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp"
