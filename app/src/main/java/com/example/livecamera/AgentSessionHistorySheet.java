@@ -482,7 +482,7 @@ public final class AgentSessionHistorySheet {
         badgeRow.setLayoutParams(brLp);
 
         if (isCurrent) {
-            TextView tvCurrent = createPillBadge(activity, "当前", Color.WHITE, palette.primary);
+            TextView tvCurrent = createPillBadge(activity, "当前", palette.primaryButtonFg, palette.primaryButtonBg);
             addBadgeWithSpacing(activity, badgeRow, tvCurrent);
         }
         if (session.pinned) {
@@ -1333,8 +1333,8 @@ public final class AgentSessionHistorySheet {
         TextView badge = createPillBadge(
                 context,
                 selected ? "✦ 当前" : "选择",
-                selected ? Color.WHITE : palette.primary,
-                selected ? palette.primary : palette.softPrimaryBg
+                selected ? palette.primaryButtonFg : palette.primary,
+                selected ? palette.primaryButtonBg : palette.softPrimaryBg
         );
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1604,12 +1604,11 @@ public final class AgentSessionHistorySheet {
         btn.setAllCaps(false);
         btn.setTextSize(14f);
         btn.setTypeface(null, Typeface.BOLD);
-        btn.setCornerRadius(dp(context, 14));
+        btn.setCornerRadius(dp(context, 16));
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
         btn.setMinHeight(dp(context, 44));
-        btn.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
-        btn.setTextColor(Color.WHITE);
+        AppThemeStyler.stylePrimaryFilledButton(btn, palette);
         UiMotionHelper.attachSpringPress(btn);
         return btn;
     }
@@ -1625,7 +1624,7 @@ public final class AgentSessionHistorySheet {
         btn.setAllCaps(false);
         btn.setTextSize(14f);
         btn.setTypeface(null, Typeface.BOLD);
-        btn.setCornerRadius(dp(context, 14));
+        btn.setCornerRadius(dp(context, 16));
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
         btn.setMinHeight(dp(context, 44));

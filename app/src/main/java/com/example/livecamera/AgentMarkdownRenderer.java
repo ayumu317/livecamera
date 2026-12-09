@@ -48,6 +48,21 @@ public final class AgentMarkdownRenderer {
         }
     }
 
+    public static final class MarkdownSegment {
+        public static final int KIND_TEXT = 0;
+        public static final int KIND_CODE_BLOCK = 1;
+
+        public final int kind;
+        @NonNull public final String language;
+        @NonNull public final String content;
+
+        public MarkdownSegment(int kind, @NonNull String language, @NonNull String content) {
+            this.kind = kind;
+            this.language = language;
+            this.content = content;
+        }
+    }
+
     static final class InlineSpanToken {
         static final int KIND_PLAIN = 0;
         static final int KIND_BOLD = 1;
@@ -57,10 +72,16 @@ public final class AgentMarkdownRenderer {
 
         final int kind;
         @NonNull final String text;
+        @NonNull final String url;
 
         InlineSpanToken(int kind, @NonNull String text) {
+            this(kind, text, "");
+        }
+
+        InlineSpanToken(int kind, @NonNull String text, @NonNull String url) {
             this.kind = kind;
             this.text = text;
+            this.url = url;
         }
     }
 
@@ -218,11 +239,73 @@ public final class AgentMarkdownRenderer {
     }
 
     @NonNull
+    public static List<MarkdownSegment> splitSegments(@NonNull String rawMarkdown) {
+        List<MarkdownSegment> segments = new ArrayList<>();
+        if (rawMarkdown.isEmpty()) {
+            return segments;
+        }
+        if (!rawMarkdown.contains("```")) {
+            segments.add(new MarkdownSegment(MarkdownSegment.KIND_TEXT, "", rawMarkdown));
+            return segments;
+        }
+        String normalized = rawMarkdown.replace("\r\n", "\n").replace('\r', '\n');
+        String[] lines = normalized.split("\n", -1);
+        boolean inFence = false;
+        String fenceLang = "";
+        StringBuilder textBuf = new StringBuilder();
+        StringBuilder fenceBuf = new StringBuilder();
+
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("```")) {
+                if (!inFence) {
+                    flushTextSegment(segments, textBuf);
+                    inFence = true;
+                    fenceLang = trimmed.substring(3).trim();
+                    fenceBuf.setLength(0);
+                } else {
+                    inFence = false;
+                    if (fenceBuf.length() > 0) {
+                        segments.add(new MarkdownSegment(MarkdownSegment.KIND_CODE_BLOCK, fenceLang, fenceBuf.toString()));
+                        fenceBuf.setLength(0);
+                    }
+                    fenceLang = "";
+                }
+                continue;
+            }
+            if (inFence) {
+                if (fenceBuf.length() > 0) fenceBuf.append('\n');
+                fenceBuf.append(line);
+            } else {
+                if (textBuf.length() > 0) textBuf.append('\n');
+                textBuf.append(line);
+            }
+        }
+        if (inFence && fenceBuf.length() > 0) {
+            segments.add(new MarkdownSegment(MarkdownSegment.KIND_CODE_BLOCK, fenceLang, fenceBuf.toString()));
+        }
+        flushTextSegment(segments, textBuf);
+        return segments;
+    }
+
+    private static void flushTextSegment(@NonNull List<MarkdownSegment> segments, @NonNull StringBuilder textBuf) {
+        if (textBuf.length() == 0) {
+            return;
+        }
+        String text = textBuf.toString();
+        textBuf.setLength(0);
+        if (!text.trim().isEmpty()) {
+            segments.add(new MarkdownSegment(MarkdownSegment.KIND_TEXT, "", text));
+        }
+    }
+
+    @NonNull
     static List<ParsedBlock> parseBlocks(@NonNull String rawMarkdown) {
         String normalized = rawMarkdown.replace("\r\n", "\n").replace('\r', '\n');
         String[] lines = normalized.split("\n", -1);
         List<ParsedBlock> blocks = new ArrayList<>();
         boolean inFence = false;
+        String fenceLang = "";
         StringBuilder fenceBuf = new StringBuilder();
 
         for (String line : lines) {
@@ -230,13 +313,15 @@ public final class AgentMarkdownRenderer {
             if (trimmed.startsWith("```")) {
                 if (!inFence) {
                     inFence = true;
+                    fenceLang = trimmed.substring(3).trim();
                     fenceBuf.setLength(0);
                 } else {
                     inFence = false;
                     if (fenceBuf.length() > 0) {
-                        blocks.add(new ParsedBlock(ParsedBlock.TYPE_CODE, "", fenceBuf.toString()));
+                        blocks.add(new ParsedBlock(ParsedBlock.TYPE_CODE, fenceLang, fenceBuf.toString()));
                         fenceBuf.setLength(0);
                     }
+                    fenceLang = "";
                 }
                 continue;
             }
@@ -285,7 +370,7 @@ public final class AgentMarkdownRenderer {
         }
 
         if (inFence && fenceBuf.length() > 0) {
-            blocks.add(new ParsedBlock(ParsedBlock.TYPE_CODE, "", fenceBuf.toString()));
+            blocks.add(new ParsedBlock(ParsedBlock.TYPE_CODE, fenceLang, fenceBuf.toString()));
         }
         return blocks;
     }
@@ -329,7 +414,11 @@ public final class AgentMarkdownRenderer {
                     int closeParen = text.indexOf(')', closeBracket + 2);
                     if (closeParen > closeBracket + 2) {
                         flushPlain(tokens, plain);
-                        tokens.add(new InlineSpanToken(InlineSpanToken.KIND_LINK, text.substring(i + 1, closeBracket)));
+                        tokens.add(new InlineSpanToken(
+                                InlineSpanToken.KIND_LINK,
+                                text.substring(i + 1, closeBracket),
+                                text.substring(closeBracket + 2, closeParen).trim()
+                        ));
                         i = closeParen + 1;
                         continue;
                     }

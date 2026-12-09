@@ -59,6 +59,8 @@ public final class AppThemeStyler {
         public final String key;
         public final boolean isDark;
         public final int primary;
+        public final int primaryButtonBg;
+        public final int primaryButtonFg;
         public final int secondaryAccent;
         public final int softPrimaryBg;
         public final int surface;
@@ -75,6 +77,8 @@ public final class AppThemeStyler {
                 String key,
                 boolean isDark,
                 int primary,
+                int primaryButtonBg,
+                int primaryButtonFg,
                 int secondaryAccent,
                 int softPrimaryBg,
                 int surface,
@@ -90,6 +94,8 @@ public final class AppThemeStyler {
             this.key = key;
             this.isDark = isDark;
             this.primary = primary;
+            this.primaryButtonBg = primaryButtonBg;
+            this.primaryButtonFg = primaryButtonFg;
             this.secondaryAccent = secondaryAccent;
             this.softPrimaryBg = softPrimaryBg;
             this.surface = surface;
@@ -152,13 +158,15 @@ public final class AppThemeStyler {
                     THEME_MINT,
                     false,
                     Color.parseColor("#0FA39B"),
+                    Color.parseColor("#0B7A74"),
+                    Color.WHITE,
                     Color.parseColor("#38BDF8"),
                     Color.parseColor("#E0F7F5"),
                     Color.parseColor("#FFFFFF"),
                     Color.parseColor("#F5FCFB"),
                     Color.parseColor("#C7EAE6"),
                     Color.parseColor("#132A2E"),
-                    Color.parseColor("#547278"),
+                    Color.parseColor("#4A666C"),
                     Color.parseColor("#2E4B52"),
                     Color.parseColor("#E3F3F1"),
                     Color.parseColor("#D9E8E6"),
@@ -170,13 +178,15 @@ public final class AppThemeStyler {
                     THEME_WARM,
                     false,
                     Color.parseColor("#E86A33"),
+                    Color.parseColor("#BA4A1B"),
+                    Color.WHITE,
                     Color.parseColor("#F59E0B"),
                     Color.parseColor("#FFF0E6"),
                     Color.parseColor("#FFFEFC"),
                     Color.parseColor("#FFF9F3"),
                     Color.parseColor("#F0DCC8"),
                     Color.parseColor("#2C1D15"),
-                    Color.parseColor("#7A5E4E"),
+                    Color.parseColor("#6E5344"),
                     Color.parseColor("#4F392D"),
                     Color.parseColor("#F6EAE0"),
                     Color.parseColor("#ECE0D5"),
@@ -188,6 +198,8 @@ public final class AppThemeStyler {
                     THEME_DARK,
                     true,
                     Color.parseColor("#7C8CFF"),
+                    Color.parseColor("#7C8CFF"),
+                    Color.parseColor("#0B1024"),
                     Color.parseColor("#FF7AB6"),
                     Color.parseColor("#252E4D"),
                     Color.parseColor("#171E35"),
@@ -205,13 +217,15 @@ public final class AppThemeStyler {
                 THEME_DEFAULT,
                 false,
                 Color.parseColor("#5B6CFF"),
+                Color.parseColor("#4758EB"),
+                Color.WHITE,
                 Color.parseColor("#FF6B9D"),
                 Color.parseColor("#ECEFFF"),
                 Color.parseColor("#FFFFFF"),
                 Color.parseColor("#F8FAFF"),
                 Color.parseColor("#DCE3FA"),
                 Color.parseColor("#181D31"),
-                Color.parseColor("#64708D"),
+                Color.parseColor("#56627F"),
                 Color.parseColor("#3E4863"),
                 Color.parseColor("#E9EEFB"),
                 Color.parseColor("#DEE4F4"),
@@ -350,7 +364,7 @@ public final class AppThemeStyler {
         } else if (TAG_SURFACE_INSET.equals(tag)) {
             GradientDrawable insetBg = new GradientDrawable();
             insetBg.setShape(GradientDrawable.RECTANGLE);
-            insetBg.setCornerRadius(dp(view.getContext(), 14));
+            insetBg.setCornerRadius(dp(view.getContext(), 16));
             insetBg.setColor(palette.surfaceElevated);
             insetBg.setStroke(
                     Math.max(1, dp(view.getContext(), 1)),
@@ -471,6 +485,20 @@ public final class AppThemeStyler {
         badgeView.setTextColor(palette.primary);
     }
 
+    public static void stylePrimaryFilledButton(@NonNull MaterialButton button, @NonNull Palette palette) {
+        int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
+        button.setBackgroundTintList(new ColorStateList(
+                states,
+                new int[] {palette.disabledBg, palette.primaryButtonBg}
+        ));
+        ColorStateList fg = new ColorStateList(
+                states,
+                new int[] {palette.disabledText, palette.primaryButtonFg}
+        );
+        button.setTextColor(fg);
+        button.setIconTint(fg);
+    }
+
     private static void styleSecondaryButton(@NonNull MaterialButton button, @NonNull Palette palette) {
         int id = button.getId();
         if (id == R.id.btnDeleteRecord || id == R.id.btnDetailDelete) {
@@ -495,17 +523,7 @@ public final class AppThemeStyler {
                 || id == R.id.btnTravelPlanAddPlace
                 || id == R.id.btnDetailClose;
         if (isPrimaryFilled) {
-            int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
-            button.setBackgroundTintList(new ColorStateList(
-                    states,
-                    new int[] {palette.disabledBg, palette.primary}
-            ));
-            ColorStateList fg = new ColorStateList(
-                    states,
-                    new int[] {palette.disabledText, Color.WHITE}
-            );
-            button.setTextColor(fg);
-            button.setIconTint(fg);
+            stylePrimaryFilledButton(button, palette);
         } else {
             button.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
             button.setTextColor(palette.primary);
@@ -566,13 +584,13 @@ public final class AppThemeStyler {
 
             TextView badge = new TextView(activity);
             badge.setText(selected ? "✦ 当前" : "选择");
-            badge.setTextColor(selected ? Color.WHITE : palette.primary);
+            badge.setTextColor(selected ? palette.primaryButtonFg : palette.primary);
             badge.setTextSize(12f);
             badge.setTypeface(badge.getTypeface(), android.graphics.Typeface.BOLD);
             badge.setPadding(dp(activity, 10), dp(activity, 5), dp(activity, 10), dp(activity, 5));
             GradientDrawable badgeBg = new GradientDrawable();
             badgeBg.setCornerRadius(dp(activity, 99));
-            badgeBg.setColor(selected ? palette.primary : palette.softPrimaryBg);
+            badgeBg.setColor(selected ? palette.primaryButtonBg : palette.softPrimaryBg);
             badge.setBackground(badgeBg);
             row.addView(badge);
 
@@ -776,7 +794,7 @@ public final class AppThemeStyler {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(context, 10);
         card.setLayoutParams(lp);
-        card.setRadius(dp(context, 18));
+        card.setRadius(dp(context, 16));
         card.setCardElevation(0f);
         card.setCardBackgroundColor(selected ? palette.softPrimaryBg : palette.surfaceElevated);
         card.setStrokeColor(selected ? palette.primary : palette.stroke);

@@ -1095,6 +1095,83 @@ public class AgentAssistantPresentationTest {
         }
     }
 
+    @Test
+    public void restoredSession_rendersCompactionMarkerAndCopyableCodeBlock() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        TourAuthSession auth = new TourAuthSession(appContext);
+        String appUserId = auth.getCurrentAppUserId();
+        AgentSessionStore sessionStore = new AgentSessionStore(appContext);
+        String testSessionId = "test_marker_codeblock_" + System.currentTimeMillis();
+
+        List<TourAgentModels.AgentChatMessage> msgs = Arrays.asList(
+                new TourAgentModels.AgentChatMessage(true, "给我梦之大桥机位坐标", null, ""),
+                new TourAgentModels.AgentChatMessage(
+                        false,
+                        "坐标信息如下：\n```coords\n35.6298, 139.7942\n```\n可直接复制到地图检索。",
+                        Collections.emptyList(),
+                        "direct_fallback"
+                )
+        );
+        AgentSessionStore.SavedSession saved = new AgentSessionStore.SavedSession(
+                testSessionId,
+                "Marker 与代码块验收",
+                "",
+                "",
+                false,
+                "2026-12-08T05:00:00Z",
+                "2026-12-08T05:05:00Z",
+                "已确认台场梦之大桥机位与 16:30 黄金光线时段",
+                4,
+                1,
+                TourAgentModels.AgentContextSnapshot.empty(),
+                msgs
+        );
+        sessionStore.saveOrUpdateSession(appUserId, saved);
+
+        try {
+            Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+            try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+                scenario.onActivity(activity -> {
+                    AgentAssistantController controller = activity.getAgentController();
+                    assertNotNull(controller);
+                    controller.restoreSavedSession(saved);
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    View feed = activity.findViewById(R.id.layoutAgentFeed);
+                    assertNotNull(feed);
+
+                    View markerPill = findViewContainingText(feed, "已折叠 4 轮");
+                    assertNotNull("Compaction marker pill should render", markerPill);
+                    assertTrue(markerPill.isShown());
+
+                    View summaryDetail = findViewContainingText(feed, "已确认台场梦之大桥机位");
+                    assertNotNull("Compaction marker detail should exist", summaryDetail);
+                    assertFalse("Compaction marker detail should stay collapsed initially", summaryDetail.isShown());
+
+                    markerPill.performClick();
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    View feed = activity.findViewById(R.id.layoutAgentFeed);
+                    View summaryDetailAfter = findViewContainingText(feed, "已确认台场梦之大桥机位");
+                    assertNotNull(summaryDetailAfter);
+                    assertTrue("Compaction marker detail should expand when clicked", summaryDetailAfter.isShown());
+
+                    assertNotNull("Restore divider marker should render", findViewContainingText(feed, "已恢复历史对话"));
+                    assertNotNull("CodeBlock language label should render", findViewWithExactText(feed, "COORDS"));
+                    assertNotNull("CodeBlock content should render", findViewWithExactText(feed, "35.6298, 139.7942"));
+                    assertNotNull("CodeBlock copy button should render", findViewWithExactText(feed, "复制代码"));
+                    assertNotNull("Assistant footer copy button should preserve exact text", findViewWithExactText(feed, "复制"));
+                });
+            }
+        } finally {
+            sessionStore.deleteSession(appUserId, testSessionId);
+        }
+    }
+
     @Nullable
     private static View findTagInGlobalWindows(@NonNull String tag) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

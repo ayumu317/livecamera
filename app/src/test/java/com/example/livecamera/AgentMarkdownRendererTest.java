@@ -67,4 +67,51 @@ public class AgentMarkdownRendererTest {
         String plain = AgentMarkdownRenderer.stripToPlainText(md);
         assertEquals("拍摄建议\n• 机位：梦之大桥（16:30 顺光）\n1. 参考 官方地图", plain);
     }
+
+    @Test
+    public void parseBlocks_and_splitSegments_captureFenceLanguagesAndInterleavedCodeBlocks() {
+        String md = "前缀说明：\n"
+                + "```json\n"
+                + "{\"spot\":\"须贺神社\"}\n"
+                + "```\n"
+                + "补充 **黄金光线** 提示。\n"
+                + "```\n"
+                + "35.6852, 139.7224";
+
+        List<AgentMarkdownRenderer.ParsedBlock> blocks = AgentMarkdownRenderer.parseBlocks(md);
+        assertEquals(4, blocks.size());
+        assertEquals(AgentMarkdownRenderer.ParsedBlock.TYPE_CODE, blocks.get(1).type);
+        assertEquals("json", blocks.get(1).prefix);
+        assertEquals("{\"spot\":\"须贺神社\"}", blocks.get(1).text);
+        assertEquals(AgentMarkdownRenderer.ParsedBlock.TYPE_CODE, blocks.get(3).type);
+        assertEquals("", blocks.get(3).prefix);
+        assertEquals("35.6852, 139.7224", blocks.get(3).text);
+
+        List<AgentMarkdownRenderer.MarkdownSegment> segments = AgentMarkdownRenderer.splitSegments(md);
+        assertEquals(4, segments.size());
+        assertEquals(AgentMarkdownRenderer.MarkdownSegment.KIND_TEXT, segments.get(0).kind);
+        assertEquals("前缀说明：", segments.get(0).content);
+        assertEquals(AgentMarkdownRenderer.MarkdownSegment.KIND_CODE_BLOCK, segments.get(1).kind);
+        assertEquals("json", segments.get(1).language);
+        assertEquals("{\"spot\":\"须贺神社\"}", segments.get(1).content);
+        assertEquals(AgentMarkdownRenderer.MarkdownSegment.KIND_TEXT, segments.get(2).kind);
+        assertEquals("补充 **黄金光线** 提示。", segments.get(2).content);
+        assertEquals(AgentMarkdownRenderer.MarkdownSegment.KIND_CODE_BLOCK, segments.get(3).kind);
+        assertEquals("", segments.get(3).language);
+        assertEquals("35.6852, 139.7224", segments.get(3).content);
+    }
+
+    @Test
+    public void parseInlineTokens_preservesLinkUrl() {
+        List<AgentMarkdownRenderer.InlineSpanToken> tokens = AgentMarkdownRenderer.parseInlineTokens(
+                "点击 [官方机位](https://anitabi.cn/spot/42) 查看详情"
+        );
+        String capturedUrl = "";
+        for (AgentMarkdownRenderer.InlineSpanToken tok : tokens) {
+            if (tok.kind == AgentMarkdownRenderer.InlineSpanToken.KIND_LINK) {
+                capturedUrl = tok.url;
+            }
+        }
+        assertEquals("https://anitabi.cn/spot/42", capturedUrl);
+    }
 }

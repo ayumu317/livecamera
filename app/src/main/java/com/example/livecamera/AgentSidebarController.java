@@ -1107,8 +1107,12 @@ public final class AgentSidebarController {
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nameLp.topMargin = dp(6);
-        nameLp.bottomMargin = dp(14);
+        nameLp.bottomMargin = dp(6);
         root.addView(etName, nameLp);
+
+        final TextView tvNameError = createInlineErrorText(activePalette, dp(10));
+        root.addView(tvNameError);
+        attachClearErrorWatcher(etName, tvNameError);
 
         root.addView(createFieldLabel(activePalette, "文件夹标识色"));
         final String[] selectedColorHex = {AgentSessionStore.PROJECT_COLOR_PALETTE.get(0)};
@@ -1176,8 +1180,9 @@ public final class AgentSidebarController {
         btnConfirm.setOnClickListener(v -> {
             String name = readTrimmed(etName);
             if (name.isEmpty()) {
+                tvNameError.setText("请输入项目名称");
+                tvNameError.setVisibility(View.VISIBLE);
                 UiMotionHelper.shakeError(etName);
-                Toast.makeText(activity, "请输入项目名称", Toast.LENGTH_SHORT).show();
                 return;
             }
             UiMotionHelper.confirm(v);
@@ -1214,8 +1219,12 @@ public final class AgentSidebarController {
         etRename.setSelection(etRename.getText().length());
         LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        etLp.bottomMargin = dp(16);
+        etLp.bottomMargin = dp(6);
         root.addView(etRename, etLp);
+
+        final TextView tvRenameError = createInlineErrorText(activePalette, dp(12));
+        root.addView(tvRenameError);
+        attachClearErrorWatcher(etRename, tvRenameError);
 
         LinearLayout btnRow = createButtonsRow();
         MaterialButton btnCancel = createSecondarySheetButton(activePalette, "取消");
@@ -1227,14 +1236,16 @@ public final class AgentSidebarController {
         btnSave.setOnClickListener(v -> {
             String newName = readTrimmed(etRename);
             if (newName.isEmpty()) {
+                tvRenameError.setText("项目名称不能为空");
+                tvRenameError.setVisibility(View.VISIBLE);
                 UiMotionHelper.shakeError(etRename);
-                Toast.makeText(activity, "项目名称不能为空", Toast.LENGTH_SHORT).show();
                 return;
             }
             boolean ok = sessionStore.renameProject(currentAppUserId(), project.id, newName);
             if (!ok) {
+                tvRenameError.setText("已存在同名项目，请换一个名称");
+                tvRenameError.setVisibility(View.VISIBLE);
                 UiMotionHelper.shakeError(etRename);
-                Toast.makeText(activity, "已存在同名项目，请换一个名称", Toast.LENGTH_SHORT).show();
                 return;
             }
             UiMotionHelper.confirm(v);
@@ -1501,8 +1512,12 @@ public final class AgentSidebarController {
         etTitle.setSelection(etTitle.getText().length());
         LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        etLp.bottomMargin = dp(16);
+        etLp.bottomMargin = dp(6);
         root.addView(etTitle, etLp);
+
+        final TextView tvTitleError = createInlineErrorText(activePalette, dp(12));
+        root.addView(tvTitleError);
+        attachClearErrorWatcher(etTitle, tvTitleError);
 
         LinearLayout btnRow = createButtonsRow();
         MaterialButton btnCancel = createSecondarySheetButton(activePalette, "取消");
@@ -1514,8 +1529,9 @@ public final class AgentSidebarController {
         btnSave.setOnClickListener(v -> {
             String newTitle = readTrimmed(etTitle);
             if (newTitle.isEmpty()) {
+                tvTitleError.setText("请输入对话标题");
+                tvTitleError.setVisibility(View.VISIBLE);
                 UiMotionHelper.shakeError(etTitle);
-                Toast.makeText(activity, "请输入对话标题", Toast.LENGTH_SHORT).show();
                 return;
             }
             String userId = currentAppUserId();
@@ -1736,13 +1752,13 @@ public final class AgentSidebarController {
 
         TextView badge = new TextView(activity);
         badge.setText(selected ? "当前" : "选择");
-        badge.setTextColor(selected ? Color.WHITE : activePalette.primary);
+        badge.setTextColor(selected ? activePalette.primaryButtonFg : activePalette.primary);
         badge.setTextSize(11.5f);
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(dp(9), dp(4), dp(9), dp(4));
         GradientDrawable badgeBg = new GradientDrawable();
         badgeBg.setCornerRadius(dp(999));
-        badgeBg.setColor(selected ? activePalette.primary : activePalette.softPrimaryBg);
+        badgeBg.setColor(selected ? activePalette.primaryButtonBg : activePalette.softPrimaryBg);
         badge.setBackground(badgeBg);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1769,6 +1785,37 @@ public final class AgentSidebarController {
     }
 
     @NonNull
+    private TextView createInlineErrorText(
+            @NonNull AppThemeStyler.Palette activePalette,
+            int bottomMarginPx
+    ) {
+        TextView tv = new TextView(activity);
+        tv.setTextColor(dangerTextColor(activePalette));
+        tv.setTextSize(12f);
+        tv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = bottomMarginPx;
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private static void attachClearErrorWatcher(
+            @NonNull EditText editText,
+            @NonNull TextView errorView
+    ) {
+        editText.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (errorView.getVisibility() == View.VISIBLE) {
+                    errorView.setVisibility(View.GONE);
+                }
+            }
+        });
+    }
+
+    @NonNull
     private EditText createStyledInput(
             @NonNull AppThemeStyler.Palette activePalette,
             @NonNull String hint,
@@ -1782,6 +1829,7 @@ public final class AgentSidebarController {
         et.setHintTextColor(activePalette.textSecondary);
         et.setTextSize(14.5f);
         et.setSingleLine(true);
+        et.setMinHeight(dp(44));
         et.setInputType(InputType.TYPE_CLASS_TEXT);
         if (maxLength > 0) {
             et.setFilters(new InputFilter[] {new InputFilter.LengthFilter(maxLength)});
@@ -1789,7 +1837,7 @@ public final class AgentSidebarController {
         et.setPadding(dp(13), dp(11), dp(13), dp(11));
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(12));
+        bg.setCornerRadius(dp(16));
         bg.setColor(activePalette.surfaceElevated);
         bg.setStroke(Math.max(1, dp(1)), activePalette.stroke);
         et.setBackground(bg);
@@ -1827,12 +1875,11 @@ public final class AgentSidebarController {
         btn.setAllCaps(false);
         btn.setTextSize(14f);
         btn.setTypeface(null, Typeface.BOLD);
-        btn.setCornerRadius(dp(14));
+        btn.setCornerRadius(dp(16));
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
         btn.setMinHeight(dp(44));
-        btn.setBackgroundTintList(ColorStateList.valueOf(activePalette.primary));
-        btn.setTextColor(Color.WHITE);
+        AppThemeStyler.stylePrimaryFilledButton(btn, activePalette);
         UiMotionHelper.attachSpringPress(btn);
         return btn;
     }
@@ -1847,7 +1894,7 @@ public final class AgentSidebarController {
         btn.setAllCaps(false);
         btn.setTextSize(14f);
         btn.setTypeface(null, Typeface.BOLD);
-        btn.setCornerRadius(dp(14));
+        btn.setCornerRadius(dp(16));
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
         btn.setMinHeight(dp(44));
@@ -1866,7 +1913,7 @@ public final class AgentSidebarController {
         btn.setAllCaps(false);
         btn.setTextSize(14f);
         btn.setTypeface(null, Typeface.BOLD);
-        btn.setCornerRadius(dp(14));
+        btn.setCornerRadius(dp(16));
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
         btn.setMinHeight(dp(44));

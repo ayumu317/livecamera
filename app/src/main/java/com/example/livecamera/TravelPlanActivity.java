@@ -499,20 +499,20 @@ public class TravelPlanActivity extends AppCompatActivity {
                 GradientDrawable pillBg = new GradientDrawable();
                 pillBg.setShape(GradientDrawable.RECTANGLE);
                 pillBg.setCornerRadius(dp(14));
-                pillBg.setColor(selected ? palette.primary : palette.softPrimaryBg);
+                pillBg.setColor(selected ? palette.primaryButtonBg : palette.softPrimaryBg);
                 iconPill.setBackground(pillBg);
             }
             if (ivIcon != null) {
-                ivIcon.setImageTintList(ColorStateList.valueOf(selected ? Color.WHITE : palette.primary));
+                ivIcon.setImageTintList(ColorStateList.valueOf(selected ? palette.primaryButtonFg : palette.primary));
             }
             if (tvSelectedBadge != null) {
                 if (selected) {
                     GradientDrawable badgeBg = new GradientDrawable();
                     badgeBg.setShape(GradientDrawable.RECTANGLE);
                     badgeBg.setCornerRadius(dp(999));
-                    badgeBg.setColor(palette.primary);
+                    badgeBg.setColor(palette.primaryButtonBg);
                     tvSelectedBadge.setBackground(badgeBg);
-                    tvSelectedBadge.setTextColor(Color.WHITE);
+                    tvSelectedBadge.setTextColor(palette.primaryButtonFg);
                     tvSelectedBadge.setVisibility(View.VISIBLE);
                 } else {
                     tvSelectedBadge.setVisibility(View.GONE);
@@ -691,10 +691,10 @@ public class TravelPlanActivity extends AppCompatActivity {
             tvStopNumber.setText(String.format(Locale.US, "%02d", i + 1));
             GradientDrawable circleBg = new GradientDrawable();
             circleBg.setShape(GradientDrawable.OVAL);
-            circleBg.setColor(palette.primary);
+            circleBg.setColor(palette.primaryButtonBg);
             circleBg.setStroke(dp(2), palette.softPrimaryBg);
             tvStopNumber.setBackground(circleBg);
-            tvStopNumber.setTextColor(Color.WHITE);
+            tvStopNumber.setTextColor(palette.primaryButtonFg);
 
             cardStop.setCardBackgroundColor(palette.surfaceElevated);
             cardStop.setStrokeColor(insetStrokeColor);
@@ -803,7 +803,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             case LOGGED_OUT:
                 updateHeaderBadge("未登录");
                 tvTravelPlanStatus.setText("登录后即可同步待出行路线");
-                tvTravelEmptyBadge.setText("✦ ROUTE PASS");
+                tvTravelEmptyBadge.setText("✦ 路线档案");
                 tvTravelEmptyBadge.setBackgroundResource(R.drawable.bg_overseas_badge);
                 ivTravelEmptyIllustration.setImageResource(R.drawable.illustration_journey_anime);
                 tvTravelEmptyTitle.setText("登录后同步云端待出行计划");
@@ -819,7 +819,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             case EMPTY_PLANS:
                 updateHeaderBadge("已同步 0 个");
                 tvTravelPlanStatus.setText("当前账号暂无待出行路线");
-                tvTravelEmptyBadge.setText("✦ EMPTY ROUTE");
+                tvTravelEmptyBadge.setText("✦ 暂无行程");
                 tvTravelEmptyBadge.setBackgroundResource(R.drawable.bg_travel_badge_empty);
                 ivTravelEmptyIllustration.setImageResource(R.drawable.illustration_journey_domestic);
                 tvTravelEmptyTitle.setText("还没有待出行路线");
@@ -835,7 +835,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             case SYNC_FAILED:
                 updateHeaderBadge("同步受限");
                 tvTravelPlanStatus.setText("暂时无法同步云端计划");
-                tvTravelEmptyBadge.setText("✦ SYNC PAUSED");
+                tvTravelEmptyBadge.setText("✦ 同步暂缓");
                 tvTravelEmptyBadge.setBackgroundResource(R.drawable.bg_travel_badge_paused);
                 ivTravelEmptyIllustration.setImageResource(R.drawable.illustration_journey_domestic);
                 tvTravelEmptyTitle.setText("云端计划暂时无法同步");
@@ -888,17 +888,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     }
 
     private void stylePrimaryActionButton(@NonNull MaterialButton button, @NonNull AppThemeStyler.Palette palette) {
-        int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
-        button.setBackgroundTintList(new ColorStateList(
-                states,
-                new int[] {palette.disabledBg, palette.primary}
-        ));
-        ColorStateList fg = new ColorStateList(
-                states,
-                new int[] {palette.disabledText, Color.WHITE}
-        );
-        button.setTextColor(fg);
-        button.setIconTint(fg);
+        AppThemeStyler.stylePrimaryFilledButton(button, palette);
     }
 
     private void styleMetricPill(@NonNull TextView pill, @NonNull AppThemeStyler.Palette palette) {
@@ -914,7 +904,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     private void styleInsetContainer(@NonNull View container, @NonNull AppThemeStyler.Palette palette) {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(14));
+        bg.setCornerRadius(dp(16));
         bg.setColor(palette.surfaceElevated);
         bg.setStroke(Math.max(1, dp(1)), withAlpha(palette.stroke, palette.isDark ? 185 : 210));
         container.setBackground(bg);

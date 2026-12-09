@@ -1810,22 +1810,34 @@ public class MainActivity extends AppCompatActivity {
         ColorStateList primaryTint = ColorStateList.valueOf(primaryColor);
         applyAuroraCtaStyle(palette);
         if (btnSaveRecord != null) {
-            btnSaveRecord.setBackgroundTintList(primaryTint);
+            AppThemeStyler.stylePrimaryFilledButton(btnSaveRecord, palette);
         }
         if (btnSearchManualAnime != null) {
-            btnSearchManualAnime.setBackgroundTintList(primaryTint);
+            AppThemeStyler.stylePrimaryFilledButton(btnSearchManualAnime, palette);
         }
         if (btnDrawerMenu != null) {
             btnDrawerMenu.setBackgroundTintList(null);
             btnDrawerMenu.setBackground(createLiquidGlassSurfaceDrawable(
                     palette,
-                    15,
+                    20,
                     palette.isDark ? Color.parseColor("#BD1C2545") : Color.parseColor("#CCFFFFFF"),
                     withAlpha(Color.WHITE, palette.isDark ? 68 : 220),
                     withAlpha(primaryColor, palette.isDark ? 95 : 72)
             ));
             btnDrawerMenu.setTextColor(primaryColor);
             btnDrawerMenu.setIconTint(primaryTint);
+        }
+        MaterialButton btnAgentTop = findOptionalViewByName("btn_agent");
+        if (btnAgentTop != null) {
+            btnAgentTop.setBackgroundTintList(null);
+            btnAgentTop.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    20,
+                    palette.isDark ? Color.parseColor("#BD1C2545") : Color.parseColor("#CCFFFFFF"),
+                    withAlpha(Color.WHITE, palette.isDark ? 68 : 220),
+                    withAlpha(primaryColor, palette.isDark ? 95 : 72)
+            ));
+            btnAgentTop.setIconTint(primaryTint);
         }
         if (btnDiary != null) {
             btnDiary.setBackgroundTintList(null);
@@ -7583,22 +7595,35 @@ public class MainActivity extends AppCompatActivity {
             tvLocationName.setTextColor(primary);
         }
         if (layoutNextStepHint != null) {
-            layoutNextStepHint.setBackgroundResource(R.drawable.bg_next_step_anime);
+            if (palette.isDark) {
+                android.graphics.drawable.GradientDrawable hintBg = new android.graphics.drawable.GradientDrawable();
+                hintBg.setCornerRadius(dp(16));
+                hintBg.setColor(palette.surfaceElevated);
+                hintBg.setStroke(dp(1), palette.stroke);
+                layoutNextStepHint.setBackground(hintBg);
+            } else {
+                layoutNextStepHint.setBackgroundResource(R.drawable.bg_next_step_anime);
+            }
         }
         if (tvNextStepHint != null) {
-            tvNextStepHint.setTextColor(Color.parseColor("#34406B"));
+            tvNextStepHint.setTextColor(palette.isDark ? palette.textBody : Color.parseColor("#34406B"));
         }
         if (tvOverseasBadge != null) {
             tvOverseasBadge.setText("圣地巡礼");
         }
         applySubPanelTheme(palette);
-        styleResultActionButtons(primary, palette.softPrimaryBg, primary);
+        styleResultActionButtons(
+                palette.primaryButtonBg,
+                palette.primaryButtonFg,
+                palette.softPrimaryBg,
+                primary
+        );
     }
 
     private void applyDomesticResultVisualStyle() {
         AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
-        int domesticPrimary = palette.isDark ? Color.parseColor("#4ADE80") : Color.parseColor("#4F8A66");
-        int domesticButton = Color.parseColor("#4F8A66");
+        int domesticPrimary = palette.isDark ? Color.parseColor("#4ADE80") : Color.parseColor("#2F7D56");
+        int domesticButton = Color.parseColor("#2F7D56");
         int domesticTitle = palette.isDark ? palette.textPrimary : Color.parseColor("#254B35");
         int domesticAccent = palette.isDark ? Color.parseColor("#FBBF24") : Color.parseColor("#E07A3F");
         if (cardResult != null) {
@@ -7628,16 +7653,29 @@ public class MainActivity extends AppCompatActivity {
             tvLocationName.setTextColor(domesticPrimary);
         }
         if (layoutNextStepHint != null) {
-            layoutNextStepHint.setBackgroundResource(R.drawable.bg_next_step_domestic);
+            if (palette.isDark) {
+                android.graphics.drawable.GradientDrawable hintBg = new android.graphics.drawable.GradientDrawable();
+                hintBg.setCornerRadius(dp(16));
+                hintBg.setColor(Color.parseColor("#2B2317"));
+                hintBg.setStroke(dp(1), Color.parseColor("#574429"));
+                layoutNextStepHint.setBackground(hintBg);
+            } else {
+                layoutNextStepHint.setBackgroundResource(R.drawable.bg_next_step_domestic);
+            }
         }
         if (tvNextStepHint != null) {
-            tvNextStepHint.setTextColor(Color.parseColor("#6B4A25"));
+            tvNextStepHint.setTextColor(palette.isDark ? Color.parseColor("#FDE68A") : Color.parseColor("#6B4A25"));
         }
         if (tvDomesticBadge != null) {
             tvDomesticBadge.setText("国内旅行");
         }
         applySubPanelTheme(palette);
-        styleResultActionButtons(domesticButton, palette.isDark ? Color.parseColor("#1D382B") : Color.parseColor("#EAF6EE"), domesticPrimary);
+        styleResultActionButtons(
+                domesticButton,
+                Color.WHITE,
+                palette.isDark ? Color.parseColor("#1D382B") : Color.parseColor("#EAF6EE"),
+                domesticPrimary
+        );
     }
 
     private void applyNeutralResultVisualStyle() {
@@ -7670,14 +7708,23 @@ public class MainActivity extends AppCompatActivity {
             tvLocationName.setTextColor(palette.textSecondary);
         }
         if (layoutNextStepHint != null) {
-            layoutNextStepHint.setBackgroundResource(R.drawable.bg_next_step_neutral);
+            if (palette.isDark) {
+                android.graphics.drawable.GradientDrawable hintBg = new android.graphics.drawable.GradientDrawable();
+                hintBg.setCornerRadius(dp(16));
+                hintBg.setColor(palette.surfaceElevated);
+                hintBg.setStroke(dp(1), palette.stroke);
+                layoutNextStepHint.setBackground(hintBg);
+            } else {
+                layoutNextStepHint.setBackgroundResource(R.drawable.bg_next_step_neutral);
+            }
         }
         if (tvNextStepHint != null) {
             tvNextStepHint.setTextColor(palette.textBody);
         }
         applySubPanelTheme(palette);
         styleResultActionButtons(
-                primary,
+                palette.primaryButtonBg,
+                palette.primaryButtonFg,
                 palette.softPrimaryBg,
                 primary
         );
@@ -7761,24 +7808,38 @@ public class MainActivity extends AppCompatActivity {
         chip.setTextColor(textColor);
     }
 
-    private void styleResultActionButtons(int primaryColor, int subtleBackgroundColor, int subtleTextColor) {
+    private void styleResultActionButtons(
+            int primaryBgColor,
+            int primaryFgColor,
+            int subtleBackgroundColor,
+            int subtleTextColor
+    ) {
         if (btnSaveRecord != null) {
-            btnSaveRecord.setBackgroundTintList(ColorStateList.valueOf(primaryColor));
+            btnSaveRecord.setBackgroundTintList(ColorStateList.valueOf(primaryBgColor));
+            btnSaveRecord.setTextColor(primaryFgColor);
+            btnSaveRecord.setIconTint(ColorStateList.valueOf(primaryFgColor));
         }
         if (btnConfirmAnimeResult != null) {
-            btnConfirmAnimeResult.setBackgroundTintList(ColorStateList.valueOf(primaryColor));
+            btnConfirmAnimeResult.setBackgroundTintList(ColorStateList.valueOf(primaryBgColor));
+            btnConfirmAnimeResult.setTextColor(primaryFgColor);
+            btnConfirmAnimeResult.setIconTint(ColorStateList.valueOf(primaryFgColor));
         }
         if (btnNextOption != null) {
             btnNextOption.setTextColor(subtleTextColor);
             btnNextOption.setIconTint(ColorStateList.valueOf(subtleTextColor));
             btnNextOption.setBackgroundTintList(ColorStateList.valueOf(subtleBackgroundColor));
-            btnNextOption.setStrokeColor(ColorStateList.valueOf(Color.argb(80, Color.red(primaryColor), Color.green(primaryColor), Color.blue(primaryColor))));
+            btnNextOption.setStrokeColor(ColorStateList.valueOf(Color.argb(
+                    80,
+                    Color.red(primaryBgColor),
+                    Color.green(primaryBgColor),
+                    Color.blue(primaryBgColor)
+            )));
         }
     }
 
     private int getResultModePrimaryColor() {
         if (currentResultMode == ResultMode.DOMESTIC) {
-            return Color.parseColor("#5E9D79");
+            return Color.parseColor("#2F7D56");
         }
         if (currentResultMode == ResultMode.OVERSEAS) {
             return getThemePrimaryColor();

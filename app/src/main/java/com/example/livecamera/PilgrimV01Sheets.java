@@ -10,8 +10,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -217,7 +219,7 @@ public final class PilgrimV01Sheets {
             tvMem.setTypeface(null, Typeface.BOLD);
             memRow.addView(tvMem, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView tvTap = createPillBadge(activity, "一键应用", Color.WHITE, palette.primary);
+            TextView tvTap = createPillBadge(activity, "一键应用", palette.primaryButtonFg, palette.primaryButtonBg);
             LinearLayout.LayoutParams tapLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tapLp.setMarginStart(dp(activity, 8));
@@ -516,8 +518,26 @@ public final class PilgrimV01Sheets {
         LinearLayout.LayoutParams workLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         workLp.topMargin = dp(activity, 4);
-        workLp.bottomMargin = dp(activity, 10);
+        workLp.bottomMargin = dp(activity, 4);
         manualInner.addView(etWorkName, workLp);
+
+        final TextView tvWorkError = new TextView(activity);
+        tvWorkError.setTextColor(dangerTextColor(palette));
+        tvWorkError.setTextSize(12f);
+        tvWorkError.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.bottomMargin = dp(activity, 8);
+        manualInner.addView(tvWorkError, errLp);
+        etWorkName.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (tvWorkError.getVisibility() == View.VISIBLE) {
+                    tvWorkError.setVisibility(View.GONE);
+                }
+            }
+        });
 
         manualInner.addView(createFieldLabel(activity, palette, "机位名称"));
         LinearLayout.LayoutParams spotLp = new LinearLayout.LayoutParams(
@@ -552,8 +572,9 @@ public final class PilgrimV01Sheets {
             String enteredWork = readTrimmed(etWorkName);
             String enteredSpot = readTrimmed(etSpotName);
             if (enteredWork.isEmpty()) {
+                tvWorkError.setText("请先选择或输入作品名称");
+                tvWorkError.setVisibility(View.VISIBLE);
                 UiMotionHelper.shakeError(etWorkName);
-                Toast.makeText(activity, "请先选择或输入作品名称", Toast.LENGTH_SHORT).show();
                 return;
             }
             int finalSubjectId = 0;
@@ -2855,13 +2876,13 @@ public final class PilgrimV01Sheets {
 
         TextView tvIndex = new TextView(context);
         tvIndex.setText(String.valueOf(index + 1));
-        tvIndex.setTextColor(Color.WHITE);
+        tvIndex.setTextColor(palette.primaryButtonFg);
         tvIndex.setTextSize(12f);
         tvIndex.setTypeface(null, Typeface.BOLD);
         tvIndex.setGravity(Gravity.CENTER);
         GradientDrawable idxBg = new GradientDrawable();
         idxBg.setShape(GradientDrawable.OVAL);
-        idxBg.setColor(palette.primary);
+        idxBg.setColor(palette.primaryButtonBg);
         tvIndex.setBackground(idxBg);
         LinearLayout.LayoutParams idxLp = new LinearLayout.LayoutParams(dp(context, 24), dp(context, 24));
         idxLp.setMarginEnd(dp(context, 10));
@@ -4215,11 +4236,12 @@ public final class PilgrimV01Sheets {
         et.setHintTextColor(palette.textSecondary);
         et.setTextSize(14.5f);
         et.setSingleLine(true);
+        et.setMinHeight(dp(context, 44));
         et.setInputType(InputType.TYPE_CLASS_TEXT);
         et.setPadding(dp(context, 13), dp(context, 11), dp(context, 13), dp(context, 11));
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setCornerRadius(dp(context, 12));
+        bg.setCornerRadius(dp(context, 16));
         bg.setColor(palette.surface);
         bg.setStroke(Math.max(1, dp(context, 1)), palette.stroke);
         et.setBackground(bg);
@@ -4293,14 +4315,14 @@ public final class PilgrimV01Sheets {
     ) {
         TextView tv = new TextView(context);
         tv.setText(label);
-        tv.setTextColor(selected ? Color.WHITE : palette.textPrimary);
+        tv.setTextColor(selected ? palette.primaryButtonFg : palette.textPrimary);
         tv.setTextSize(12.5f);
         tv.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
         tv.setPadding(dp(context, 13), dp(context, 8), dp(context, 13), dp(context, 8));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(context, 99));
-        bg.setColor(selected ? palette.primary : palette.surfaceElevated);
-        bg.setStroke(Math.max(1, dp(context, 1)), selected ? palette.primary : palette.stroke);
+        bg.setColor(selected ? palette.primaryButtonBg : palette.surfaceElevated);
+        bg.setStroke(Math.max(1, dp(context, 1)), selected ? palette.primaryButtonBg : palette.stroke);
         tv.setBackground(bg);
         UiMotionHelper.attachSpringPress(tv);
         return tv;
@@ -4316,14 +4338,14 @@ public final class PilgrimV01Sheets {
         TextView tv = new TextView(context);
         tv.setText(label);
         tv.setGravity(Gravity.CENTER);
-        tv.setTextColor(selected ? Color.WHITE : palette.textPrimary);
+        tv.setTextColor(selected ? palette.primaryButtonFg : palette.textPrimary);
         tv.setTextSize(12.5f);
         tv.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
         tv.setPadding(dp(context, 8), dp(context, 9), dp(context, 8), dp(context, 9));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(context, 12));
-        bg.setColor(selected ? palette.primary : palette.surfaceElevated);
-        bg.setStroke(Math.max(1, dp(context, 1)), selected ? palette.primary : palette.stroke);
+        bg.setColor(selected ? palette.primaryButtonBg : palette.surfaceElevated);
+        bg.setStroke(Math.max(1, dp(context, 1)), selected ? palette.primaryButtonBg : palette.stroke);
         tv.setBackground(bg);
         UiMotionHelper.attachSpringPress(tv);
         return tv;
@@ -4343,7 +4365,7 @@ public final class PilgrimV01Sheets {
         btn.setCornerRadius(dp(context, 16));
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
-        btn.setMinHeight(dp(context, 46));
+        btn.setMinHeight(dp(context, 44));
         applyPrimaryButtonState(btn, palette, true);
         UiMotionHelper.attachSpringPress(btn);
         return btn;
@@ -4354,8 +4376,8 @@ public final class PilgrimV01Sheets {
             @NonNull AppThemeStyler.Palette palette,
             boolean enabled
     ) {
-        btn.setBackgroundTintList(ColorStateList.valueOf(enabled ? palette.primary : palette.disabledBg));
-        btn.setTextColor(enabled ? Color.WHITE : palette.disabledText);
+        btn.setBackgroundTintList(ColorStateList.valueOf(enabled ? palette.primaryButtonBg : palette.disabledBg));
+        btn.setTextColor(enabled ? palette.primaryButtonFg : palette.disabledText);
     }
 
     @NonNull

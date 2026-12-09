@@ -110,6 +110,7 @@ public final class MyPaWorkspaceController {
     private final LinearLayout layoutActionsList;
     private final TextView tvSyncBanner;
     private final MaterialCardView cardEmpty;
+    @Nullable private final TextView tvEmptyBadge;
     private final TextView tvEmptyTitle;
     private final TextView tvEmptyDesc;
     private final LinearLayout layoutTaskList;
@@ -223,6 +224,7 @@ public final class MyPaWorkspaceController {
         this.layoutActionsList = rootView.findViewById(R.id.layoutMyPaActionsList);
         this.tvSyncBanner = rootView.findViewById(R.id.tvMyPaSyncBanner);
         this.cardEmpty = rootView.findViewById(R.id.cardMyPaEmpty);
+        this.tvEmptyBadge = rootView.findViewById(R.id.tvMyPaEmptyBadge);
         this.tvEmptyTitle = rootView.findViewById(R.id.tvMyPaEmptyTitle);
         this.tvEmptyDesc = rootView.findViewById(R.id.tvMyPaEmptyDesc);
         this.layoutTaskList = rootView.findViewById(R.id.layoutMyPaTaskList);
@@ -273,6 +275,7 @@ public final class MyPaWorkspaceController {
     private void bindInteractions() {
         UiMotionHelper.attachSpringPress(btnRefresh);
         UiMotionHelper.attachSpringPress(btnDevices);
+        UiMotionHelper.attachSpringPress(rowModelPrefs);
         UiMotionHelper.attachSpringPress(btnGoLogin);
         UiMotionHelper.attachSpringPress(btnPairSubmit);
         if (btnDispatch != null) {
@@ -357,6 +360,23 @@ public final class MyPaWorkspaceController {
             Toast.makeText(activity, "剪贴板中暂无文本", Toast.LENGTH_SHORT).show();
         });
 
+        etPairCode.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (tvPairError.getVisibility() == View.VISIBLE) {
+                    tvPairError.setVisibility(View.GONE);
+                }
+            }
+        });
+
         btnPairSubmit.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             submitPairing();
@@ -439,8 +459,8 @@ public final class MyPaWorkspaceController {
             cardStatus.setStrokeColor(palette.stroke);
             cardStatus.setStrokeWidth(Math.max(1, dp(1)));
         }
-        styleOutlinedButton(btnRefresh, palette);
-        styleOutlinedButton(btnDevices, palette);
+        styleNeutralOutlinedButton(btnRefresh, palette);
+        styleNeutralOutlinedButton(btnDevices, palette);
         if (btnDispatch != null) {
             stylePrimaryButton(btnDispatch, palette);
         }
@@ -451,7 +471,7 @@ public final class MyPaWorkspaceController {
             styleOutlinedButton(btnEnrollmentTicket, palette);
         }
         if (btnCopyTicket != null) {
-            styleOutlinedButton(btnCopyTicket, palette);
+            styleNeutralOutlinedButton(btnCopyTicket, palette);
         }
         stylePrimaryButton(btnPairSubmit, palette);
         stylePrimaryButton(btnGoLogin, palette);
@@ -921,6 +941,7 @@ public final class MyPaWorkspaceController {
     private void showPairError(@NonNull String message) {
         tvPairError.setText(message);
         tvPairError.setVisibility(View.VISIBLE);
+        UiMotionHelper.shakeError(etPairCode);
     }
 
     private void setHeaderDispatchVisible(boolean paired) {
@@ -1000,25 +1021,35 @@ public final class MyPaWorkspaceController {
 
         layoutTaskList.removeAllViews();
         if (!desktopOnline) {
+            boolean becameVisible = cardEmpty.getVisibility() != View.VISIBLE;
             cardEmpty.setVisibility(View.VISIBLE);
             cardEmpty.setCardElevation(0f);
             cardEmpty.setCardBackgroundColor(palette.surface);
             cardEmpty.setStrokeColor(palette.stroke);
+            styleEmptyBadge("✦ 桌面离线", PaMobileModels.PhaseTone.NEUTRAL, palette);
             tvEmptyTitle.setText("桌面 PA 当前离线");
             tvEmptyTitle.setTextColor(palette.textPrimary);
             tvEmptyDesc.setText("为保障内容安全，电脑离线期间不保留旧任务正文。你仍可点击上方「远程派单」发起受控小修排队，电脑上线后核对预览即可确认执行。");
             tvEmptyDesc.setTextColor(palette.textSecondary);
+            if (becameVisible) {
+                UiMotionHelper.springPopIn(cardEmpty, 0L);
+            }
             return;
         }
         if (currentSnapshot.tasks.isEmpty()) {
+            boolean becameVisible = cardEmpty.getVisibility() != View.VISIBLE;
             cardEmpty.setVisibility(View.VISIBLE);
             cardEmpty.setCardElevation(0f);
             cardEmpty.setCardBackgroundColor(palette.surface);
             cardEmpty.setStrokeColor(palette.stroke);
+            styleEmptyBadge("✦ 实时待命", PaMobileModels.PhaseTone.SUCCESS, palette);
             tvEmptyTitle.setText("桌面端在线，暂无同步任务");
             tvEmptyTitle.setTextColor(palette.textPrimary);
             tvEmptyDesc.setText("在电脑端个人助手选中需要分享到手机的任务，或点击上方「远程派单」发起受控单文件修改后，进度会自动展示在这里。");
             tvEmptyDesc.setTextColor(palette.textSecondary);
+            if (becameVisible) {
+                UiMotionHelper.springPopIn(cardEmpty, 0L);
+            }
             return;
         }
 
@@ -2122,10 +2153,10 @@ public final class MyPaWorkspaceController {
                 tvLabel.setTextColor(selected ? palette.primary : palette.textPrimary);
 
                 tvBadge.setText(selected ? "✦ 已选" : "选择");
-                tvBadge.setTextColor(selected ? Color.WHITE : palette.primary);
+                tvBadge.setTextColor(selected ? palette.primaryButtonFg : palette.primary);
                 GradientDrawable bBg = new GradientDrawable();
                 bBg.setCornerRadius(dp(99));
-                bBg.setColor(selected ? palette.primary : palette.softPrimaryBg);
+                bBg.setColor(selected ? palette.primaryButtonBg : palette.softPrimaryBg);
                 tvBadge.setBackground(bBg);
 
                 tvPath.setText("受控文件：" + (project.path.isEmpty() ? "未指定路径" : project.path));
@@ -2258,6 +2289,7 @@ public final class MyPaWorkspaceController {
         private void showSheetError(@NonNull String message) {
             tvError.setText(message);
             tvError.setVisibility(View.VISIBLE);
+            UiMotionHelper.shakeError(etDispatchText);
         }
     }
 
@@ -2756,17 +2788,39 @@ public final class MyPaWorkspaceController {
         });
     }
 
+    private void styleEmptyBadge(
+            @NonNull String text,
+            @NonNull PaMobileModels.PhaseTone tone,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (tvEmptyBadge == null) {
+            return;
+        }
+        tvEmptyBadge.setText(text);
+        tvEmptyBadge.setTextColor(resolveToneColor(tone, palette));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(99));
+        bg.setColor(resolveToneBg(tone, palette));
+        tvEmptyBadge.setBackground(bg);
+    }
+
     private void stylePrimaryButton(@NonNull MaterialButton button, @NonNull AppThemeStyler.Palette palette) {
+        AppThemeStyler.stylePrimaryFilledButton(button, palette);
+        button.setStrokeWidth(0);
+    }
+
+    private void styleNeutralOutlinedButton(@NonNull MaterialButton button, @NonNull AppThemeStyler.Palette palette) {
         int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
         button.setBackgroundTintList(new ColorStateList(
                 states,
-                new int[] {palette.disabledBg, palette.primary}
+                new int[] {palette.disabledBg, palette.surfaceElevated}
         ));
         button.setTextColor(new ColorStateList(
                 states,
-                new int[] {palette.disabledText, Color.WHITE}
+                new int[] {palette.disabledText, palette.textPrimary}
         ));
-        button.setStrokeWidth(0);
+        button.setStrokeWidth(Math.max(1, dp(1)));
+        button.setStrokeColor(ColorStateList.valueOf(palette.stroke));
     }
 
     private void styleOutlinedButton(@NonNull MaterialButton button, @NonNull AppThemeStyler.Palette palette) {
@@ -2801,7 +2855,7 @@ public final class MyPaWorkspaceController {
 
     private void styleInsetBox(@NonNull View view, @NonNull AppThemeStyler.Palette palette) {
         GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(14));
+        gd.setCornerRadius(dp(16));
         gd.setColor(palette.surfaceElevated);
         gd.setStroke(Math.max(1, dp(1)), palette.stroke);
         view.setBackground(gd);
@@ -2809,7 +2863,7 @@ public final class MyPaWorkspaceController {
 
     private void styleWarningBox(@NonNull View view, @NonNull AppThemeStyler.Palette palette) {
         GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(14));
+        gd.setCornerRadius(dp(16));
         gd.setColor(palette.isDark ? 0x24DC2626 : 0x12DC2626);
         gd.setStroke(Math.max(1, dp(1)), 0x66DC2626);
         view.setBackground(gd);
@@ -2819,7 +2873,7 @@ public final class MyPaWorkspaceController {
         editText.setTextColor(palette.textPrimary);
         editText.setHintTextColor(palette.textSecondary);
         GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(dp(12));
+        gd.setCornerRadius(dp(16));
         gd.setColor(palette.surface);
         gd.setStroke(Math.max(1, dp(1)), palette.stroke);
         editText.setBackground(gd);

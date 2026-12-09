@@ -246,7 +246,7 @@
                 android:layout_marginTop="16dp"
                 android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="22dp"
+                app:cardCornerRadius="20dp"
                 app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
@@ -261,10 +261,9 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:includeFontPadding="false"
-                        android:letterSpacing="0.10"
-                        android:text="ACCOUNT ACCESS"
+                        android:text="巡礼通行证"
                         android:textColor="@color/text_secondary"
-                        android:textSize="10.5sp"
+                        android:textSize="11.5sp"
                         tools:ignore="HardcodedText" />
 
                     <TextView
@@ -350,7 +349,7 @@
                         android:textColor="@android:color/white"
                         android:textStyle="bold"
                         app:backgroundTint="@color/brand_primary"
-                        app:cornerRadius="18dp"
+                        app:cornerRadius="16dp"
                         app:icon="@drawable/ic_account_user"
                         app:iconGravity="textStart"
                         app:iconPadding="6dp"
@@ -371,7 +370,7 @@
                         android:textColor="@color/brand_primary"
                         android:textStyle="bold"
                         app:backgroundTint="@color/chip_brand_background"
-                        app:cornerRadius="18dp"
+                        app:cornerRadius="16dp"
                         tools:ignore="HardcodedText" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -390,7 +389,7 @@
                     android:layout_height="wrap_content"
                     android:tag="grouped_card"
                     app:cardBackgroundColor="@color/surface_primary"
-                    app:cardCornerRadius="22dp"
+                    app:cardCornerRadius="20dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/card_stroke"
                     app:strokeWidth="1dp">
@@ -405,10 +404,9 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:includeFontPadding="false"
-                            android:letterSpacing="0.10"
-                            android:text="PROFILE ARCHIVE"
+                            android:text="个人档案"
                             android:textColor="@color/text_secondary"
-                            android:textSize="10.5sp"
+                            android:textSize="11.5sp"
                             tools:ignore="HardcodedText" />
 
                         <TextView
@@ -627,7 +625,7 @@
                             android:textColor="@android:color/white"
                             android:textStyle="bold"
                             app:backgroundTint="@color/brand_primary"
-                            app:cornerRadius="18dp"
+                            app:cornerRadius="16dp"
                             tools:ignore="HardcodedText" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -647,7 +645,7 @@
                     android:layout_height="wrap_content"
                     android:tag="grouped_card"
                     app:cardBackgroundColor="@color/surface_primary"
-                    app:cardCornerRadius="22dp"
+                    app:cardCornerRadius="20dp"
                     app:cardElevation="0dp"
                     app:strokeColor="@color/card_stroke"
                     app:strokeWidth="1dp">
@@ -662,10 +660,9 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:includeFontPadding="false"
-                            android:letterSpacing="0.10"
-                            android:text="SECURITY"
+                            android:text="安全设置"
                             android:textColor="@color/text_secondary"
-                            android:textSize="10.5sp"
+                            android:textSize="11.5sp"
                             tools:ignore="HardcodedText" />
 
                         <TextView
@@ -785,7 +782,7 @@
                             android:textColor="@color/brand_primary"
                             android:textStyle="bold"
                             app:backgroundTint="@color/chip_brand_background"
-                            app:cornerRadius="18dp"
+                            app:cornerRadius="16dp"
                             tools:ignore="HardcodedText" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -805,7 +802,7 @@
                 android:textStyle="bold"
                 android:visibility="gone"
                 app:backgroundTint="@color/chip_brand_background"
-                app:cornerRadius="18dp"
+                app:cornerRadius="16dp"
                 tools:ignore="HardcodedText" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>

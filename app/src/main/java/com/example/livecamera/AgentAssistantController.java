@@ -69,6 +69,46 @@ public final class AgentAssistantController {
         }
     }
 
+    private static final class AssistantBubbleViews {
+        @NonNull final LinearLayout container;
+        @NonNull final TextView tvBadge;
+        @NonNull final LinearLayout traceBox;
+        @NonNull final TextView tvTraceHeader;
+        @NonNull final LinearLayout traceStepsContainer;
+        @NonNull final LinearLayout reasoningBox;
+        @NonNull final TextView tvReasonHeader;
+        @NonNull final TextView tvReasonBody;
+        @NonNull final TextView tvBody;
+        @NonNull final LinearLayout bodyBlocksContainer;
+        @NonNull final LinearLayout footerActions;
+
+        AssistantBubbleViews(
+                @NonNull LinearLayout container,
+                @NonNull TextView tvBadge,
+                @NonNull LinearLayout traceBox,
+                @NonNull TextView tvTraceHeader,
+                @NonNull LinearLayout traceStepsContainer,
+                @NonNull LinearLayout reasoningBox,
+                @NonNull TextView tvReasonHeader,
+                @NonNull TextView tvReasonBody,
+                @NonNull TextView tvBody,
+                @NonNull LinearLayout bodyBlocksContainer,
+                @NonNull LinearLayout footerActions
+        ) {
+            this.container = container;
+            this.tvBadge = tvBadge;
+            this.traceBox = traceBox;
+            this.tvTraceHeader = tvTraceHeader;
+            this.traceStepsContainer = traceStepsContainer;
+            this.reasoningBox = reasoningBox;
+            this.tvReasonHeader = tvReasonHeader;
+            this.tvReasonBody = tvReasonBody;
+            this.tvBody = tvBody;
+            this.bodyBlocksContainer = bodyBlocksContainer;
+            this.footerActions = footerActions;
+        }
+    }
+
     private static final class ProposalRuntimeState {
         @NonNull String proposalId;
         @NonNull String proposalHash;
@@ -188,16 +228,14 @@ public final class AgentAssistantController {
     @Nullable private final MaterialButton btnModelSettings;
 
     @Nullable private ObjectAnimator sparkleAnimator;
-    @Nullable private TextView streamingReplyView;
-    @Nullable private TextView streamingBadgeView;
-    @Nullable private TextView streamingReasoningView;
-    @Nullable private TextView streamingReasonHeaderView;
-    @Nullable private View streamingReasoningBox;
-    @Nullable private View streamingFooterActionsView;
+    @Nullable private AssistantBubbleViews activeStreamingBubble;
+    private final List<String> activeTraceStages = new ArrayList<>();
+    @Nullable private ObjectAnimator tracePulseAnimator;
     @Nullable private View activeFollowUpStrip;
     @Nullable private ObjectAnimator reasoningPulseAnimator;
     private long streamingReasoningStartMs = 0L;
     private boolean streamingReasoningAutoCollapsed = false;
+    private boolean userPausedAutoScroll = false;
     @NonNull private String activeRequestPrompt = "";
     @NonNull private String activeRequestIntent = "";
     @NonNull private String activeStreamedContent = "";
@@ -317,6 +355,7 @@ public final class AgentAssistantController {
         destroyed = true;
         apiClient.cancelAll();
         stopReasoningHeaderPulse();
+        stopTraceHeaderPulse();
         stopThinkingIndicator();
         mainHandler.removeCallbacksAndMessages(null);
     }
@@ -493,13 +532,21 @@ public final class AgentAssistantController {
             UiMotionHelper.attachSpringPress(btnScrollBottom);
             btnScrollBottom.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
+                userPausedAutoScroll = false;
                 scrollToBottomSmooth();
                 btnScrollBottom.setVisibility(View.GONE);
             });
         }
         if (scrollMessages != null) {
             scrollMessages.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener)
-                    (v, scrollX, scrollY, oldScrollX, oldScrollY) -> updateScrollBottomButtonVisibility());
+                    (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                        if (scrollY < oldScrollY - dp(4)) {
+                            userPausedAutoScroll = true;
+                        } else if (isNearBottom() && scrollY >= oldScrollY) {
+                            userPausedAutoScroll = false;
+                        }
+                        updateScrollBottomButtonVisibility();
+                    });
         }
     }
 
@@ -710,7 +757,7 @@ public final class AgentAssistantController {
         boolean fast = modelSettings.isUltraFastEnabled();
         String effortLabel = AgentModelSettings.effortLabelForIndex(stepIdx);
         String effortDesc = AgentModelSettings.EFFORT_DESCRIPTIONS[stepIdx];
-        int tierAccent = AgentModelSettings.effortAccentColorForIndex(stepIdx);
+        int tierAccent = AgentModelSettings.effortAccentColorForIndex(stepIdx, palette.isDark);
 
         if (btnModelEffort != null) {
             if (directEp == null) {
@@ -725,12 +772,14 @@ public final class AgentAssistantController {
             btnModelEffort.setStrokeColor(ColorStateList.valueOf(stepIdx >= 4 || fast ? tierAccent : palette.stroke));
         }
         if (btnEffortPopoverFast != null) {
-            int boltColor = fast ? Color.parseColor("#9333EA") : palette.textSecondary;
+            int boltColor = fast
+                    ? (palette.isDark ? Color.parseColor("#C084FC") : Color.parseColor("#9333EA"))
+                    : palette.textSecondary;
             btnEffortPopoverFast.setImageTintList(ColorStateList.valueOf(boltColor));
             if (fast) {
                 GradientDrawable bg = new GradientDrawable();
                 bg.setShape(GradientDrawable.OVAL);
-                bg.setColor(Color.argb(36, 147, 51, 234));
+                bg.setColor(Color.argb(palette.isDark ? 52 : 36, 147, 51, 234));
                 btnEffortPopoverFast.setBackground(bg);
             } else {
                 btnEffortPopoverFast.setBackground(null);
@@ -760,9 +809,50 @@ public final class AgentAssistantController {
                 sliderReasoningEffort.setCurrentStep(stepIdx, false);
             }
         }
+        applyWelcomeDeskTheme(palette);
         refreshPilgrimV01Strip();
         refreshBridgeChip();
         refreshContextMeter();
+    }
+
+    private void applyWelcomeDeskTheme(@NonNull AppThemeStyler.Palette palette) {
+        if (cardWelcome == null) {
+            return;
+        }
+        TextView tvTitle = cardWelcome.findViewById(R.id.tvAgentWelcomeTitle);
+        if (tvTitle != null) {
+            tvTitle.setTextColor(palette.textPrimary);
+        }
+        TextView tvSub = cardWelcome.findViewById(R.id.tvAgentWelcomeSub);
+        if (tvSub != null) {
+            tvSub.setTextColor(palette.textSecondary);
+        }
+        int[] quickCardIds = {
+                R.id.chipQuickNearby,
+                R.id.chipQuickPlan,
+                R.id.chipQuickDiary,
+                R.id.chipQuickPhotoTips
+        };
+        for (int id : quickCardIds) {
+            View card = cardWelcome.findViewById(id);
+            if (!(card instanceof ViewGroup)) {
+                continue;
+            }
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(dp(16));
+            bg.setColor(palette.isDark ? palette.surface : palette.surfaceElevated);
+            bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+            card.setBackground(bg);
+
+            ViewGroup group = (ViewGroup) card;
+            if (group.getChildCount() > 0 && group.getChildAt(0) instanceof TextView) {
+                ((TextView) group.getChildAt(0)).setTextColor(palette.primary);
+            }
+            if (group.getChildCount() > 1 && group.getChildAt(1) instanceof TextView) {
+                ((TextView) group.getChildAt(1)).setTextColor(palette.textSecondary);
+            }
+        }
     }
 
     public void refreshLiveAppChannel() {
@@ -786,16 +876,41 @@ public final class AgentAssistantController {
 
     private void refreshBridgeChip() {
         if (tvBridgeChip == null) return;
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         boolean enabled = modelSettings.isAppTakeoverEnabled();
         if (!enabled) {
             tvBridgeChip.setText("○ PA 已暂停");
-            tvBridgeChip.setTextColor(AppThemeStyler.resolvePalette(activity).textSecondary);
-            tvBridgeChip.setBackgroundResource(R.drawable.bg_agent_badge_draft);
+            styleDraftBadgePill(tvBridgeChip, palette);
             return;
         }
-        tvBridgeChip.setBackgroundResource(R.drawable.bg_agent_badge_done);
-        tvBridgeChip.setTextColor(Color.parseColor("#0F7B58"));
         tvBridgeChip.setText("● PA 已联通");
+        styleSuccessBadgePill(tvBridgeChip, palette);
+    }
+
+    private int successTextColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#6EE7B7") : Color.parseColor("#0F7B58");
+    }
+
+    private int successStrokeColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#245B49") : Color.parseColor("#18B797");
+    }
+
+    private void styleSuccessBadgePill(@NonNull TextView view, @NonNull AppThemeStyler.Palette palette) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(99));
+        bg.setColor(palette.isDark ? Color.parseColor("#132B24") : Color.parseColor("#E3F9F3"));
+        bg.setStroke(Math.max(1, dp(1)), palette.isDark ? Color.parseColor("#245B49") : Color.parseColor("#9BE5D4"));
+        view.setBackground(bg);
+        view.setTextColor(successTextColor(palette));
+    }
+
+    private void styleDraftBadgePill(@NonNull TextView view, @NonNull AppThemeStyler.Palette palette) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(99));
+        bg.setColor(palette.surfaceElevated);
+        bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+        view.setBackground(bg);
+        view.setTextColor(palette.textSecondary);
     }
 
     @NonNull
@@ -823,8 +938,10 @@ public final class AgentAssistantController {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         AgentContextCompactor.ContextUsageSnapshot usage = measureCurrentContextUsage();
         int accentColor = usage.usagePercent >= 85
-                ? Color.parseColor("#DC2626")
-                : (usage.usagePercent >= 60 ? Color.parseColor("#D97706") : (palette.isDark ? Color.parseColor("#94A3B8") : Color.parseColor("#64748B")));
+                ? (palette.isDark ? Color.parseColor("#F87171") : Color.parseColor("#DC2626"))
+                : (usage.usagePercent >= 60
+                        ? (palette.isDark ? Color.parseColor("#FBBF24") : Color.parseColor("#D97706"))
+                        : (palette.isDark ? Color.parseColor("#94A3B8") : Color.parseColor("#64748B")));
         int trackColor = palette.isDark ? Color.parseColor("#33FFFFFF") : Color.parseColor("#22000000");
 
         if (viewContextRing != null) {
@@ -858,7 +975,9 @@ public final class AgentAssistantController {
             btnCompactContext.setEnabled(!isCompacting && !isRequestRunning);
             btnCompactContext.setAlpha((isCompacting || isRequestRunning) ? 0.55f : 1.0f);
             btnCompactContext.setText(isCompacting ? "压缩中" : "压缩");
-            btnCompactContext.setTextColor(usage.usagePercent >= 85 ? Color.parseColor("#DC2626") : palette.primary);
+            btnCompactContext.setTextColor(usage.usagePercent >= 85
+                    ? (palette.isDark ? Color.parseColor("#F87171") : Color.parseColor("#DC2626"))
+                    : palette.primary);
             if (showInlineCompact && wasGone) {
                 UiMotionHelper.springPopIn(btnCompactContext, 0L);
             }
@@ -988,6 +1107,7 @@ public final class AgentAssistantController {
         }
 
         isRequestRunning = true;
+        userPausedAutoScroll = false;
         activeRequestPrompt = clean;
         activeRequestIntent = resolvedIntent;
         activeStreamedContent = "";
@@ -1003,7 +1123,7 @@ public final class AgentAssistantController {
         };
         startThinkingIndicator("正在由 " + thinkingModelLabel + " 联动 APP 思考并整理建议…");
         clearStreamingViewRefs();
-        scrollToBottom(true);
+        scrollToBottomSmooth();
 
         String authCredential = authSession.isLoggedIn() ? authSession.getToken() : null;
         String appUserId = authSession.getCurrentAppUserId();
@@ -1034,10 +1154,11 @@ public final class AgentAssistantController {
                                     && fallbackDirectEndpoint != null
                                     && stageLabel.contains("自动切换")) {
                                 activeBadgeLabel[0] = fallbackDirectEndpoint.displayLabel + " · 自动直连";
-                                if (streamingBadgeView != null) {
-                                    streamingBadgeView.setText(activeBadgeLabel[0]);
+                                if (activeStreamingBubble != null) {
+                                    activeStreamingBubble.tvBadge.setText(activeBadgeLabel[0]);
                                 }
                             }
+                            recordStreamingTraceStage(stageLabel);
                             startThinkingIndicator(stageLabel + "…");
                         });
                     }
@@ -1048,25 +1169,24 @@ public final class AgentAssistantController {
                         final String rSnapshot = streamedReasoning.toString();
                         mainHandler.post(() -> {
                             if (destroyed || !isRequestRunning) return;
-                            if (streamingReplyView == null) {
-                                streamingReplyView = appendAssistantBubbleShell(activeBadgeLabel[0]);
+                            if (activeStreamingBubble == null) {
+                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
                             }
-                            if (streamingReasoningBox != null && streamingReasoningView != null
-                                    && modelSettings.isShowReasoningChainEnabled()) {
-                                boolean firstChunk = streamingReasoningBox.getVisibility() != View.VISIBLE;
+                            if (modelSettings.isShowReasoningChainEnabled()) {
+                                boolean firstChunk = activeStreamingBubble.reasoningBox.getVisibility() != View.VISIBLE;
                                 if (firstChunk) {
                                     streamingReasoningStartMs = SystemClock.uptimeMillis();
                                     streamingReasoningAutoCollapsed = false;
-                                    streamingReasoningBox.setVisibility(View.VISIBLE);
-                                    streamingReasoningView.setVisibility(View.VISIBLE);
-                                    streamingReasoningView.setMaxLines(Integer.MAX_VALUE);
-                                    if (streamingReasonHeaderView != null) {
-                                        streamingReasonHeaderView.setText("✦ 正在深度思考（" + modelSettings.getReasoningEffortLabel() + "）… ▴");
-                                        startReasoningHeaderPulse(streamingReasonHeaderView);
-                                    }
-                                    UiMotionHelper.springPopIn(streamingReasoningBox, 0L);
+                                    activeStreamingBubble.reasoningBox.setVisibility(View.VISIBLE);
+                                    activeStreamingBubble.tvReasonBody.setVisibility(View.VISIBLE);
+                                    activeStreamingBubble.tvReasonBody.setMaxLines(Integer.MAX_VALUE);
+                                    activeStreamingBubble.tvReasonHeader.setText(
+                                            "✦ 正在深度思考（" + modelSettings.getReasoningEffortLabel() + "）… ▴"
+                                    );
+                                    startReasoningHeaderPulse(activeStreamingBubble.tvReasonHeader);
+                                    UiMotionHelper.springPopIn(activeStreamingBubble.reasoningBox, 0L);
                                 }
-                                streamingReasoningView.setText(rSnapshot);
+                                activeStreamingBubble.tvReasonBody.setText(rSnapshot);
                             }
                             startThinkingIndicator("思考中（" + modelSettings.getReasoningEffortLabel() + "）…");
                             scrollToBottom(false);
@@ -1080,14 +1200,17 @@ public final class AgentAssistantController {
                         mainHandler.post(() -> {
                             if (destroyed || !isRequestRunning) return;
                             activeStreamedContent = snapshot;
-                            if (streamingReplyView == null) {
-                                streamingReplyView = appendAssistantBubbleShell(activeBadgeLabel[0]);
+                            if (activeStreamingBubble == null) {
+                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
+                            }
+                            if (!activeTraceStages.isEmpty() && tracePulseAnimator != null) {
+                                finalizeStreamingTrace(activeStreamingBubble);
                             }
                             if (!streamingReasoningAutoCollapsed && streamedReasoning.length() > 0) {
                                 streamingReasoningAutoCollapsed = true;
                                 collapseStreamingReasoningSilently();
                             }
-                            setAssistantBodyMarkdown(streamingReplyView, snapshot);
+                            setAssistantBodyMarkdown(activeStreamingBubble, snapshot);
                             scrollToBottom(false);
                         });
                     }
@@ -1133,20 +1256,25 @@ public final class AgentAssistantController {
                             }
                             String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
                             if (!finalReply.isEmpty()) {
-                                if (streamingReplyView == null) {
-                                    streamingReplyView = appendAssistantBubbleShell(effectiveBadgeLabel);
-                                } else if ((isOfflineFallbackMode || isDirectFallbackMode) && streamingBadgeView != null) {
-                                    streamingBadgeView.setText(effectiveBadgeLabel);
+                                if (activeStreamingBubble == null) {
+                                    activeStreamingBubble = ensureActiveStreamingBubble(effectiveBadgeLabel);
+                                } else if (isOfflineFallbackMode || isDirectFallbackMode) {
+                                    activeStreamingBubble.tvBadge.setText(effectiveBadgeLabel);
                                 }
-                                setAssistantBodyMarkdown(streamingReplyView, finalReply);
-                                if (streamingFooterActionsView != null) {
-                                    streamingFooterActionsView.setVisibility(View.VISIBLE);
-                                    UiMotionHelper.springPopIn(streamingFooterActionsView, 25L);
-                                }
-                            } else if ((isOfflineFallbackMode || isDirectFallbackMode) && streamingBadgeView != null) {
-                                streamingBadgeView.setText(effectiveBadgeLabel);
+                                setAssistantBodyMarkdown(activeStreamingBubble, finalReply);
+                                activeStreamingBubble.footerActions.setVisibility(View.VISIBLE);
+                                UiMotionHelper.springPopIn(activeStreamingBubble.footerActions, 25L);
+                            } else if ((isOfflineFallbackMode || isDirectFallbackMode) && activeStreamingBubble != null) {
+                                activeStreamingBubble.tvBadge.setText(effectiveBadgeLabel);
                             }
-                            if (streamingReasoningView != null && streamedReasoning.length() > 0 && !streamingReasoningAutoCollapsed) {
+                            if (activeStreamingBubble != null && !activeTraceStages.isEmpty()) {
+                                finalizeStreamingTrace(activeStreamingBubble);
+                            } else {
+                                stopTraceHeaderPulse();
+                            }
+                            if (activeStreamingBubble != null
+                                    && streamedReasoning.length() > 0
+                                    && !streamingReasoningAutoCollapsed) {
                                 streamingReasoningAutoCollapsed = true;
                                 collapseStreamingReasoningSilently();
                             } else {
@@ -1192,7 +1320,7 @@ public final class AgentAssistantController {
                             persistCurrentSessionIfNonEmpty();
                             notifyPendingCount();
                             refreshContextMeter();
-                            scrollToBottom(!cardsToShow.isEmpty());
+                            scrollToBottom(!userPausedAutoScroll && !cardsToShow.isEmpty());
                         });
                     }
 
@@ -1209,7 +1337,7 @@ public final class AgentAssistantController {
                                     error, "巡礼助手暂时无法响应，请检查网络后重试。");
                             appendRetryableErrorCard(friendly, clean, resolvedIntent, true);
                             refreshContextMeter();
-                            scrollToBottom(true);
+                            scrollToBottom(!userPausedAutoScroll);
                         });
                     }
                 }
@@ -1225,13 +1353,14 @@ public final class AgentAssistantController {
         String retryPrompt = activeRequestPrompt;
         String retryIntent = activeRequestIntent;
         activeStreamedContent = "";
-        if (!partial.isEmpty() && streamingReplyView != null) {
-            if (streamingBadgeView != null) {
-                streamingBadgeView.setText("已停止");
+        if (!partial.isEmpty() && activeStreamingBubble != null) {
+            activeStreamingBubble.tvBadge.setText("已停止");
+            if (!activeTraceStages.isEmpty()) {
+                finalizeStreamingTrace(activeStreamingBubble);
+            } else {
+                stopTraceHeaderPulse();
             }
-            if (streamingFooterActionsView != null) {
-                streamingFooterActionsView.setVisibility(View.VISIBLE);
-            }
+            activeStreamingBubble.footerActions.setVisibility(View.VISIBLE);
             messages.add(new TourAgentModels.AgentChatMessage(false, partial, null, "stopped"));
             clearStreamingViewRefs();
             persistCurrentSessionIfNonEmpty();
@@ -1248,14 +1377,11 @@ public final class AgentAssistantController {
 
     private void clearStreamingViewRefs() {
         stopReasoningHeaderPulse();
+        stopTraceHeaderPulse();
         streamingReasoningStartMs = 0L;
         streamingReasoningAutoCollapsed = false;
-        streamingReplyView = null;
-        streamingBadgeView = null;
-        streamingReasoningView = null;
-        streamingReasonHeaderView = null;
-        streamingReasoningBox = null;
-        streamingFooterActionsView = null;
+        activeTraceStages.clear();
+        activeStreamingBubble = null;
     }
 
     private void hideActiveFollowUpStrip() {
@@ -1284,23 +1410,158 @@ public final class AgentAssistantController {
             reasoningPulseAnimator.cancel();
             reasoningPulseAnimator = null;
         }
-        if (streamingReasonHeaderView != null) {
-            streamingReasonHeaderView.setAlpha(1f);
+        if (activeStreamingBubble != null) {
+            activeStreamingBubble.tvReasonHeader.setAlpha(1f);
+        }
+    }
+
+    private void startTraceHeaderPulse(@NonNull TextView headerView) {
+        stopTraceHeaderPulse();
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                && !ValueAnimator.areAnimatorsEnabled()) {
+            headerView.setAlpha(1f);
+            return;
+        }
+        tracePulseAnimator = ObjectAnimator.ofFloat(headerView, View.ALPHA, 1f, 0.56f);
+        tracePulseAnimator.setDuration(780L);
+        tracePulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        tracePulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        tracePulseAnimator.start();
+    }
+
+    private void stopTraceHeaderPulse() {
+        if (tracePulseAnimator != null) {
+            tracePulseAnimator.cancel();
+            tracePulseAnimator = null;
+        }
+        if (activeStreamingBubble != null) {
+            activeStreamingBubble.tvTraceHeader.setAlpha(1f);
         }
     }
 
     private void collapseStreamingReasoningSilently() {
         stopReasoningHeaderPulse();
-        if (streamingReasoningBox == null || streamingReasoningView == null || streamingReasonHeaderView == null) {
+        if (activeStreamingBubble == null) {
             return;
         }
         String label = formatThinkingDurationLabel();
-        streamingReasonHeaderView.setTag(label);
-        streamingReasonHeaderView.setText("✦ " + label + " · 点击展开 ▾");
-        if (streamingReasoningBox instanceof ViewGroup) {
-            beginSmoothHeightTransition((ViewGroup) streamingReasoningBox);
+        activeStreamingBubble.tvReasonHeader.setTag(label);
+        activeStreamingBubble.tvReasonHeader.setText("✦ " + label + " · 点击展开 ▾");
+        beginSmoothHeightTransition(activeStreamingBubble.reasoningBox);
+        activeStreamingBubble.tvReasonBody.setVisibility(View.GONE);
+    }
+
+    @NonNull
+    private AssistantBubbleViews ensureActiveStreamingBubble(@NonNull String stateLabel) {
+        AssistantBubbleViews views = createAssistantBubbleShell(stateLabel);
+        if (!activeTraceStages.isEmpty()) {
+            renderBufferedTraceStages(views);
         }
-        streamingReasoningView.setVisibility(View.GONE);
+        return views;
+    }
+
+    private void recordStreamingTraceStage(@NonNull String rawStage) {
+        String cleanStage = sanitizeTraceStage(rawStage);
+        if (cleanStage.isEmpty()) {
+            return;
+        }
+        if (activeTraceStages.isEmpty()
+                || !cleanStage.equals(activeTraceStages.get(activeTraceStages.size() - 1))) {
+            activeTraceStages.add(cleanStage);
+        }
+        if (activeStreamingBubble == null) {
+            return;
+        }
+        renderBufferedTraceStages(activeStreamingBubble);
+    }
+
+    private void renderBufferedTraceStages(@NonNull AssistantBubbleViews bubble) {
+        if (activeTraceStages.isEmpty()) {
+            bubble.traceBox.setVisibility(View.GONE);
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        boolean wasHidden = bubble.traceBox.getVisibility() != View.VISIBLE;
+        bubble.traceBox.setVisibility(View.VISIBLE);
+        String latest = activeTraceStages.get(activeTraceStages.size() - 1);
+        bubble.tvTraceHeader.setTextColor(palette.primary);
+        String collapsedPrefix = "◎ " + latest + "…";
+        bubble.tvTraceHeader.setTag(collapsedPrefix);
+        bubble.traceStepsContainer.removeAllViews();
+        for (int i = 0; i < activeTraceStages.size(); i++) {
+            boolean isCurrent = (i == activeTraceStages.size() - 1);
+            String step = activeTraceStages.get(i);
+            String rowText = isCurrent ? ("◎ " + step + "…") : ("✓ " + formatCompletedTraceStep(step));
+            bubble.traceStepsContainer.addView(buildTraceStepTextView(rowText, isCurrent, palette));
+        }
+        boolean showList = bubble.traceStepsContainer.getVisibility() == View.VISIBLE;
+        bubble.tvTraceHeader.setText(collapsedPrefix + (showList ? " ▴" : " ▾"));
+        startTraceHeaderPulse(bubble.tvTraceHeader);
+        if (wasHidden) {
+            UiMotionHelper.springPopIn(bubble.traceBox, 0L);
+        }
+    }
+
+    private void finalizeStreamingTrace(@NonNull AssistantBubbleViews bubble) {
+        stopTraceHeaderPulse();
+        if (activeTraceStages.isEmpty()) {
+            bubble.traceBox.setVisibility(View.GONE);
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        bubble.traceBox.setVisibility(View.VISIBLE);
+        bubble.traceStepsContainer.removeAllViews();
+        for (String step : activeTraceStages) {
+            bubble.traceStepsContainer.addView(buildTraceStepTextView("✓ " + formatCompletedTraceStep(step), false, palette));
+        }
+        beginSmoothHeightTransition(bubble.traceBox);
+        bubble.traceStepsContainer.setVisibility(View.GONE);
+        String lastDone = formatCompletedTraceStep(activeTraceStages.get(activeTraceStages.size() - 1));
+        String headerBase = activeTraceStages.size() == 1
+                ? ("✓ " + lastDone + " · 详情")
+                : ("✓ 已完成 " + activeTraceStages.size() + " 步核对 · " + lastDone);
+        bubble.tvTraceHeader.setTag(headerBase);
+        bubble.tvTraceHeader.setTextColor(palette.textSecondary);
+        bubble.tvTraceHeader.setText(headerBase + " ▾");
+    }
+
+    @NonNull
+    private TextView buildTraceStepTextView(
+            @NonNull String lineText,
+            boolean active,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        TextView tv = new TextView(activity);
+        tv.setText(lineText);
+        tv.setTextSize(11.5f);
+        tv.setTextColor(active ? palette.primary : palette.textSecondary);
+        tv.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(4);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    @NonNull
+    private static String sanitizeTraceStage(@NonNull String rawStage) {
+        String s = rawStage.trim();
+        while (s.endsWith("…") || s.endsWith("...")) {
+            if (s.endsWith("…")) {
+                s = s.substring(0, s.length() - 1).trim();
+            } else {
+                s = s.substring(0, s.length() - 3).trim();
+            }
+        }
+        return s;
+    }
+
+    @NonNull
+    private static String formatCompletedTraceStep(@NonNull String cleanStage) {
+        if (cleanStage.startsWith("正在")) {
+            return "已" + cleanStage.substring(2);
+        }
+        return cleanStage;
     }
 
     @NonNull
@@ -1326,11 +1587,123 @@ public final class AgentAssistantController {
         TransitionManager.beginDelayedTransition(container, transition);
     }
 
-    private void setAssistantBodyMarkdown(@NonNull TextView tvBody, @NonNull String rawText) {
-        tvBody.setTag(rawText);
+    private void setAssistantBodyMarkdown(@NonNull AssistantBubbleViews bubble, @NonNull String rawText) {
+        bubble.tvBody.setTag(rawText);
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         float density = activity.getResources().getDisplayMetrics().density;
-        tvBody.setText(AgentMarkdownRenderer.render(rawText, palette, density));
+        if (!rawText.contains("```")) {
+            bubble.bodyBlocksContainer.setVisibility(View.GONE);
+            bubble.bodyBlocksContainer.removeAllViews();
+            bubble.tvBody.setVisibility(View.VISIBLE);
+            bubble.tvBody.setText(AgentMarkdownRenderer.render(rawText, palette, density));
+            return;
+        }
+        List<AgentMarkdownRenderer.MarkdownSegment> segments = AgentMarkdownRenderer.splitSegments(rawText);
+        bubble.tvBody.setVisibility(View.GONE);
+        bubble.bodyBlocksContainer.removeAllViews();
+        bubble.bodyBlocksContainer.setVisibility(View.VISIBLE);
+        for (int i = 0; i < segments.size(); i++) {
+            AgentMarkdownRenderer.MarkdownSegment seg = segments.get(i);
+            if (seg.kind == AgentMarkdownRenderer.MarkdownSegment.KIND_CODE_BLOCK) {
+                bubble.bodyBlocksContainer.addView(buildCodeBlockCardView(seg.language, seg.content, palette));
+            } else {
+                TextView tvPart = new TextView(activity);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) lp.topMargin = dp(4);
+                tvPart.setLayoutParams(lp);
+                tvPart.setTextColor(palette.textBody);
+                tvPart.setTextSize(14.5f);
+                tvPart.setLineSpacing(dp(5), 1f);
+                tvPart.setTextIsSelectable(true);
+                tvPart.setText(AgentMarkdownRenderer.render(seg.content, palette, density));
+                bubble.bodyBlocksContainer.addView(tvPart);
+            }
+        }
+    }
+
+    @NonNull
+    private View buildCodeBlockCardView(
+            @NonNull String language,
+            @NonNull String codeText,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        lp.bottomMargin = dp(8);
+        card.setLayoutParams(lp);
+
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(dp(16));
+        cardBg.setColor(palette.surfaceElevated);
+        cardBg.setStroke(dp(1), palette.stroke);
+        card.setBackground(cardBg);
+
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(7), dp(12), dp(7));
+
+        TextView tvLang = new TextView(activity);
+        tvLang.setText(language.isEmpty() ? "代码块" : language.toUpperCase(Locale.US));
+        tvLang.setTextSize(11f);
+        tvLang.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvLang.setTextColor(palette.textSecondary);
+        tvLang.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(tvLang);
+
+        TextView btnCopyCode = new TextView(activity);
+        btnCopyCode.setText("复制代码");
+        btnCopyCode.setTextSize(11f);
+        btnCopyCode.setTypeface(null, Typeface.BOLD);
+        btnCopyCode.setTextColor(palette.primary);
+        btnCopyCode.setPadding(dp(10), dp(3), dp(10), dp(3));
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setCornerRadius(dp(99));
+        btnBg.setColor(palette.softPrimaryBg);
+        btnCopyCode.setBackground(btnBg);
+        btnCopyCode.setClickable(true);
+        btnCopyCode.setFocusable(true);
+        UiMotionHelper.attachSpringPress(btnCopyCode);
+        btnCopyCode.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("pilgrim_code_block", codeText));
+                Toast.makeText(activity, "已复制代码块", Toast.LENGTH_SHORT).show();
+                btnCopyCode.setText("✓ 已复制");
+                btnCopyCode.postDelayed(() -> {
+                    if (!destroyed && btnCopyCode.isAttachedToWindow()) {
+                        btnCopyCode.setText("复制代码");
+                    }
+                }, 1500L);
+            }
+        });
+        header.addView(btnCopyCode);
+        card.addView(header);
+
+        View divider = new View(activity);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        divider.setBackgroundColor(palette.stroke);
+        card.addView(divider);
+
+        HorizontalScrollView hsv = new HorizontalScrollView(activity);
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setFillViewport(true);
+        TextView tvCode = new TextView(activity);
+        tvCode.setText(codeText);
+        tvCode.setTypeface(Typeface.MONOSPACE);
+        tvCode.setTextSize(12.5f);
+        tvCode.setTextColor(palette.textPrimary);
+        tvCode.setLineSpacing(dp(3), 1f);
+        tvCode.setPadding(dp(12), dp(10), dp(12), dp(10));
+        tvCode.setTextIsSelectable(true);
+        hsv.addView(tvCode);
+        card.addView(hsv);
+        return card;
     }
 
     private void appendContextualFollowUpStrip(
@@ -1480,8 +1853,8 @@ public final class AgentAssistantController {
         btnRetry.setInsetTop(0);
         btnRetry.setInsetBottom(0);
         btnRetry.setPadding(dp(14), dp(6), dp(14), dp(6));
-        btnRetry.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
-        btnRetry.setTextColor(Color.WHITE);
+        btnRetry.setBackgroundTintList(ColorStateList.valueOf(palette.primaryButtonBg));
+        btnRetry.setTextColor(palette.primaryButtonFg);
         UiMotionHelper.attachSpringPress(btnRetry);
         btnRetry.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
@@ -1546,7 +1919,7 @@ public final class AgentAssistantController {
 
         TextView tv = new TextView(activity);
         tv.setText(text);
-        tv.setTextColor(Color.WHITE);
+        tv.setTextColor(palette.primaryButtonFg);
         tv.setTextSize(14.5f);
         tv.setLineSpacing(dp(3), 1f);
         tv.setPadding(dp(15), dp(10), dp(15), dp(10));
@@ -1554,7 +1927,7 @@ public final class AgentAssistantController {
         float r = dp(18);
         float rSmall = dp(5);
         bubbleBg.setCornerRadii(new float[]{r, r, rSmall, rSmall, r, r, r, r});
-        bubbleBg.setColor(palette.primary);
+        bubbleBg.setColor(palette.primaryButtonBg);
         tv.setBackground(bubbleBg);
         tv.setElevation(dp(1));
 
@@ -1564,7 +1937,7 @@ public final class AgentAssistantController {
     }
 
     @NonNull
-    private TextView appendAssistantBubbleShell(@NonNull String stateLabel) {
+    private AssistantBubbleViews createAssistantBubbleShell(@NonNull String stateLabel) {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
 
         // Borderless editorial container directly on the ambient sky canvas
@@ -1621,16 +1994,63 @@ public final class AgentAssistantController {
         badgeBg.setColor(palette.softPrimaryBg);
         tvBadge.setBackground(badgeBg);
         head.addView(tvBadge);
-        streamingBadgeView = tvBadge;
 
         container.addView(head);
+
+        // Unified collapsible Trace activity box (search / verification / tool steps)
+        LinearLayout traceBox = new LinearLayout(activity);
+        traceBox.setOrientation(LinearLayout.VERTICAL);
+        traceBox.setPadding(dp(12), dp(8), dp(12), dp(8));
+        GradientDrawable traceBg = new GradientDrawable();
+        traceBg.setCornerRadius(dp(16));
+        traceBg.setColor(palette.surfaceElevated);
+        traceBg.setStroke(dp(1), palette.stroke);
+        traceBox.setBackground(traceBg);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.topMargin = dp(8);
+        traceBox.setLayoutParams(tLp);
+        traceBox.setVisibility(View.GONE);
+        traceBox.setClickable(true);
+        traceBox.setFocusable(true);
+
+        TextView tvTraceHeader = new TextView(activity);
+        tvTraceHeader.setText("◎ 检索与核对中… ▾");
+        tvTraceHeader.setTag("检索与核对");
+        tvTraceHeader.setTextSize(11.5f);
+        tvTraceHeader.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvTraceHeader.setTextColor(palette.primary);
+        tvTraceHeader.setSingleLine(true);
+        tvTraceHeader.setEllipsize(TextUtils.TruncateAt.END);
+        traceBox.addView(tvTraceHeader);
+
+        LinearLayout traceStepsContainer = new LinearLayout(activity);
+        traceStepsContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsLp.topMargin = dp(4);
+        traceStepsContainer.setLayoutParams(tsLp);
+        traceStepsContainer.setVisibility(View.GONE);
+        traceBox.addView(traceStepsContainer);
+
+        traceBox.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            beginSmoothHeightTransition(traceBox);
+            boolean currentlyCollapsed = traceStepsContainer.getVisibility() != View.VISIBLE;
+            traceStepsContainer.setVisibility(currentlyCollapsed ? View.VISIBLE : View.GONE);
+            String baseLabel = tvTraceHeader.getTag() instanceof String
+                    ? (String) tvTraceHeader.getTag()
+                    : "检索与核对";
+            tvTraceHeader.setText(baseLabel + (currentlyCollapsed ? " ▴" : " ▾"));
+        });
+        container.addView(traceBox);
 
         // Smooth collapsible reasoning trace box (auto-folds to one crisp line when answer begins)
         LinearLayout reasoningBox = new LinearLayout(activity);
         reasoningBox.setOrientation(LinearLayout.VERTICAL);
         reasoningBox.setPadding(dp(12), dp(8), dp(12), dp(8));
         GradientDrawable rBg = new GradientDrawable();
-        rBg.setCornerRadius(dp(14));
+        rBg.setCornerRadius(dp(16));
         rBg.setColor(palette.surfaceElevated);
         rBg.setStroke(dp(1), palette.stroke);
         reasoningBox.setBackground(rBg);
@@ -1673,9 +2093,6 @@ public final class AgentAssistantController {
                     : ("✦ " + baseLabel + " · 点击展开 ▾"));
         });
         container.addView(reasoningBox);
-        streamingReasoningBox = reasoningBox;
-        streamingReasoningView = tvReasonBody;
-        streamingReasonHeaderView = tvReasonHeader;
 
         // Airy Markdown body directly on canvas
         TextView tvBody = new TextView(activity);
@@ -1690,6 +2107,17 @@ public final class AgentAssistantController {
         tvBody.setLineSpacing(dp(5), 1f);
         tvBody.setTextIsSelectable(true);
         container.addView(tvBody);
+
+        LinearLayout bodyBlocksContainer = new LinearLayout(activity);
+        bodyBlocksContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams bbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        bbLp.topMargin = dp(9);
+        bodyBlocksContainer.setLayoutParams(bbLp);
+        bodyBlocksContainer.setVisibility(View.GONE);
+        container.addView(bodyBlocksContainer);
 
         // Minimal editorial footer action strip (left-aligned: Copy + Regenerate)
         LinearLayout footerRow = new LinearLayout(activity);
@@ -1765,11 +2193,22 @@ public final class AgentAssistantController {
         footerRow.addView(btnRegen);
 
         container.addView(footerRow);
-        streamingFooterActionsView = footerRow;
 
         layoutFeed.addView(container);
         UiMotionHelper.springPopIn(container, 0L);
-        return tvBody;
+        return new AssistantBubbleViews(
+                container,
+                tvBadge,
+                traceBox,
+                tvTraceHeader,
+                traceStepsContainer,
+                reasoningBox,
+                tvReasonHeader,
+                tvReasonBody,
+                tvBody,
+                bodyBlocksContainer,
+                footerRow
+        );
     }
 
     @NonNull
@@ -2130,19 +2569,11 @@ public final class AgentAssistantController {
                                     ).briefSpoilerFree;
                                 }
                                 String badge = res.remembered ? "已记住同图纠正" : "已同步纠正";
-                                View prevBox = streamingReasoningBox;
-                                TextView prevReason = streamingReasoningView;
-                                TextView prevReasonHead = streamingReasonHeaderView;
-                                View prevFooter = streamingFooterActionsView;
-                                TextView tv = appendAssistantBubbleShell(badge);
-                                setAssistantBodyMarkdown(tv, body);
-                                if (streamingFooterActionsView != null && !body.trim().isEmpty()) {
-                                    streamingFooterActionsView.setVisibility(View.VISIBLE);
+                                AssistantBubbleViews views = createAssistantBubbleShell(badge);
+                                setAssistantBodyMarkdown(views, body);
+                                if (!body.trim().isEmpty()) {
+                                    views.footerActions.setVisibility(View.VISIBLE);
                                 }
-                                streamingReasoningBox = prevBox;
-                                streamingReasoningView = prevReason;
-                                streamingReasonHeaderView = prevReasonHead;
-                                streamingFooterActionsView = prevFooter;
 
                                 if (res.sceneEvidence != null) {
                                     appendSceneEvidenceToFeed(res.sceneEvidence);
@@ -2591,19 +3022,11 @@ public final class AgentAssistantController {
     }
 
     private void appendLocalAssistantBubble(@NonNull String stateLabel, @NonNull String bodyText) {
-        View prevBox = streamingReasoningBox;
-        TextView prevReason = streamingReasoningView;
-        TextView prevReasonHead = streamingReasonHeaderView;
-        View prevFooter = streamingFooterActionsView;
-        TextView tv = appendAssistantBubbleShell(stateLabel);
-        setAssistantBodyMarkdown(tv, bodyText);
-        if (streamingFooterActionsView != null && !bodyText.trim().isEmpty()) {
-            streamingFooterActionsView.setVisibility(View.VISIBLE);
+        AssistantBubbleViews views = createAssistantBubbleShell(stateLabel);
+        setAssistantBodyMarkdown(views, bodyText);
+        if (!bodyText.trim().isEmpty()) {
+            views.footerActions.setVisibility(View.VISIBLE);
         }
-        streamingReasoningBox = prevBox;
-        streamingReasoningView = prevReason;
-        streamingReasonHeaderView = prevReasonHead;
-        streamingFooterActionsView = prevFooter;
         messages.add(new TourAgentModels.AgentChatMessage(false, bodyText, null, "pilgrim_v01"));
     }
 
@@ -3174,7 +3597,7 @@ public final class AgentAssistantController {
         btnCancel.setTextColor(palette.textSecondary);
         btnCancel.setStrokeColor(ColorStateList.valueOf(palette.stroke));
         btnConfirm.setText(proposal.confirmLabel);
-        btnConfirm.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
+        AppThemeStyler.stylePrimaryFilledButton(btnConfirm, palette);
         btnOpenPlan.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
         btnOpenPlan.setTextColor(palette.primary);
 
@@ -3196,9 +3619,8 @@ public final class AgentAssistantController {
 
         if ("confirmed".equals(proposal.status)) {
             tvBadge.setText("已写入行程");
-            tvBadge.setTextColor(Color.parseColor("#0F7B58"));
-            tvBadge.setBackgroundResource(R.drawable.bg_agent_badge_done);
-            card.setStrokeColor(Color.parseColor("#18B797"));
+            styleSuccessBadgePill(tvBadge, palette);
+            card.setStrokeColor(successStrokeColor(palette));
             layoutActions.setVisibility(View.GONE);
             btnOpenPlan.setVisibility(View.VISIBLE);
         } else if ("cancelled".equals(proposal.status)) {
@@ -3531,10 +3953,10 @@ public final class AgentAssistantController {
             proposal.targetPlanTitle = result.planName;
             state.targetPlanTitle = result.planName;
         }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         tvBadge.setText("已写入行程");
-        tvBadge.setTextColor(Color.parseColor("#0F7B58"));
-        tvBadge.setBackgroundResource(R.drawable.bg_agent_badge_done);
-        card.setStrokeColor(Color.parseColor("#18B797"));
+        styleSuccessBadgePill(tvBadge, palette);
+        card.setStrokeColor(successStrokeColor(palette));
         String skipPart = result.skippedCount > 0 ? "（已跳过重复站点 " + result.skippedCount + " 处）" : "";
         tvSubtitle.setText(result.message + skipPart);
         layoutActions.setVisibility(View.GONE);
@@ -3781,14 +4203,15 @@ public final class AgentAssistantController {
     private void updateSendButtonState(boolean animate) {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         btnSend.setAlpha(1.0f);
-        btnSend.setIconTint(ColorStateList.valueOf(Color.WHITE));
         if (isRequestRunning) {
-            btnSend.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#EF4444")));
+            btnSend.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#D92D20")));
+            btnSend.setIconTint(ColorStateList.valueOf(Color.WHITE));
             btnSend.setCornerRadius(dp(10));
             btnSend.setIconResource(R.drawable.ic_stop_square);
             btnSend.setContentDescription("停止生成");
         } else {
-            btnSend.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
+            btnSend.setBackgroundTintList(ColorStateList.valueOf(palette.primaryButtonBg));
+            btnSend.setIconTint(ColorStateList.valueOf(palette.primaryButtonFg));
             btnSend.setCornerRadius(dp(18));
             btnSend.setIconResource(R.drawable.ic_send_arrow);
             btnSend.setContentDescription("发送给巡礼助手");
@@ -3812,7 +4235,7 @@ public final class AgentAssistantController {
 
     private void scrollToBottom(boolean force) {
         if (scrollMessages == null) return;
-        if (!force && !isNearBottom()) return;
+        if (!force && (userPausedAutoScroll || !isNearBottom())) return;
         scrollMessages.post(() -> {
             if (scrollMessages == null || scrollMessages.getChildCount() == 0) return;
             View child = scrollMessages.getChildAt(0);
@@ -3867,9 +4290,9 @@ public final class AgentAssistantController {
         card.setLayoutParams(lp);
         card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
         card.setCardBackgroundColor(palette.surface);
-        card.setRadius(dp(18));
+        card.setRadius(dp(20));
         card.setCardElevation(0f);
-        card.setStrokeColor(Color.parseColor("#18B797"));
+        card.setStrokeColor(successStrokeColor(palette));
         card.setStrokeWidth(dp(1));
 
         LinearLayout inner = new LinearLayout(activity);
@@ -3882,7 +4305,7 @@ public final class AgentAssistantController {
 
         TextView tvTitle = new TextView(activity);
         tvTitle.setText("✦ APP 接管 · " + action.title);
-        tvTitle.setTextColor(Color.parseColor("#0F7B58"));
+        tvTitle.setTextColor(successTextColor(palette));
         tvTitle.setTextSize(13f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -3892,8 +4315,7 @@ public final class AgentAssistantController {
         tvState.setText(action.autoExecute ? "已执行" : "已就绪");
         tvState.setTextSize(10.5f);
         tvState.setTypeface(null, Typeface.BOLD);
-        tvState.setTextColor(Color.parseColor("#0F7B58"));
-        tvState.setBackgroundResource(R.drawable.bg_agent_badge_done);
+        styleSuccessBadgePill(tvState, palette);
         tvState.setPadding(dp(8), dp(3), dp(8), dp(3));
         head.addView(tvState);
         inner.addView(head);
@@ -3940,76 +4362,107 @@ public final class AgentAssistantController {
             @NonNull AgentContextCompactor.CompactionOutcome outcome,
             boolean manualTrigger
     ) {
+        String label = "✦ 已折叠 " + outcome.foldedTurnCount + " 轮 · 省 "
+                + AgentContextCompactor.formatTokenCount(outcome.savedTokens());
+        String meta = "已" + (manualTrigger ? "手动" : "自动") + "折叠 " + outcome.foldedTurnCount + " 轮较早对话 · 保留最近 "
+                + outcome.keptTurns.size() + " 轮 · "
+                + AgentContextCompactor.formatTokenCount(outcome.tokensBefore) + " → "
+                + AgentContextCompactor.formatTokenCount(outcome.tokensAfter)
+                + (outcome.usedLlm ? "（智能提炼）" : "（本地提炼）");
+        String detail = outcome.newSummary.trim().isEmpty() ? meta : (meta + "\n\n" + outcome.newSummary.trim());
+        appendMarkerDivider(label, detail, true);
+    }
+
+    private void appendMarkerDivider(
+            @NonNull String centerLabel,
+            @Nullable String expandableDetail,
+            boolean accentStyle
+    ) {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        MaterialCardView card = new MaterialCardView(activity);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        LinearLayout wrapper = new LinearLayout(activity);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
-        lp.bottomMargin = dp(6);
-        card.setLayoutParams(lp);
-        card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
-        card.setCardBackgroundColor(palette.surfaceElevated);
-        card.setRadius(dp(18));
-        card.setCardElevation(0f);
-        card.setStrokeColor(palette.stroke);
-        card.setStrokeWidth(dp(1));
+        wLp.topMargin = dp(8);
+        wLp.bottomMargin = dp(8);
+        wrapper.setLayoutParams(wLp);
 
-        LinearLayout inner = new LinearLayout(activity);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setPadding(dp(14), dp(11), dp(14), dp(11));
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
 
-        LinearLayout head = new LinearLayout(activity);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
+        int hairlineColor = Color.argb(
+                palette.isDark ? 160 : 190,
+                Color.red(palette.stroke),
+                Color.green(palette.stroke),
+                Color.blue(palette.stroke)
+        );
+        View leftLine = new View(activity);
+        leftLine.setLayoutParams(new LinearLayout.LayoutParams(0, Math.max(1, dp(1)), 1f));
+        leftLine.setBackgroundColor(hairlineColor);
+        row.addView(leftLine);
 
-        TextView tvTitle = new TextView(activity);
-        tvTitle.setText(manualTrigger ? "✦ 已手动压缩上下文" : "✦ 已自动压缩上下文");
-        tvTitle.setTextColor(palette.primary);
-        tvTitle.setTextSize(12.5f);
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(tvTitle);
+        boolean hasDetail = expandableDetail != null && !expandableDetail.trim().isEmpty();
+        final String baseLabel = centerLabel.trim();
 
-        TextView tvSaved = new TextView(activity);
-        tvSaved.setText("节省 " + AgentContextCompactor.formatTokenCount(outcome.savedTokens()));
-        tvSaved.setTextSize(10.5f);
-        tvSaved.setTypeface(null, Typeface.BOLD);
-        tvSaved.setTextColor(palette.primary);
-        tvSaved.setBackgroundResource(R.drawable.bg_agent_badge_draft);
-        tvSaved.setPadding(dp(8), dp(2), dp(8), dp(2));
-        head.addView(tvSaved);
-        inner.addView(head);
+        TextView pill = new TextView(activity);
+        pill.setText(hasDetail ? (baseLabel + " ▾") : baseLabel);
+        pill.setTextSize(11.5f);
+        pill.setTypeface(null, accentStyle ? Typeface.BOLD : Typeface.NORMAL);
+        pill.setTextColor(accentStyle ? palette.primary : palette.textSecondary);
+        pill.setPadding(dp(11), dp(4), dp(11), dp(4));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setCornerRadius(dp(99));
+        pillBg.setColor(accentStyle ? palette.softPrimaryBg : palette.surfaceElevated);
+        pillBg.setStroke(Math.max(1, dp(1)), palette.stroke);
+        pill.setBackground(pillBg);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pLp.leftMargin = dp(10);
+        pLp.rightMargin = dp(10);
+        pill.setLayoutParams(pLp);
+        row.addView(pill);
 
-        TextView tvMeta = new TextView(activity);
-        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.topMargin = dp(4);
-        tvMeta.setLayoutParams(mlp);
-        tvMeta.setText("已折叠 " + outcome.foldedTurnCount + " 轮较早对话 · 保留最近 " + outcome.keptTurns.size()
-                + " 轮 · " + AgentContextCompactor.formatTokenCount(outcome.tokensBefore)
-                + " → " + AgentContextCompactor.formatTokenCount(outcome.tokensAfter)
-                + (outcome.usedLlm ? "（智能提炼）" : "（本地提炼）"));
-        tvMeta.setTextColor(palette.textSecondary);
-        tvMeta.setTextSize(11.5f);
-        inner.addView(tvMeta);
+        View rightLine = new View(activity);
+        rightLine.setLayoutParams(new LinearLayout.LayoutParams(0, Math.max(1, dp(1)), 1f));
+        rightLine.setBackgroundColor(hairlineColor);
+        row.addView(rightLine);
 
-        TextView tvBody = new TextView(activity);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(6);
-        tvBody.setLayoutParams(blp);
-        tvBody.setText(outcome.newSummary);
-        tvBody.setTextColor(palette.textBody);
-        tvBody.setTextSize(12f);
-        tvBody.setMaxLines(3);
-        tvBody.setEllipsize(TextUtils.TruncateAt.END);
-        inner.addView(tvBody);
+        wrapper.addView(row);
 
-        inner.setOnClickListener(v -> tvBody.setMaxLines(tvBody.getMaxLines() <= 4 ? Integer.MAX_VALUE : 3));
+        if (hasDetail) {
+            TextView tvDetail = new TextView(activity);
+            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dLp.topMargin = dp(6);
+            tvDetail.setLayoutParams(dLp);
+            tvDetail.setText(expandableDetail.trim());
+            tvDetail.setTextColor(palette.textBody);
+            tvDetail.setTextSize(12f);
+            tvDetail.setLineSpacing(dp(3), 1f);
+            tvDetail.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable detailBg = new GradientDrawable();
+            detailBg.setCornerRadius(dp(16));
+            detailBg.setColor(palette.surfaceElevated);
+            detailBg.setStroke(dp(1), palette.stroke);
+            tvDetail.setBackground(detailBg);
+            tvDetail.setVisibility(View.GONE);
+            wrapper.addView(tvDetail);
 
-        card.addView(inner);
-        layoutFeed.addView(card);
-        UiMotionHelper.springPopIn(card, 0L);
+            pill.setClickable(true);
+            pill.setFocusable(true);
+            UiMotionHelper.attachSpringPress(pill);
+            pill.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                beginSmoothHeightTransition(wrapper);
+                boolean expand = tvDetail.getVisibility() != View.VISIBLE;
+                tvDetail.setVisibility(expand ? View.VISIBLE : View.GONE);
+                pill.setText(baseLabel + (expand ? " ▴" : " ▾"));
+            });
+        }
+
+        layoutFeed.addView(wrapper);
+        UiMotionHelper.springPopIn(wrapper, 0L);
     }
 
     private void showPaConnectivitySheet() {
@@ -4040,11 +4493,9 @@ public final class AgentAssistantController {
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(dp(10), dp(4), dp(10), dp(4));
         if (appChannelOn) {
-            badge.setTextColor(Color.parseColor("#0F7B58"));
-            badge.setBackgroundResource(R.drawable.bg_agent_badge_done);
+            styleSuccessBadgePill(badge, palette);
         } else {
-            badge.setTextColor(palette.textSecondary);
-            badge.setBackgroundResource(R.drawable.bg_agent_badge_draft);
+            styleDraftBadgePill(badge, palette);
         }
         headerRow.addView(badge);
         root.addView(headerRow);
@@ -4103,8 +4554,8 @@ public final class AgentAssistantController {
         btnRecheck.setText("重新检测");
         btnRecheck.setAllCaps(false);
         btnRecheck.setCornerRadius(dp(14));
-        btnRecheck.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
-        btnRecheck.setTextColor(Color.WHITE);
+        btnRecheck.setBackgroundTintList(ColorStateList.valueOf(palette.primaryButtonBg));
+        btnRecheck.setTextColor(palette.primaryButtonFg);
         btnRecheck.setOnClickListener(v -> {
             dialog.dismiss();
             refreshLiveAppChannel(true);
@@ -4171,7 +4622,7 @@ public final class AgentAssistantController {
         TextView tvStatus = new TextView(activity);
         tvStatus.setText(status);
         tvStatus.setTextSize(12f);
-        tvStatus.setTextColor(active ? Color.parseColor("#0F7B58") : palette.textSecondary);
+        tvStatus.setTextColor(active ? successTextColor(palette) : palette.textSecondary);
         row.addView(tvStatus);
 
         container.addView(row);
@@ -4246,6 +4697,7 @@ public final class AgentAssistantController {
         compressedSummary = "";
         foldedTurnCount = 0;
         compressionCount = 0;
+        userPausedAutoScroll = false;
         clearStreamingViewRefs();
         hideActiveFollowUpStrip();
         activeStreamedContent = "";
@@ -4305,11 +4757,17 @@ public final class AgentAssistantController {
         messages.addAll(target.messages);
         activeProposals.clear();
         latestSavedProposal = null;
+        userPausedAutoScroll = false;
         clearStreamingViewRefs();
         hideActiveFollowUpStrip();
         activeStreamedContent = "";
         layoutFeed.removeAllViews();
 
+        if (!messages.isEmpty()) {
+            String shortDate = formatShortSessionDate(target.updatedAtIso);
+            String markerLabel = shortDate.isEmpty() ? "已恢复历史对话" : ("已恢复历史对话 · " + shortDate);
+            appendMarkerDivider(markerLabel, null, false);
+        }
         if (!compressedSummary.isEmpty() && foldedTurnCount > 0) {
             appendRestoredCompactedSummaryBanner(compressedSummary, foldedTurnCount);
         }
@@ -4389,62 +4847,32 @@ public final class AgentAssistantController {
     }
 
     private void appendRestoredAssistantBubble(@NonNull String stateLabel, @NonNull String bodyText) {
-        View prevBox = streamingReasoningBox;
-        TextView prevReason = streamingReasoningView;
-        TextView prevReasonHead = streamingReasonHeaderView;
-        View prevFooter = streamingFooterActionsView;
-        TextView tv = appendAssistantBubbleShell(stateLabel);
-        setAssistantBodyMarkdown(tv, bodyText);
-        if (streamingFooterActionsView != null && !bodyText.trim().isEmpty()) {
-            streamingFooterActionsView.setVisibility(View.VISIBLE);
+        AssistantBubbleViews views = createAssistantBubbleShell(stateLabel);
+        setAssistantBodyMarkdown(views, bodyText);
+        if (!bodyText.trim().isEmpty()) {
+            views.footerActions.setVisibility(View.VISIBLE);
         }
-        streamingReasoningBox = prevBox;
-        streamingReasoningView = prevReason;
-        streamingReasonHeaderView = prevReasonHead;
-        streamingFooterActionsView = prevFooter;
     }
 
     private void appendRestoredCompactedSummaryBanner(@NonNull String summaryText, int foldedTurns) {
-        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        MaterialCardView card = new MaterialCardView(activity);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(6);
-        card.setLayoutParams(lp);
-        card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
-        card.setCardBackgroundColor(palette.surfaceElevated);
-        card.setRadius(dp(18));
-        card.setCardElevation(0f);
-        card.setStrokeColor(palette.stroke);
-        card.setStrokeWidth(dp(1));
+        appendMarkerDivider("✦ 已折叠 " + foldedTurns + " 轮较早巡礼记忆", summaryText, true);
+    }
 
-        LinearLayout inner = new LinearLayout(activity);
-        inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setPadding(dp(14), dp(11), dp(14), dp(11));
-
-        TextView tvTitle = new TextView(activity);
-        tvTitle.setText("✦ 较早对话记忆摘要（已折叠 " + foldedTurns + " 轮）");
-        tvTitle.setTextColor(palette.primary);
-        tvTitle.setTextSize(12.5f);
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        inner.addView(tvTitle);
-
-        TextView tvBody = new TextView(activity);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(5);
-        tvBody.setLayoutParams(blp);
-        tvBody.setText(summaryText);
-        tvBody.setTextColor(palette.textBody);
-        tvBody.setTextSize(12f);
-        tvBody.setMaxLines(3);
-        tvBody.setEllipsize(TextUtils.TruncateAt.END);
-        inner.addView(tvBody);
-
-        inner.setOnClickListener(v -> tvBody.setMaxLines(tvBody.getMaxLines() <= 4 ? Integer.MAX_VALUE : 3));
-        card.addView(inner);
-        layoutFeed.addView(card);
+    @NonNull
+    private static String formatShortSessionDate(@Nullable String isoUtc) {
+        if (isoUtc == null || isoUtc.trim().isEmpty()) {
+            return "";
+        }
+        String raw = isoUtc.trim();
+        if (raw.length() >= 10) {
+            // yyyy-MM-dd... -> MM-dd
+            char sep1 = raw.charAt(4);
+            char sep2 = raw.charAt(7);
+            if (sep1 == '-' && sep2 == '-') {
+                return raw.substring(5, 10);
+            }
+        }
+        return "";
     }
 
     @NonNull

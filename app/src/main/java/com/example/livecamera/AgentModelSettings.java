@@ -65,6 +65,14 @@ public final class AgentModelSettings {
             0xFF9333EA, // Max: 霓虹幻紫
             0xFFC026D3  // Ultra: 星云樱紫
     };
+    public static final int[] EFFORT_ACCENT_COLORS_DARK = {
+            0xFF38BDF8, // 轻度: 星夜天蓝
+            0xFF60A5FA, // 低: 星夜电蓝
+            0xFF818CF8, // 中: 星夜靛蓝
+            0xFFA78BFA, // 高: 星夜紫罗兰
+            0xFFC084FC, // Max: 星夜霓虹紫
+            0xFFE879F9  // Ultra: 星夜樱紫
+    };
 
     private static final String KEY_ACTIVE_PROVIDER = "agent_active_provider";
     private static final String KEY_ACTIVE_MODEL_ID = "agent_active_model_id";
@@ -559,8 +567,13 @@ public final class AgentModelSettings {
     }
 
     public static int effortAccentColorForIndex(int index) {
-        int clamped = Math.max(0, Math.min(EFFORT_ACCENT_COLORS.length - 1, index));
-        return EFFORT_ACCENT_COLORS[clamped];
+        return effortAccentColorForIndex(index, false);
+    }
+
+    public static int effortAccentColorForIndex(int index, boolean isDark) {
+        int[] palette = isDark ? EFFORT_ACCENT_COLORS_DARK : EFFORT_ACCENT_COLORS;
+        int clamped = Math.max(0, Math.min(palette.length - 1, index));
+        return palette[clamped];
     }
 
     @NonNull
