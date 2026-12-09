@@ -329,7 +329,7 @@ public class MainActivity extends AppCompatActivity {
     private int currentLocationGatewayCallCount;
     private DeviceLocationSnapshot currentDeviceLocation;
     private LocationNavigationTarget currentNavigationTarget;
-    private LocationSearchClient.LocationResult animeLocationChoices;
+    private boolean animeLocationLookupPending;
     private ResultMode currentResultMode = ResultMode.NONE;
     private IdentifyMode currentIdentifyMode = IdentifyMode.AUTO;
 
@@ -2096,7 +2096,6 @@ public class MainActivity extends AppCompatActivity {
             }
             lastParsedResult = parsedResult;
             prepareAnimeRoute(parsedResult, "ANIME");
-            requestAnimeLocationChoices(parsedResult, searchGeneration);
             requestManagementRecognitionAssist(parsedResult, searchGeneration);
             showCorrectionLearningFeedback(false);
             if (hasReliableAnimeLocation(parsedResult)) {
@@ -2544,7 +2543,6 @@ public class MainActivity extends AppCompatActivity {
                 ParsedResult animeResult = copyParsedResultWithRoute(parsedResult, false);
                 lastParsedResult = animeResult;
                 prepareAnimeRoute(animeResult, "ANIME");
-                requestAnimeLocationChoices(parsedResult, searchGeneration);
                 Log.d(DEBUG_TAG, "anime initial candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
                     renderAnimeModeNoCandidate(animeResult, parsedResult.isDomestic, false);
@@ -2564,7 +2562,6 @@ public class MainActivity extends AppCompatActivity {
                 ParsedResult animeResult = copyParsedResultWithRoute(parsedResult, false);
                 lastParsedResult = animeResult;
                 prepareAnimeRoute(animeResult, "AUTO_ANIME");
-                requestAnimeLocationChoices(parsedResult, searchGeneration);
                 Log.d(DEBUG_TAG, "auto mode started, route=ANIME");
                 Log.d(DEBUG_TAG, "auto anime candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
@@ -2683,23 +2680,36 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void requestAnimeLocationChoices(ParsedResult parsedResult, int searchGeneration) {
-        if (parsedResult.isDomestic || isBlank(parsedResult.locationName) || locationSearchClient == null) return;
-        locationSearchClient.search(parsedResult.locationName, false, new LocationSearchClient.Callback() {
+    private void requestAnimeLocationChoices(String locationName, ParsedResult parsedResult, int searchGeneration) {
+        if (animeLocationLookupPending) return;
+        animeLocationLookupPending = true;
+        showToast("正在核对地图地点");
+        locationSearchClient.search(locationName, false, new LocationSearchClient.Callback() {
             @Override
             public void onSuccess(@NonNull LocationSearchClient.LocationResult locationResult) {
                 runSafelyOnUiThread(() -> {
-                    if (isStaleSearch(searchGeneration) || locationResult.getCandidates().isEmpty()) return;
-                    animeLocationChoices = locationResult;
+                    if (isStaleSearch(searchGeneration)) return;
+                    animeLocationLookupPending = false;
                     captureUsageEventId(locationSearchClient.getLastUsageEventId());
+                    List<LocationSearchClient.LocationResult> choices = locationResult.getCandidates();
+                    if (choices.isEmpty()) openMap(locationName);
+                    else showLocationCandidateBottomSheet(parsedResult, locationResult, locationName, choices);
                 });
             }
 
             @Override
-            public void onNotFound() { }
+            public void onNotFound() {
+                runSafelyOnUiThread(() -> {
+                    if (isStaleSearch(searchGeneration)) return;
+                    animeLocationLookupPending = false;
+                    openMap(locationName);
+                });
+            }
 
             @Override
-            public void onFailure(@NonNull Exception exception) { }
+            public void onFailure(@NonNull Exception exception) {
+                onNotFound();
+            }
         });
     }
 
@@ -2912,7 +2922,6 @@ public class MainActivity extends AppCompatActivity {
                                         chosen.getLatitude(),
                                         chosen.getLongitude()
                                 );
-                                animeLocationChoices = null;
                                 showToast("已确认目的地：" + chosen.getName());
                                 if (parsedResult.isDomestic) {
                                     renderDomesticTravelResult(parsedResult, true);
@@ -7563,9 +7572,9 @@ public class MainActivity extends AppCompatActivity {
         tvLocationName.setPaintFlags(tvLocationName.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
         tvLocationName.setClickable(true);
         tvLocationName.setOnClickListener(view -> {
-            LocationSearchClient.LocationResult choices = animeLocationChoices;
-            if (choices != null && lastParsedResult != null && locationName.equals(choices.getName())) {
-                showLocationCandidateBottomSheet(lastParsedResult, choices, locationName, choices.getCandidates());
+            if (locationSearchClient != null && lastParsedResult != null && !lastParsedResult.isDomestic
+                    && locationName.equals(lastParsedResult.locationName) && currentNavigationTarget == null) {
+                requestAnimeLocationChoices(locationName, lastParsedResult, activeSearchGeneration);
             } else {
                 openMap(locationName);
             }
@@ -7583,7 +7592,7 @@ public class MainActivity extends AppCompatActivity {
         pendingLocationPermissionSearchGeneration = -1;
         currentDeviceLocation = null;
         currentNavigationTarget = null;
-        animeLocationChoices = null;
+        animeLocationLookupPending = false;
     }
 
     private void applyResultModeVisualStyle(ResultMode resultMode) {

@@ -64,6 +64,7 @@ public class SettingsActivity extends AppCompatActivity {
     private View rowManagementBackend;
     private View rowAgentSettings;
     private View rowFeatureGuide;
+    private View rowMapServicePolicy;
     private boolean updatingDebugSwitch;
 
     @Override
@@ -136,6 +137,7 @@ public class SettingsActivity extends AppCompatActivity {
         rowManagementBackend.setVisibility(backendVisibility);
         rowAgentSettings = findViewById(R.id.rowAgentSettings);
         rowFeatureGuide = findViewById(R.id.rowFeatureGuide);
+        rowMapServicePolicy = findViewById(R.id.rowMapServicePolicy);
     }
 
     @Override
@@ -173,6 +175,14 @@ public class SettingsActivity extends AppCompatActivity {
                     startActivity(new Intent(this, AgentSettingsActivity.class)));
         }
         rowFeatureGuide.setOnClickListener(view -> startActivity(new Intent(this, FeatureGuideActivity.class)));
+        rowMapServicePolicy.setOnClickListener(view -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://api.xunli.work/map-service")));
+            } catch (android.content.ActivityNotFoundException exception) {
+                Toast.makeText(this, "无法打开地点服务说明", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void refreshSettingRows() {
@@ -269,6 +279,8 @@ public class SettingsActivity extends AppCompatActivity {
                 null,
                 false
         );
+        bindSettingRow(rowMapServicePolicy, R.drawable.ic_info_spark, "地点服务条款与隐私",
+                "Google Maps 地点查询和导航的数据说明", "查看", null, null, false);
         bindSettingRow(
                 rowManagementBackend,
                 R.drawable.ic_route_plan,
