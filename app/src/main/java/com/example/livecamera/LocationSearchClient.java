@@ -45,6 +45,7 @@ public class LocationSearchClient {
         private final Double latitude;
         private String coordinateType = "UNKNOWN";
         private String attribution = "";
+        private String googlePlaceId = "";
         private final List<LocationResult> candidates = new ArrayList<>();
 
         public LocationResult(
@@ -88,6 +89,7 @@ public class LocationSearchClient {
         public boolean hasNavigableCoordinates() { return hasCoordinates() && "WGS84".equals(coordinateType); }
         public String getCoordinateType() { return coordinateType; }
         public String getAttribution() { return attribution; }
+        public String getGooglePlaceId() { return googlePlaceId; }
         public List<LocationResult> getCandidates() { return new ArrayList<>(candidates); }
     }
 
@@ -144,6 +146,7 @@ public class LocationSearchClient {
                     .addQueryParameter("keyword", keyword.trim())
                     .addQueryParameter("isDomestic", String.valueOf(isDomestic))
                     .addQueryParameter("locationVersion", "2")
+                    .addQueryParameter("googlePlaceId", "1")
                     .build();
         } catch (Exception exception) {
             callback.onFailure(exception);
@@ -205,12 +208,20 @@ public class LocationSearchClient {
             for (JsonElement item : object.getAsJsonArray("candidates")) {
                 if (!item.isJsonObject()) continue;
                 JsonObject candidate = item.getAsJsonObject();
+                boolean google = "google_places".equals(getString(object, "source"))
+                        && "google_places".equals(getString(candidate, "source"));
                 LocationResult option = new LocationResult(getString(candidate, "name"),
-                        getString(candidate, "address"), getDouble(candidate, "longitude"),
-                        getDouble(candidate, "latitude"));
-                option.coordinateType = getString(candidate, "coordinate_type");
+                        getString(candidate, "address"), google ? null : getDouble(candidate, "longitude"),
+                        google ? null : getDouble(candidate, "latitude"));
+                if (google) {
+                    String id = getString(candidate, "place_id");
+                    if (!id.matches("[A-Za-z0-9_-]{1,255}")) continue;
+                    option.googlePlaceId = id;
+                } else {
+                    option.coordinateType = getString(candidate, "coordinate_type");
+                }
                 option.attribution = getString(candidate, "attribution");
-                if (option.hasNavigableCoordinates() && !isBlank(option.name)) {
+                if ((google || option.hasNavigableCoordinates()) && !isBlank(option.name)) {
                     locationResult.candidates.add(option);
                 }
                 if (locationResult.candidates.size() >= 5) break;

@@ -32,6 +32,22 @@ public class LocationSearchClientTest {
         org.junit.Assert.assertFalse(value.hasNavigableCoordinates());
     }
 
+    @Test public void googleCandidatesUsePlaceIdsWithoutExposingCoordinatesForStorage() throws Exception {
+        LocationSearchClient.LocationResult value = LocationSearchClient.parseGatewayResult(
+                "{\"success\":true,\"data\":{\"name\":\"东京国际展示场\",\"source\":\"google_places\","
+                + "\"attribution\":\"Google Maps\",\"candidates\":["
+                + "{\"name\":\"Tokyo Big Sight\",\"source\":\"google_places\","
+                + "\"place_id\":\"ChIJ_example\",\"latitude\":35,\"longitude\":139,\"coordinate_type\":\"WGS84\"},"
+                + "{\"name\":\"不完整的地点\",\"source\":\"google_places\"}]}}"
+        ).locationResult;
+        assertEquals("Google Maps", value.getAttribution());
+        assertEquals(1, value.getCandidates().size());
+        LocationSearchClient.LocationResult candidate = value.getCandidates().get(0);
+        assertEquals("ChIJ_example", candidate.getGooglePlaceId());
+        assertNull(candidate.getLatitude());
+        assertNull(candidate.getLongitude());
+    }
+
     @Test
     public void parsesSitesLocationAndUsageEvent() throws Exception {
         LocationSearchClient.GatewayLocationResult result =

@@ -329,6 +329,7 @@ public class MainActivity extends AppCompatActivity {
     private int currentLocationGatewayCallCount;
     private DeviceLocationSnapshot currentDeviceLocation;
     private LocationNavigationTarget currentNavigationTarget;
+    private LocationSearchClient.LocationResult animeLocationChoices;
     private ResultMode currentResultMode = ResultMode.NONE;
     private IdentifyMode currentIdentifyMode = IdentifyMode.AUTO;
 
@@ -2095,6 +2096,7 @@ public class MainActivity extends AppCompatActivity {
             }
             lastParsedResult = parsedResult;
             prepareAnimeRoute(parsedResult, "ANIME");
+            requestAnimeLocationChoices(parsedResult, searchGeneration);
             requestManagementRecognitionAssist(parsedResult, searchGeneration);
             showCorrectionLearningFeedback(false);
             if (hasReliableAnimeLocation(parsedResult)) {
@@ -2542,6 +2544,7 @@ public class MainActivity extends AppCompatActivity {
                 ParsedResult animeResult = copyParsedResultWithRoute(parsedResult, false);
                 lastParsedResult = animeResult;
                 prepareAnimeRoute(animeResult, "ANIME");
+                requestAnimeLocationChoices(parsedResult, searchGeneration);
                 Log.d(DEBUG_TAG, "anime initial candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
                     renderAnimeModeNoCandidate(animeResult, parsedResult.isDomestic, false);
@@ -2561,6 +2564,7 @@ public class MainActivity extends AppCompatActivity {
                 ParsedResult animeResult = copyParsedResultWithRoute(parsedResult, false);
                 lastParsedResult = animeResult;
                 prepareAnimeRoute(animeResult, "AUTO_ANIME");
+                requestAnimeLocationChoices(parsedResult, searchGeneration);
                 Log.d(DEBUG_TAG, "auto mode started, route=ANIME");
                 Log.d(DEBUG_TAG, "auto anime candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
@@ -2676,6 +2680,26 @@ public class MainActivity extends AppCompatActivity {
                 }
                 Log.w(DEBUG_TAG, "原生定位失败: " + reason);
             }
+        });
+    }
+
+    private void requestAnimeLocationChoices(ParsedResult parsedResult, int searchGeneration) {
+        if (parsedResult.isDomestic || isBlank(parsedResult.locationName) || locationSearchClient == null) return;
+        locationSearchClient.search(parsedResult.locationName, false, new LocationSearchClient.Callback() {
+            @Override
+            public void onSuccess(@NonNull LocationSearchClient.LocationResult locationResult) {
+                runSafelyOnUiThread(() -> {
+                    if (isStaleSearch(searchGeneration) || locationResult.getCandidates().isEmpty()) return;
+                    animeLocationChoices = locationResult;
+                    captureUsageEventId(locationSearchClient.getLastUsageEventId());
+                });
+            }
+
+            @Override
+            public void onNotFound() { }
+
+            @Override
+            public void onFailure(@NonNull Exception exception) { }
         });
     }
 
@@ -2815,7 +2839,7 @@ public class MainActivity extends AppCompatActivity {
 
         TextView tvSubtitle = sheetView.findViewById(R.id.tvLocationSheetSubtitle);
         if (tvSubtitle != null) {
-            tvSubtitle.setText("已识别为「" + displayName + "」，请核对下方候选坐标；若均不符可直接按名称搜索。");
+            tvSubtitle.setText("已识别为「" + displayName + "」，请核对下方地点；若均不符可直接按名称搜索。");
             tvSubtitle.setTextColor(palette.textSecondary);
         }
 
@@ -2828,7 +2852,14 @@ public class MainActivity extends AppCompatActivity {
                 tvAttribution.setVisibility(View.GONE);
             } else {
                 tvAttribution.setVisibility(View.VISIBLE);
-                tvAttribution.setText("数据来源：" + attribution);
+                if ("Google Maps".equals(attribution)) {
+                    tvAttribution.setText(attribution);
+                    tvAttribution.setTextSize(12);
+                    tvAttribution.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL));
+                    tvAttribution.setSingleLine(true);
+                } else {
+                    tvAttribution.setText("数据来源：" + attribution);
+                }
                 tvAttribution.setTextColor(palette.textSecondary);
                 android.graphics.drawable.GradientDrawable attributionBg =
                         new android.graphics.drawable.GradientDrawable();
@@ -2874,15 +2905,20 @@ public class MainActivity extends AppCompatActivity {
                     card.setOnClickListener(view -> {
                         UiMotionHelper.confirm(view);
                         if (!isStaleSearch(dialogSearchGeneration)) {
-                            currentNavigationTarget = new LocationNavigationTarget(
-                                    chosen.getName(),
-                                    chosen.getAddress(),
-                                    chosen.getLatitude(),
-                                    chosen.getLongitude()
-                            );
-                            showToast("已确认目的地：" + chosen.getName());
-                            if (parsedResult.isDomestic) {
-                                renderDomesticTravelResult(parsedResult, true);
+                            if (chosen.getGooglePlaceId().isEmpty()) {
+                                currentNavigationTarget = new LocationNavigationTarget(
+                                        chosen.getName(),
+                                        chosen.getAddress(),
+                                        chosen.getLatitude(),
+                                        chosen.getLongitude()
+                                );
+                                animeLocationChoices = null;
+                                showToast("已确认目的地：" + chosen.getName());
+                                if (parsedResult.isDomestic) {
+                                    renderDomesticTravelResult(parsedResult, true);
+                                }
+                            } else {
+                                openGooglePlaceDirections(chosen);
                             }
                         }
                         sheetDialog.dismiss();
@@ -2934,7 +2970,7 @@ public class MainActivity extends AppCompatActivity {
                 if (isStaleSearch(dialogSearchGeneration)) {
                     return;
                 }
-                showToast("将按「" + displayName + "」直接进行地图名称搜索");
+                openMap(displayName, false);
             });
         }
 
@@ -7526,7 +7562,14 @@ public class MainActivity extends AppCompatActivity {
         tvLocationName.setTextColor(getResultModePrimaryColor());
         tvLocationName.setPaintFlags(tvLocationName.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
         tvLocationName.setClickable(true);
-        tvLocationName.setOnClickListener(view -> openMap(locationName));
+        tvLocationName.setOnClickListener(view -> {
+            LocationSearchClient.LocationResult choices = animeLocationChoices;
+            if (choices != null && lastParsedResult != null && locationName.equals(choices.getName())) {
+                showLocationCandidateBottomSheet(lastParsedResult, choices, locationName, choices.getCandidates());
+            } else {
+                openMap(locationName);
+            }
+        });
     }
 
     private void clearLocationMapEntry() {
@@ -7540,6 +7583,7 @@ public class MainActivity extends AppCompatActivity {
         pendingLocationPermissionSearchGeneration = -1;
         currentDeviceLocation = null;
         currentNavigationTarget = null;
+        animeLocationChoices = null;
     }
 
     private void applyResultModeVisualStyle(ResultMode resultMode) {
@@ -8031,11 +8075,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openMap(String locationName) {
+        openMap(locationName, true);
+    }
+
+    private void openMap(String locationName, boolean useSelectedDestination) {
         if (locationName == null || locationName.trim().isEmpty()) {
             return;
         }
         try {
-            if (currentNavigationTarget != null && currentNavigationTarget.hasCoordinates()) {
+            if (useSelectedDestination && currentNavigationTarget != null && currentNavigationTarget.hasCoordinates()) {
                 openPreciseMap(locationName);
                 return;
             }
@@ -8054,6 +8102,20 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception e) {
             Log.e(DEBUG_TAG, "打开地图失败: " + locationName, e);
             showToast("打开地图失败，请稍后重试");
+        }
+    }
+
+    private void openGooglePlaceDirections(LocationSearchClient.LocationResult place) {
+        Uri uri = Uri.parse("https://www.google.com/maps/dir/").buildUpon()
+                .appendQueryParameter("api", "1")
+                .appendQueryParameter("destination", place.getName())
+                .appendQueryParameter("destination_place_id", place.getGooglePlaceId())
+                .appendQueryParameter("travelmode", "walking")
+                .build();
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, uri));
+        } catch (android.content.ActivityNotFoundException exception) {
+            showToast("无法打开 Google Maps，请稍后重试");
         }
     }
 
