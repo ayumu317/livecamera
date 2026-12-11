@@ -16,10 +16,13 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -206,10 +209,11 @@ public final class OpenCodeDirectClient {
 
                 @Override
                 public void onComplete(@NonNull String fullReasoning, @NonNull String fullContent, @NonNull String resolvedModel) {
-                    if (fullContent.trim().isEmpty()) {
+                    String clean = DsmlToolCallParser.stripOnly(fullContent).trim();
+                    if (clean.isEmpty()) {
                         callback.onFailure(new IOException("模型返回摘要为空"));
                     } else {
-                        callback.onSuccess(fullContent.trim());
+                        callback.onSuccess(clean);
                     }
                 }
 
@@ -268,7 +272,9 @@ public final class OpenCodeDirectClient {
                     if (obj.has("choices") && obj.get("choices").isJsonArray() && obj.getAsJsonArray("choices").size() > 0) {
                         JsonObject choice = obj.getAsJsonArray("choices").get(0).getAsJsonObject();
                         if (choice.has("message") && choice.get("message").isJsonObject()) {
-                            text = readRawString(choice.getAsJsonObject("message"), "content").trim();
+                            text = DsmlToolCallParser.stripOnly(
+                                    readRawString(choice.getAsJsonObject("message"), "content")
+                            ).trim();
                         }
                     }
                     if (text.isEmpty()) {
@@ -401,25 +407,62 @@ public final class OpenCodeDirectClient {
                         callback.onFailure(new IOException(extractFriendlyError(rawErr, code)));
                         return;
                     }
+                    final boolean needLeadingSeparator = accumulatedContent.length() > 0;
+                    final boolean[] separatorInserted = new boolean[]{false};
+                    ChatStreamCallback roundCallback = new ChatStreamCallback() {
+                        @Override
+                        public void onReasoningDelta(@NonNull String reasoningChunk) {
+                            callback.onReasoningDelta(reasoningChunk);
+                        }
+
+                        @Override
+                        public void onContentDelta(@NonNull String contentChunk) {
+                            if (contentChunk.isEmpty()) return;
+                            if (needLeadingSeparator && !separatorInserted[0]) {
+                                separatorInserted[0] = true;
+                                String sep = computeParagraphSeparator(accumulatedContent, contentChunk);
+                                if (!sep.isEmpty()) {
+                                    callback.onContentDelta(sep);
+                                }
+                            }
+                            callback.onContentDelta(contentChunk);
+                        }
+
+                        @Override
+                        public void onComplete(@NonNull String fullReasoning, @NonNull String fullContent, @NonNull String resolvedModel) {
+                            callback.onComplete(fullReasoning, fullContent, resolvedModel);
+                        }
+
+                        @Override
+                        public void onFailure(@NonNull Exception error) {
+                            callback.onFailure(error);
+                        }
+                    };
+
                     String ct = res.header("Content-Type", "");
                     ParsedRoundResult parsed = (ct != null && ct.toLowerCase(Locale.US).contains("text/event-stream"))
-                            ? parseOpenAiSseRound(resBody, endpoint.modelId, callback)
-                            : parseOpenAiJsonRound(resBody.string(), endpoint.modelId, callback);
+                            ? parseOpenAiSseRound(resBody, endpoint.modelId, roundCallback)
+                            : parseOpenAiJsonRound(resBody.string(), endpoint.modelId, roundCallback);
 
                     if (!parsed.reasoning.isEmpty()) {
                         if (accumulatedReasoning.length() > 0) accumulatedReasoning.append("\n");
                         accumulatedReasoning.append(parsed.reasoning);
                     }
-                    if (!parsed.content.isEmpty()) {
-                        accumulatedContent.append(parsed.content);
+                    String cleanRoundContent = parsed.content.trim();
+                    if (!cleanRoundContent.isEmpty()) {
+                        if (accumulatedContent.length() > 0) {
+                            String sep = computeParagraphSeparator(accumulatedContent, cleanRoundContent);
+                            if (!sep.isEmpty()) accumulatedContent.append(sep);
+                        }
+                        accumulatedContent.append(cleanRoundContent);
                     }
 
                     if (!parsed.toolCalls.isEmpty() && toolExecutor != null && round < MAX_TOOL_ROUNDS) {
                         JsonArray nextMessages = conversationMessages.deepCopy();
                         JsonObject assistantTurn = new JsonObject();
                         assistantTurn.addProperty("role", "assistant");
-                        if (!parsed.content.isEmpty()) {
-                            assistantTurn.addProperty("content", parsed.content);
+                        if (!cleanRoundContent.isEmpty()) {
+                            assistantTurn.addProperty("content", cleanRoundContent);
                         } else {
                             assistantTurn.add("content", com.google.gson.JsonNull.INSTANCE);
                         }
@@ -471,9 +514,12 @@ public final class OpenCodeDirectClient {
                         return;
                     }
 
+                    String finalContent = !cleanRoundContent.isEmpty()
+                            ? cleanRoundContent
+                            : accumulatedContent.toString().trim();
                     callback.onComplete(
                             accumulatedReasoning.toString().trim(),
-                            accumulatedContent.toString().trim(),
+                            finalContent,
                             parsed.resolvedModel
                     );
                 } catch (Exception e) {
@@ -566,6 +612,7 @@ public final class OpenCodeDirectClient {
                         }
                         text = sb.toString().trim();
                     }
+                    text = DsmlToolCallParser.stripOnly(text).trim();
                     if (!text.isEmpty()) callback.onContentDelta(text);
                     String model = TourAgentModels.optString(obj, "model");
                     callback.onComplete("", text, model.isEmpty() ? endpoint.modelId : model);
@@ -652,7 +699,7 @@ public final class OpenCodeDirectClient {
                         }
                     }
                     String r = reasoning.toString().trim();
-                    String c = content.toString().trim();
+                    String c = DsmlToolCallParser.stripOnly(content.toString()).trim();
                     if (!r.isEmpty()) callback.onReasoningDelta(r);
                     if (!c.isEmpty()) callback.onContentDelta(c);
                     String model = TourAgentModels.optString(obj, "model");
@@ -694,6 +741,7 @@ public final class OpenCodeDirectClient {
         );
         StringBuilder reasoning = new StringBuilder();
         StringBuilder content = new StringBuilder();
+        DsmlStreamFilter streamFilter = new DsmlStreamFilter();
         String resolvedModel = fallbackModel;
         Map<Integer, PendingToolCall> toolCallMap = new LinkedHashMap<>();
 
@@ -727,7 +775,10 @@ public final class OpenCodeDirectClient {
                 String cChunk = readRawString(delta, "content");
                 if (!cChunk.isEmpty()) {
                     content.append(cChunk);
-                    callback.onContentDelta(cChunk);
+                    String safeDelta = streamFilter.feed(cChunk);
+                    if (!safeDelta.isEmpty()) {
+                        callback.onContentDelta(safeDelta);
+                    }
                 }
 
                 if (delta.has("tool_calls") && delta.get("tool_calls").isJsonArray()) {
@@ -755,6 +806,11 @@ public final class OpenCodeDirectClient {
             } catch (Exception ignored) {
             }
         }
+        String trailingDelta = streamFilter.flush();
+        if (!trailingDelta.isEmpty()) {
+            callback.onContentDelta(trailingDelta);
+        }
+        DsmlToolCallParser.Result dsmlResult = DsmlToolCallParser.extractAndStrip(content.toString());
         List<PendingToolCall> validCalls = new ArrayList<>();
         int seq = 0;
         for (PendingToolCall tc : toolCallMap.values()) {
@@ -762,7 +818,10 @@ public final class OpenCodeDirectClient {
             if (tc.id.isEmpty()) tc.id = "call_" + (++seq);
             validCalls.add(tc);
         }
-        return new ParsedRoundResult(reasoning.toString().trim(), content.toString(), resolvedModel, validCalls);
+        if (validCalls.isEmpty() && !dsmlResult.calls.isEmpty()) {
+            appendDsmlPendingCalls(dsmlResult.calls, validCalls);
+        }
+        return new ParsedRoundResult(reasoning.toString().trim(), dsmlResult.cleanContent, resolvedModel, validCalls);
     }
 
     @NonNull
@@ -804,9 +863,630 @@ public final class OpenCodeDirectClient {
                 }
             }
         }
+        DsmlToolCallParser.Result dsmlResult = DsmlToolCallParser.extractAndStrip(content);
+        if (validCalls.isEmpty() && !dsmlResult.calls.isEmpty()) {
+            appendDsmlPendingCalls(dsmlResult.calls, validCalls);
+        }
         if (!reasoning.isEmpty()) callback.onReasoningDelta(reasoning);
-        if (!content.trim().isEmpty()) callback.onContentDelta(content);
-        return new ParsedRoundResult(reasoning, content, resolvedModel, validCalls);
+        if (!dsmlResult.cleanContent.trim().isEmpty()) callback.onContentDelta(dsmlResult.cleanContent);
+        return new ParsedRoundResult(reasoning, dsmlResult.cleanContent, resolvedModel, validCalls);
+    }
+
+    private static void appendDsmlPendingCalls(
+            @NonNull List<DsmlToolCallParser.ParsedDsmlCall> extracted,
+            @NonNull List<PendingToolCall> target
+    ) {
+        int dsmlSeq = 0;
+        for (DsmlToolCallParser.ParsedDsmlCall dc : extracted) {
+            if (dc.name.isEmpty()) continue;
+            PendingToolCall tc = new PendingToolCall();
+            tc.id = "dsml_call_" + (++dsmlSeq);
+            tc.name = dc.name;
+            tc.arguments.append(dc.argumentsJson);
+            target.add(tc);
+        }
+    }
+
+    @NonNull
+    static String computeParagraphSeparator(@NonNull CharSequence previous, @NonNull CharSequence next) {
+        if (previous.length() == 0 || next.length() == 0) return "";
+        int trailingNewlines = 0;
+        for (int i = previous.length() - 1; i >= 0; i--) {
+            char c = previous.charAt(i);
+            if (c == '\n') {
+                trailingNewlines++;
+                if (trailingNewlines >= 2) break;
+            } else if (c == '\r' || c == ' ' || c == '\t') {
+                continue;
+            } else {
+                break;
+            }
+        }
+        int leadingNewlines = 0;
+        for (int i = 0; i < next.length(); i++) {
+            char c = next.charAt(i);
+            if (c == '\n') {
+                leadingNewlines++;
+                if (leadingNewlines >= 2) break;
+            } else if (c == '\r' || c == ' ' || c == '\t') {
+                continue;
+            } else {
+                break;
+            }
+        }
+        int needed = Math.max(0, 2 - (trailingNewlines + leadingNewlines));
+        if (needed == 2) return "\n\n";
+        if (needed == 1) return "\n";
+        return "";
+    }
+
+    /**
+     * Parses and strips leaked DeepSeek DSML markup (fullwidth {@code ｜} or ASCII {@code |})
+     * and {@code <tool_call>} JSON blocks from model text content.
+     */
+    static final class DsmlToolCallParser {
+
+        private static final String BAR = "[\\uFF5C|]";
+
+        private static final Pattern BLOCK_START_PATTERN = Pattern.compile(
+                "<\\s*(/?)\\s*" + BAR + "\\s*DSML\\s*" + BAR + "\\s*([a-zA-Z_]+)\\b([^>]*)>"
+                        + "|<\\s*(/?)\\s*tool_call\\b([^>]*)>",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern CALLS_CLOSE_PATTERN = Pattern.compile(
+                "</\\s*" + BAR + "\\s*DSML\\s*" + BAR + "\\s*(?:function_)?calls\\s*>",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern INVOKE_OPEN_PATTERN = Pattern.compile(
+                "<\\s*" + BAR + "\\s*DSML\\s*" + BAR + "\\s*invoke\\b([^>]*)>",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern INVOKE_CLOSE_PATTERN = Pattern.compile(
+                "</\\s*" + BAR + "\\s*DSML\\s*" + BAR + "\\s*invoke\\s*>",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern PARAM_OPEN_PATTERN = Pattern.compile(
+                "<\\s*" + BAR + "\\s*DSML\\s*" + BAR + "\\s*parameter\\b([^>]*)>",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern PARAM_CLOSE_PATTERN = Pattern.compile(
+                "</\\s*" + BAR + "\\s*DSML\\s*" + BAR + "\\s*parameter\\s*>",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern TOOL_CALL_CLOSE_PATTERN = Pattern.compile(
+                "</\\s*tool_call\\s*>",
+                Pattern.CASE_INSENSITIVE
+        );
+        static final Pattern TRAILING_INCOMPLETE_PATTERN = Pattern.compile(
+                "<\\s*(?:/\\s*)?(?:" + BAR + "\\s*(?:D(?:S(?:M(?:L[\\s\\S]*)?)?)?)?|tool_call\\b[\\s\\S]*)$",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern ATTR_NAME_PATTERN = Pattern.compile(
+                "\\bname\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern ATTR_STRING_PATTERN = Pattern.compile(
+                "\\bstring\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')",
+                Pattern.CASE_INSENSITIVE
+        );
+        private static final Pattern JSON_NUMBER_PATTERN = Pattern.compile(
+                "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+        );
+        private static final Pattern MULTI_NEWLINE_PATTERN = Pattern.compile(
+                "\\r?\\n[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)+"
+        );
+
+        static final class ParsedDsmlCall {
+            @NonNull final String name;
+            @NonNull final String argumentsJson;
+
+            ParsedDsmlCall(@NonNull String name, @NonNull String argumentsJson) {
+                this.name = name;
+                this.argumentsJson = argumentsJson;
+            }
+        }
+
+        static final class Result {
+            @NonNull final String cleanContent;
+            @NonNull final List<ParsedDsmlCall> calls;
+
+            Result(@NonNull String cleanContent, @NonNull List<ParsedDsmlCall> calls) {
+                this.cleanContent = cleanContent;
+                this.calls = calls;
+            }
+        }
+
+        private DsmlToolCallParser() {
+        }
+
+        @NonNull
+        static String stripOnly(@Nullable String rawContent) {
+            if (rawContent == null || rawContent.isEmpty()) return "";
+            return extractAndStrip(rawContent).cleanContent;
+        }
+
+        @NonNull
+        static Result extractAndStrip(@NonNull String rawContent) {
+            if (rawContent.isEmpty() || rawContent.indexOf('<') < 0) {
+                return new Result(rawContent, Collections.emptyList());
+            }
+            StringBuilder visible = new StringBuilder(rawContent.length());
+            List<ParsedDsmlCall> calls = new ArrayList<>();
+            boolean strippedAny = false;
+            int cursor = 0;
+            Matcher m = BLOCK_START_PATTERN.matcher(rawContent);
+
+            while (cursor < rawContent.length() && m.find(cursor)) {
+                int start = m.start();
+                int end = m.end();
+                if (start > cursor) {
+                    visible.append(rawContent, cursor, start);
+                }
+                strippedAny = true;
+
+                if (m.group(2) != null) {
+                    boolean isClosing = "/".equals(m.group(1));
+                    String tagName = m.group(2).toLowerCase(Locale.US);
+                    String attrs = m.group(3) == null ? "" : m.group(3);
+                    boolean isSelfClosing = attrs.trim().endsWith("/");
+
+                    if (isClosing) {
+                        cursor = end;
+                    } else if ("calls".equals(tagName) || "function_calls".equals(tagName)) {
+                        if (isSelfClosing) {
+                            cursor = end;
+                        } else {
+                            Matcher closeMatcher = CALLS_CLOSE_PATTERN.matcher(rawContent);
+                            if (closeMatcher.find(end)) {
+                                parseInvokesInside(rawContent.substring(end, closeMatcher.start()), calls);
+                                cursor = closeMatcher.end();
+                            } else {
+                                parseInvokesInside(rawContent.substring(end), calls);
+                                cursor = rawContent.length();
+                            }
+                        }
+                    } else if ("invoke".equals(tagName)) {
+                        String toolName = extractAttribute(ATTR_NAME_PATTERN, attrs);
+                        if (isSelfClosing) {
+                            if (!toolName.isEmpty()) {
+                                calls.add(new ParsedDsmlCall(toolName, "{}"));
+                            }
+                            cursor = end;
+                        } else {
+                            Matcher closeMatcher = INVOKE_CLOSE_PATTERN.matcher(rawContent);
+                            if (closeMatcher.find(end)) {
+                                if (!toolName.isEmpty()) {
+                                    JsonObject args = parseParameters(rawContent.substring(end, closeMatcher.start()));
+                                    calls.add(new ParsedDsmlCall(toolName, args.toString()));
+                                }
+                                cursor = closeMatcher.end();
+                            } else {
+                                cursor = rawContent.length();
+                            }
+                        }
+                    } else if ("parameter".equals(tagName)) {
+                        if (isSelfClosing) {
+                            cursor = end;
+                        } else {
+                            Matcher closeMatcher = PARAM_CLOSE_PATTERN.matcher(rawContent);
+                            cursor = closeMatcher.find(end) ? closeMatcher.end() : rawContent.length();
+                        }
+                    } else {
+                        cursor = end;
+                    }
+                } else {
+                    boolean isClosing = "/".equals(m.group(4));
+                    String attrs = m.group(5) == null ? "" : m.group(5);
+                    boolean isSelfClosing = attrs.trim().endsWith("/");
+                    if (isClosing || isSelfClosing) {
+                        cursor = end;
+                    } else {
+                        Matcher closeMatcher = TOOL_CALL_CLOSE_PATTERN.matcher(rawContent);
+                        if (closeMatcher.find(end)) {
+                            parseToolCallJson(rawContent.substring(end, closeMatcher.start()), calls);
+                            cursor = closeMatcher.end();
+                        } else {
+                            cursor = rawContent.length();
+                        }
+                    }
+                }
+            }
+
+            if (cursor < rawContent.length()) {
+                String tail = rawContent.substring(cursor);
+                Matcher trailing = TRAILING_INCOMPLETE_PATTERN.matcher(tail);
+                if (trailing.find()) {
+                    visible.append(tail, 0, trailing.start());
+                    strippedAny = true;
+                } else {
+                    visible.append(tail);
+                }
+            }
+
+            if (!strippedAny) {
+                return new Result(rawContent, Collections.emptyList());
+            }
+            String cleaned = MULTI_NEWLINE_PATTERN.matcher(visible.toString()).replaceAll("\n\n").trim();
+            return new Result(cleaned, Collections.unmodifiableList(calls));
+        }
+
+        private static void parseInvokesInside(@NonNull String body, @NonNull List<ParsedDsmlCall> out) {
+            Matcher openMatcher = INVOKE_OPEN_PATTERN.matcher(body);
+            int pos = 0;
+            while (pos < body.length() && openMatcher.find(pos)) {
+                String attrs = openMatcher.group(1) == null ? "" : openMatcher.group(1);
+                String toolName = extractAttribute(ATTR_NAME_PATTERN, attrs);
+                boolean isSelfClosing = attrs.trim().endsWith("/");
+                int afterOpen = openMatcher.end();
+                if (isSelfClosing) {
+                    if (!toolName.isEmpty()) {
+                        out.add(new ParsedDsmlCall(toolName, "{}"));
+                    }
+                    pos = afterOpen;
+                    continue;
+                }
+                Matcher closeMatcher = INVOKE_CLOSE_PATTERN.matcher(body);
+                if (!closeMatcher.find(afterOpen)) {
+                    break;
+                }
+                if (!toolName.isEmpty()) {
+                    JsonObject args = parseParameters(body.substring(afterOpen, closeMatcher.start()));
+                    out.add(new ParsedDsmlCall(toolName, args.toString()));
+                }
+                pos = closeMatcher.end();
+            }
+        }
+
+        @NonNull
+        private static JsonObject parseParameters(@NonNull String invokeBody) {
+            JsonObject args = new JsonObject();
+            Matcher openMatcher = PARAM_OPEN_PATTERN.matcher(invokeBody);
+            int pos = 0;
+            while (pos < invokeBody.length() && openMatcher.find(pos)) {
+                String attrs = openMatcher.group(1) == null ? "" : openMatcher.group(1);
+                String name = extractAttribute(ATTR_NAME_PATTERN, attrs);
+                String stringAttr = extractAttribute(ATTR_STRING_PATTERN, attrs);
+                boolean isSelfClosing = attrs.trim().endsWith("/");
+                int afterOpen = openMatcher.end();
+                if (isSelfClosing) {
+                    if (!name.isEmpty()) {
+                        args.addProperty(name, "");
+                    }
+                    pos = afterOpen;
+                    continue;
+                }
+                Matcher closeMatcher = PARAM_CLOSE_PATTERN.matcher(invokeBody);
+                if (!closeMatcher.find(afterOpen)) {
+                    break;
+                }
+                if (!name.isEmpty()) {
+                    String rawValue = invokeBody.substring(afterOpen, closeMatcher.start());
+                    addDsmlParameter(args, name, rawValue, stringAttr);
+                }
+                pos = closeMatcher.end();
+            }
+            return args;
+        }
+
+        private static void addDsmlParameter(
+                @NonNull JsonObject args,
+                @NonNull String name,
+                @NonNull String rawValue,
+                @NonNull String stringAttr
+        ) {
+            if ("true".equalsIgnoreCase(stringAttr)) {
+                args.addProperty(name, rawValue);
+                return;
+            }
+            String trimmed = rawValue.trim();
+            boolean explicitNonString = "false".equalsIgnoreCase(stringAttr);
+            if (!trimmed.isEmpty()) {
+                boolean looksLikeJsonTyped =
+                        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+                                || (trimmed.startsWith("{") && trimmed.endsWith("}"))
+                                || "true".equals(trimmed)
+                                || "false".equals(trimmed)
+                                || "null".equals(trimmed)
+                                || JSON_NUMBER_PATTERN.matcher(trimmed).matches();
+                if (explicitNonString || looksLikeJsonTyped) {
+                    try {
+                        JsonElement el = JsonParser.parseString(trimmed);
+                        if (el != null && (el.isJsonArray() || el.isJsonObject() || el.isJsonNull()
+                                || (el.isJsonPrimitive() && (el.getAsJsonPrimitive().isNumber()
+                                || el.getAsJsonPrimitive().isBoolean()
+                                || (explicitNonString && trimmed.startsWith("\"") && trimmed.endsWith("\"")))))) {
+                            args.add(name, el);
+                            return;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            args.addProperty(name, rawValue);
+        }
+
+        private static void parseToolCallJson(@NonNull String rawJson, @NonNull List<ParsedDsmlCall> out) {
+            String trimmed = rawJson.trim();
+            if (trimmed.isEmpty()) return;
+            try {
+                JsonElement el = JsonParser.parseString(trimmed);
+                if (!el.isJsonObject()) return;
+                JsonObject obj = el.getAsJsonObject();
+                JsonObject target = obj;
+                if (!obj.has("name") && obj.has("function") && obj.get("function").isJsonObject()) {
+                    target = obj.getAsJsonObject("function");
+                }
+                String name = TourAgentModels.optString(target, "name");
+                if (name.isEmpty()) return;
+                JsonElement argsEl = target.has("arguments") ? target.get("arguments")
+                        : (target.has("parameters") ? target.get("parameters") : null);
+                String argsJson = "{}";
+                if (argsEl != null && !argsEl.isJsonNull()) {
+                    if (argsEl.isJsonObject()) {
+                        argsJson = argsEl.toString();
+                    } else if (argsEl.isJsonPrimitive() && argsEl.getAsJsonPrimitive().isString()) {
+                        String str = argsEl.getAsString().trim();
+                        if (!str.isEmpty()) {
+                            try {
+                                JsonElement parsedArgs = JsonParser.parseString(str);
+                                if (parsedArgs.isJsonObject()) {
+                                    argsJson = parsedArgs.toString();
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                }
+                out.add(new ParsedDsmlCall(name, argsJson));
+            } catch (Exception ignored) {
+            }
+        }
+
+        @NonNull
+        private static String extractAttribute(@NonNull Pattern pattern, @Nullable String attrs) {
+            if (attrs == null || attrs.isEmpty()) return "";
+            Matcher m = pattern.matcher(attrs);
+            if (!m.find()) return "";
+            String val = m.group(1) != null ? m.group(1) : m.group(2);
+            return val == null ? "" : val.trim();
+        }
+
+        static boolean matchesCloseTag(@NonNull String candidate, @NonNull String expectedTag) {
+            if ("tool_call".equals(expectedTag)) {
+                return TOOL_CALL_CLOSE_PATTERN.matcher(candidate).matches();
+            }
+            if ("calls".equals(expectedTag) || "function_calls".equals(expectedTag)) {
+                return CALLS_CLOSE_PATTERN.matcher(candidate).matches();
+            }
+            if ("invoke".equals(expectedTag)) {
+                return INVOKE_CLOSE_PATTERN.matcher(candidate).matches();
+            }
+            if ("parameter".equals(expectedTag)) {
+                return PARAM_CLOSE_PATTERN.matcher(candidate).matches();
+            }
+            return true;
+        }
+    }
+
+    /**
+     * Incremental streaming filter that lets normal prose flow immediately, briefly holds
+     * ambiguous {@code <} prefixes until disambiguated, and suppresses DSML / {@code <tool_call>}
+     * markup blocks from live {@link ChatStreamCallback#onContentDelta(String)} emissions.
+     */
+    static final class DsmlStreamFilter {
+        private static final int MODE_NORMAL = 0;
+        private static final int MODE_MAYBE_TAG = 1;
+        private static final int MODE_SUPPRESS_OPEN_TAG = 2;
+        private static final int MODE_SUPPRESS_BODY = 3;
+
+        private static final int CLASS_NOT_A_TAG = 0;
+        private static final int CLASS_PREFIX = 1;
+        private static final int CLASS_CONFIRMED_DSML = 2;
+        private static final int CLASS_CONFIRMED_TOOL_CALL = 3;
+
+        private int mode = MODE_NORMAL;
+        private final StringBuilder holdBuffer = new StringBuilder();
+        private final StringBuilder openTagBuffer = new StringBuilder();
+        private final StringBuilder closeTagBuffer = new StringBuilder();
+        private String expectedCloseTag = "";
+
+        @NonNull
+        String feed(@Nullable String chunk) {
+            if (chunk == null || chunk.isEmpty()) return "";
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < chunk.length(); i++) {
+                char c = chunk.charAt(i);
+                if (mode == MODE_NORMAL) {
+                    if (c == '<') {
+                        mode = MODE_MAYBE_TAG;
+                        holdBuffer.setLength(0);
+                        holdBuffer.append(c);
+                    } else {
+                        out.append(c);
+                    }
+                } else if (mode == MODE_MAYBE_TAG) {
+                    holdBuffer.append(c);
+                    evaluateHoldBuffer(out);
+                } else if (mode == MODE_SUPPRESS_OPEN_TAG) {
+                    openTagBuffer.append(c);
+                    if (c == '>') {
+                        finishSuppressedOpenTag();
+                    } else if (openTagBuffer.length() > 512) {
+                        openTagBuffer.setLength(0);
+                        expectedCloseTag = "calls";
+                        mode = MODE_SUPPRESS_BODY;
+                    }
+                } else {
+                    if (c == '<') {
+                        closeTagBuffer.setLength(0);
+                        closeTagBuffer.append(c);
+                    } else if (closeTagBuffer.length() > 0) {
+                        closeTagBuffer.append(c);
+                        if (c == '>') {
+                            if (DsmlToolCallParser.matchesCloseTag(closeTagBuffer.toString(), expectedCloseTag)) {
+                                closeTagBuffer.setLength(0);
+                                expectedCloseTag = "";
+                                mode = MODE_NORMAL;
+                            } else {
+                                closeTagBuffer.setLength(0);
+                            }
+                        } else if (closeTagBuffer.length() > 80) {
+                            closeTagBuffer.setLength(0);
+                        }
+                    }
+                }
+            }
+            return out.toString();
+        }
+
+        @NonNull
+        String flush() {
+            String out = "";
+            if (mode == MODE_MAYBE_TAG && holdBuffer.length() > 0) {
+                String pending = holdBuffer.toString();
+                if (!DsmlToolCallParser.TRAILING_INCOMPLETE_PATTERN.matcher(pending).matches()) {
+                    out = pending;
+                }
+            }
+            mode = MODE_NORMAL;
+            holdBuffer.setLength(0);
+            openTagBuffer.setLength(0);
+            closeTagBuffer.setLength(0);
+            expectedCloseTag = "";
+            return out;
+        }
+
+        private void evaluateHoldBuffer(@NonNull StringBuilder out) {
+            while (mode == MODE_MAYBE_TAG && holdBuffer.length() > 0) {
+                int cls = classifyHoldBuffer(holdBuffer);
+                if (cls == CLASS_PREFIX) {
+                    return;
+                }
+                if (cls == CLASS_CONFIRMED_DSML || cls == CLASS_CONFIRMED_TOOL_CALL) {
+                    openTagBuffer.setLength(0);
+                    openTagBuffer.append(holdBuffer);
+                    holdBuffer.setLength(0);
+                    mode = MODE_SUPPRESS_OPEN_TAG;
+                    if (openTagBuffer.length() > 0
+                            && openTagBuffer.charAt(openTagBuffer.length() - 1) == '>') {
+                        finishSuppressedOpenTag();
+                    }
+                    return;
+                }
+                out.append(holdBuffer.charAt(0));
+                int nextLt = -1;
+                for (int j = 1; j < holdBuffer.length(); j++) {
+                    if (holdBuffer.charAt(j) == '<') {
+                        nextLt = j;
+                        break;
+                    }
+                }
+                if (nextLt < 0) {
+                    if (holdBuffer.length() > 1) {
+                        out.append(holdBuffer, 1, holdBuffer.length());
+                    }
+                    holdBuffer.setLength(0);
+                    mode = MODE_NORMAL;
+                    return;
+                }
+                if (nextLt > 1) {
+                    out.append(holdBuffer, 1, nextLt);
+                }
+                holdBuffer.delete(0, nextLt);
+            }
+        }
+
+        private void finishSuppressedOpenTag() {
+            String tag = openTagBuffer.toString();
+            openTagBuffer.setLength(0);
+            Matcher m = DsmlToolCallParser.BLOCK_START_PATTERN.matcher(tag);
+            if (!m.matches()) {
+                mode = MODE_NORMAL;
+                expectedCloseTag = "";
+                return;
+            }
+            if (m.group(2) != null) {
+                boolean isClosing = "/".equals(m.group(1));
+                String tagName = m.group(2).toLowerCase(Locale.US);
+                String attrs = m.group(3) == null ? "" : m.group(3);
+                boolean isSelfClosing = attrs.trim().endsWith("/");
+                if (isClosing || isSelfClosing) {
+                    mode = MODE_NORMAL;
+                    expectedCloseTag = "";
+                } else if ("calls".equals(tagName) || "function_calls".equals(tagName)
+                        || "invoke".equals(tagName) || "parameter".equals(tagName)) {
+                    expectedCloseTag = tagName;
+                    closeTagBuffer.setLength(0);
+                    mode = MODE_SUPPRESS_BODY;
+                } else {
+                    mode = MODE_NORMAL;
+                    expectedCloseTag = "";
+                }
+            } else {
+                boolean isClosing = "/".equals(m.group(4));
+                String attrs = m.group(5) == null ? "" : m.group(5);
+                boolean isSelfClosing = attrs.trim().endsWith("/");
+                if (isClosing || isSelfClosing) {
+                    mode = MODE_NORMAL;
+                    expectedCloseTag = "";
+                } else {
+                    expectedCloseTag = "tool_call";
+                    closeTagBuffer.setLength(0);
+                    mode = MODE_SUPPRESS_BODY;
+                }
+            }
+        }
+
+        private static int classifyHoldBuffer(@NonNull CharSequence buf) {
+            int len = buf.length();
+            if (len == 0 || buf.charAt(0) != '<') return CLASS_NOT_A_TAG;
+            int i = 1;
+            while (i < len && (buf.charAt(i) == ' ' || buf.charAt(i) == '\t')) i++;
+            if (i == len) return CLASS_PREFIX;
+            if (buf.charAt(i) == '/') {
+                i++;
+                while (i < len && (buf.charAt(i) == ' ' || buf.charAt(i) == '\t')) i++;
+                if (i == len) return CLASS_PREFIX;
+            }
+            char first = buf.charAt(i);
+            if (first == '|' || first == '\uFF5C') {
+                i++;
+                while (i < len && (buf.charAt(i) == ' ' || buf.charAt(i) == '\t')) i++;
+                if (i == len) return CLASS_PREFIX;
+                final String dsml = "DSML";
+                for (int k = 0; k < dsml.length(); k++) {
+                    if (i == len) return CLASS_PREFIX;
+                    if (Character.toUpperCase(buf.charAt(i)) != dsml.charAt(k)) {
+                        return CLASS_NOT_A_TAG;
+                    }
+                    i++;
+                }
+                while (i < len && (buf.charAt(i) == ' ' || buf.charAt(i) == '\t')) i++;
+                if (i == len) return CLASS_PREFIX;
+                char secondBar = buf.charAt(i);
+                if (secondBar == '|' || secondBar == '\uFF5C') {
+                    return CLASS_CONFIRMED_DSML;
+                }
+                return CLASS_NOT_A_TAG;
+            }
+            if (first == 't' || first == 'T') {
+                final String tc = "tool_call";
+                for (int k = 0; k < tc.length(); k++) {
+                    if (i == len) return CLASS_PREFIX;
+                    if (Character.toLowerCase(buf.charAt(i)) != tc.charAt(k)) {
+                        return CLASS_NOT_A_TAG;
+                    }
+                    i++;
+                }
+                if (i == len) return CLASS_PREFIX;
+                char after = buf.charAt(i);
+                if (after == '>' || after == '/' || Character.isWhitespace(after)) {
+                    return CLASS_CONFIRMED_TOOL_CALL;
+                }
+                return CLASS_NOT_A_TAG;
+            }
+            return CLASS_NOT_A_TAG;
+        }
     }
 
     @NonNull

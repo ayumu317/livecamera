@@ -1634,6 +1634,10 @@ public final class PilgrimAssistantStore {
                 return "请先登录账号后再执行此操作";
             }
             if (ex.isNotFoundOrForbidden()) {
+                String specific = sanitizeFriendlyServerMessage(ex.serverMessage);
+                if (!specific.isEmpty()) {
+                    return specific;
+                }
                 return "目标行程或草稿不存在，或不属于当前登录账号";
             }
             if (ex.isConflict()) {
@@ -1647,6 +1651,33 @@ public final class PilgrimAssistantStore {
             if (!cleaned.isEmpty()) return cleaned;
         }
         return fallbackMessage;
+    }
+
+    @NonNull
+    private static String sanitizeFriendlyServerMessage(@Nullable String raw) {
+        String cleaned = scrubTechnicalJargon(raw);
+        if (cleaned.isEmpty()) return "";
+        String lower = cleaned.toLowerCase(Locale.US);
+        if ("not found".equals(lower)
+                || "404 not found".equals(lower)
+                || "forbidden".equals(lower)
+                || "403 forbidden".equals(lower)
+                || "route not found".equals(lower)
+                || "接口不存在".equals(cleaned)
+                || "资源不存在".equals(cleaned)
+                || "资源不存在或无权访问".equals(cleaned)
+                || "记录不存在".equals(cleaned)) {
+            return "";
+        }
+        boolean hasCjk = false;
+        for (int i = 0; i < cleaned.length(); i++) {
+            char c = cleaned.charAt(i);
+            if (c >= '\u4E00' && c <= '\u9FFF') {
+                hasCjk = true;
+                break;
+            }
+        }
+        return hasCjk ? cleaned : "";
     }
 
     @NonNull

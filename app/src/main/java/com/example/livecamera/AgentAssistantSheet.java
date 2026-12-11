@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -98,7 +99,20 @@ public final class AgentAssistantSheet {
             });
         }
 
-        dialog.setOnDismissListener(d -> controller.destroy());
+        final ViewTreeObserver.OnWindowFocusChangeListener windowFocusListener = hasFocus -> {
+            if (hasFocus && dialog.isShowing() && !activity.isFinishing() && !activity.isDestroyed()) {
+                controller.refreshModelControls();
+            }
+        };
+        root.getViewTreeObserver().addOnWindowFocusChangeListener(windowFocusListener);
+
+        dialog.setOnDismissListener(d -> {
+            ViewTreeObserver vto = root.getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.removeOnWindowFocusChangeListener(windowFocusListener);
+            }
+            controller.destroy();
+        });
         AppThemeStyler.presentBottomSheet(dialog, root);
         return dialog;
     }

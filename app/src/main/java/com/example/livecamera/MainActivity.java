@@ -1757,9 +1757,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openColorThemeSetting() {
-        String[] labels = new String[] {"默认蓝紫", "清爽青绿", "暖色旅行", "深色预览"};
-        String[] values = new String[] {THEME_DEFAULT, THEME_MINT, THEME_WARM, THEME_DARK};
-        int checked = 0;
+        String[] labels = new String[] {"跟随系统", "默认蓝紫", "清爽青绿", "暖色旅行", "夜巡深色"};
+        String[] values = new String[] {AppThemeStyler.THEME_SYSTEM, THEME_DEFAULT, THEME_MINT, THEME_WARM, THEME_DARK};
+        int checked = 1;
         for (int i = 0; i < values.length; i++) {
             if (values[i].equals(colorTheme)) {
                 checked = i;

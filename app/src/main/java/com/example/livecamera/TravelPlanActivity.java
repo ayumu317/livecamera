@@ -3,10 +3,21 @@ package com.example.livecamera;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -21,6 +32,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
@@ -58,7 +70,9 @@ public class TravelPlanActivity extends AppCompatActivity {
     private TextView tvTravelEmptyMessage;
     private MaterialButton btnTravelEmptyAction;
 
+    private LinearLayout layoutTravelPlanListHeaderRow;
     private TextView tvTravelPlanListHeader;
+    private MaterialButton btnTravelPlanCreate;
     private LinearLayout layoutTravelPlanList;
 
     private MaterialCardView cardTravelPlanDetail;
@@ -194,8 +208,18 @@ public class TravelPlanActivity extends AppCompatActivity {
         tvTravelEmptyMessage = findViewById(R.id.tvTravelEmptyMessage);
         btnTravelEmptyAction = findViewById(R.id.btnTravelEmptyAction);
 
+        layoutTravelPlanListHeaderRow = findViewById(R.id.layoutTravelPlanListHeaderRow);
         tvTravelPlanListHeader = findViewById(R.id.tvTravelPlanListHeader);
+        btnTravelPlanCreate = findViewById(R.id.btnTravelPlanCreate);
         layoutTravelPlanList = findViewById(R.id.layoutTravelPlanList);
+
+        if (btnTravelPlanCreate != null) {
+            UiMotionHelper.attachSpringPress(btnTravelPlanCreate);
+            btnTravelPlanCreate.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                showCreateTravelPlanSheet();
+            });
+        }
 
         cardTravelPlanDetail = findViewById(R.id.cardTravelPlanDetail);
         tvDetailEyebrow = findViewById(R.id.tvDetailEyebrow);
@@ -293,6 +317,9 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
         stylePrimaryActionButton(btnTravelEmptyAction, palette);
+        if (btnTravelPlanCreate != null) {
+            styleCreatePlanPillButton(btnTravelPlanCreate, palette);
+        }
         styleMetricPill(tvMetricAttractions, palette);
         styleMetricPill(tvMetricRoutes, palette);
         styleMetricPill(tvMetricHotels, palette);
@@ -392,6 +419,9 @@ public class TravelPlanActivity extends AppCompatActivity {
         updateHeaderBadge(String.format(Locale.CHINA, "已同步 %d 个", totalCount));
         cardTravelEmpty.setVisibility(View.GONE);
         cardTravelPlanStatus.setVisibility(View.VISIBLE);
+        if (layoutTravelPlanListHeaderRow != null) {
+            layoutTravelPlanListHeaderRow.setVisibility(View.VISIBLE);
+        }
         tvTravelPlanListHeader.setVisibility(View.VISIBLE);
         layoutTravelPlanList.setVisibility(View.VISIBLE);
         cardTravelPlanDetail.setVisibility(View.VISIBLE);
@@ -793,6 +823,9 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         pbTravelSync.setVisibility(View.GONE);
         cardTravelPlanStatus.setVisibility(View.GONE);
+        if (layoutTravelPlanListHeaderRow != null) {
+            layoutTravelPlanListHeaderRow.setVisibility(View.GONE);
+        }
         tvTravelPlanListHeader.setVisibility(View.GONE);
         layoutTravelPlanList.setVisibility(View.GONE);
         cardTravelPlanDetail.setVisibility(View.GONE);
@@ -822,13 +855,21 @@ public class TravelPlanActivity extends AppCompatActivity {
                 tvTravelEmptyBadge.setText("✦ 暂无行程");
                 tvTravelEmptyBadge.setBackgroundResource(R.drawable.bg_travel_badge_empty);
                 ivTravelEmptyIllustration.setImageResource(R.drawable.illustration_journey_domestic);
-                tvTravelEmptyTitle.setText("还没有待出行路线");
-                tvTravelEmptyMessage.setText("当前账号还没有待出行路线；你也可以先返回首页识图打卡，随时记录想去的地方。");
-                btnTravelEmptyAction.setText("返回首页探索地点");
-                btnTravelEmptyAction.setIconResource(R.drawable.ic_sparkles_auto);
+                tvTravelEmptyTitle.setText("还没有待出行计划");
+                if (!isBlank(currentPlaceName)) {
+                    tvTravelEmptyMessage.setText(String.format(
+                            Locale.CHINA,
+                            "先创建一个待出行计划，创建后即可把「%s」直接收入行程清单。",
+                            currentPlaceName.trim()
+                    ));
+                } else {
+                    tvTravelEmptyMessage.setText("现在就可以在 APP 内新建待出行计划，随时收录识图地点或接收巡礼助手的行程提案。");
+                }
+                btnTravelEmptyAction.setText("＋ 新建待出行计划");
+                btnTravelEmptyAction.setIconResource(R.drawable.ic_route_plan);
                 btnTravelEmptyAction.setOnClickListener(view -> {
                     UiMotionHelper.tick(view);
-                    navigateBackToHome();
+                    showCreateTravelPlanSheet();
                 });
                 break;
 
@@ -853,18 +894,671 @@ public class TravelPlanActivity extends AppCompatActivity {
         UiMotionHelper.softFadeSlideIn(cardTravelEmpty, dp(12));
     }
 
-    private void navigateBackToHome() {
-        if (isTaskRoot()) {
-            Intent intent = new Intent(this, MainActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(intent);
+    private void showCreateTravelPlanSheet() {
+        if (isFinishing() || isDestroyed()) {
+            return;
         }
-        finish();
+        if (authSession == null || !authSession.isLoggedIn()) {
+            showToast("请先登录后再新建待出行计划");
+            showLoggedOutState();
+            return;
+        }
+
+        final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        final BottomSheetDialog dialog = new BottomSheetDialog(this);
+        configureSoftInputResize(dialog);
+
+        final LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(24));
+        int sheetRadius = dp(28);
+        GradientDrawable rootBg = new GradientDrawable();
+        rootBg.setShape(GradientDrawable.RECTANGLE);
+        rootBg.setCornerRadii(new float[] {sheetRadius, sheetRadius, sheetRadius, sheetRadius, 0, 0, 0, 0});
+        rootBg.setColor(palette.surface);
+        root.setBackground(rootBg);
+
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setShape(GradientDrawable.RECTANGLE);
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(16);
+        root.addView(handle, handleLp);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText("新建待出行计划");
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        root.addView(tvTitle);
+
+        TextView tvSubtitle = new TextView(this);
+        tvSubtitle.setText("创建后即可在 APP 内直接添加识图地点或接收助手行程提案");
+        tvSubtitle.setTextColor(palette.textSecondary);
+        tvSubtitle.setTextSize(12.5f);
+        tvSubtitle.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        subLp.bottomMargin = dp(14);
+        root.addView(tvSubtitle, subLp);
+
+        LinearLayout formContainer = AppThemeStyler.createSheetScrollContainer(this, root);
+        formContainer.setPadding(0, 0, 0, dp(4));
+
+        String suggestedDestination = suggestDestinationFromExtras();
+        String suggestedPlanName = suggestPlanNameFromExtras(suggestedDestination);
+
+        // Field 1: 计划名称 *
+        formContainer.addView(createFormFieldLabel("计划名称 *", palette, 0));
+        final EditText etPlanName = createFormInput(
+                palette,
+                "例如：镰仓江之电三日巡礼",
+                suggestedPlanName,
+                60,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+                EditorInfo.IME_ACTION_NEXT,
+                false
+        );
+        LinearLayout.LayoutParams inputLp1 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp1.topMargin = dp(6);
+        formContainer.addView(etPlanName, inputLp1);
+
+        final TextView tvPlanNameError = createInlineErrorText(palette);
+        formContainer.addView(tvPlanNameError);
+
+        // Field 2: 目的地 *
+        formContainer.addView(createFormFieldLabel("目的地 *", palette, dp(14)));
+        final EditText etDestination = createFormInput(
+                palette,
+                "例如：日本镰仓 / 东京秋叶原",
+                suggestedDestination,
+                60,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+                EditorInfo.IME_ACTION_NEXT,
+                false
+        );
+        LinearLayout.LayoutParams inputLp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp2.topMargin = dp(6);
+        formContainer.addView(etDestination, inputLp2);
+
+        final TextView tvDestinationError = createInlineErrorText(palette);
+        formContainer.addView(tvDestinationError);
+
+        // Field 3: 预计天数（选填）
+        formContainer.addView(createFormFieldLabel("预计天数（选填）", palette, dp(14)));
+        final int[] quickDayOptions = {1, 2, 3, 5};
+        final TextView[] dayChips = new TextView[quickDayOptions.length];
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams chipRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipRowLp.topMargin = dp(6);
+        formContainer.addView(chipRow, chipRowLp);
+
+        final EditText etTravelDays = createFormInput(
+                palette,
+                "留空或输入其他天数（1–90）",
+                "",
+                2,
+                InputType.TYPE_CLASS_NUMBER,
+                EditorInfo.IME_ACTION_NEXT,
+                false
+        );
+        LinearLayout.LayoutParams inputLp3 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp3.topMargin = dp(8);
+        formContainer.addView(etTravelDays, inputLp3);
+
+        final TextView tvDaysError = createInlineErrorText(palette);
+        formContainer.addView(tvDaysError);
+
+        final int[] selectedQuickDay = {0};
+        final boolean[] syncingDays = {false};
+        final Runnable renderDayChips = () -> {
+            for (int i = 0; i < dayChips.length; i++) {
+                boolean selected = selectedQuickDay[0] == quickDayOptions[i];
+                styleQuickDayChip(dayChips[i], selected, palette);
+            }
+        };
+
+        for (int i = 0; i < quickDayOptions.length; i++) {
+            final int days = quickDayOptions[i];
+            TextView chip = new TextView(this);
+            chip.setText(String.format(Locale.CHINA, "%d天", days));
+            chip.setGravity(Gravity.CENTER);
+            chip.setMinHeight(dp(34));
+            chip.setTextSize(13f);
+            chip.setTypeface(null, Typeface.BOLD);
+            chip.setPadding(dp(8), dp(6), dp(8), dp(6));
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i < quickDayOptions.length - 1) {
+                chipLp.setMarginEnd(dp(8));
+            }
+            UiMotionHelper.attachSpringPress(chip);
+            chip.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                syncingDays[0] = true;
+                if (selectedQuickDay[0] == days) {
+                    selectedQuickDay[0] = 0;
+                    etTravelDays.setText("");
+                } else {
+                    selectedQuickDay[0] = days;
+                    String text = String.valueOf(days);
+                    etTravelDays.setText(text);
+                    etTravelDays.setSelection(text.length());
+                }
+                syncingDays[0] = false;
+                tvDaysError.setVisibility(View.GONE);
+                applyFormInputBackground(etTravelDays, palette, false);
+                renderDayChips.run();
+            });
+            dayChips[i] = chip;
+            chipRow.addView(chip, chipLp);
+        }
+        renderDayChips.run();
+
+        // Field 4: 行程备注（选填）
+        formContainer.addView(createFormFieldLabel("行程备注（选填）", palette, dp(14)));
+        final EditText etNote = createFormInput(
+                palette,
+                "例如：沿江之电拍日落机位、预留半天自由活动",
+                "",
+                300,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                EditorInfo.IME_ACTION_DONE,
+                true
+        );
+        LinearLayout.LayoutParams inputLp4 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inputLp4.topMargin = dp(6);
+        inputLp4.bottomMargin = dp(8);
+        formContainer.addView(etNote, inputLp4);
+
+        // Inline submit error banner (anchored above primary CTA)
+        final TextView tvSubmitError = new TextView(this);
+        tvSubmitError.setTextColor(dangerTextColor(palette));
+        tvSubmitError.setTextSize(12.5f);
+        tvSubmitError.setTypeface(null, Typeface.BOLD);
+        tvSubmitError.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable submitErrBg = new GradientDrawable();
+        submitErrBg.setShape(GradientDrawable.RECTANGLE);
+        submitErrBg.setCornerRadius(dp(12));
+        submitErrBg.setColor(dangerBgColor(palette));
+        submitErrBg.setStroke(Math.max(1, dp(1)), dangerStrokeColor(palette));
+        tvSubmitError.setBackground(submitErrBg);
+        tvSubmitError.setVisibility(View.GONE);
+        LinearLayout.LayoutParams submitErrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        submitErrLp.topMargin = dp(10);
+        root.addView(tvSubmitError, submitErrLp);
+
+        // Auto-clear inline errors when user edits inputs
+        attachErrorClearWatcher(etPlanName, tvPlanNameError, tvSubmitError, palette);
+        attachErrorClearWatcher(etDestination, tvDestinationError, tvSubmitError, palette);
+        etTravelDays.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                tvDaysError.setVisibility(View.GONE);
+                tvSubmitError.setVisibility(View.GONE);
+                applyFormInputBackground(etTravelDays, palette, false);
+                if (syncingDays[0]) {
+                    return;
+                }
+                int parsed = parsePositiveIntOrZero(s == null ? "" : s.toString());
+                int matched = 0;
+                for (int option : quickDayOptions) {
+                    if (option == parsed) {
+                        matched = option;
+                        break;
+                    }
+                }
+                selectedQuickDay[0] = matched;
+                renderDayChips.run();
+            }
+        });
+        etNote.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                tvSubmitError.setVisibility(View.GONE);
+            }
+        });
+
+        // Sole solid primary CTA
+        final MaterialButton btnSubmit = new MaterialButton(this);
+        btnSubmit.setText("创建待出行计划");
+        btnSubmit.setAllCaps(false);
+        btnSubmit.setTextSize(15f);
+        btnSubmit.setTypeface(null, Typeface.BOLD);
+        btnSubmit.setInsetTop(0);
+        btnSubmit.setInsetBottom(0);
+        btnSubmit.setMinHeight(dp(48));
+        btnSubmit.setCornerRadius(dp(16));
+        AppThemeStyler.stylePrimaryFilledButton(btnSubmit, palette);
+        UiMotionHelper.attachSpringPress(btnSubmit);
+        LinearLayout.LayoutParams submitLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        submitLp.topMargin = dp(12);
+        root.addView(btnSubmit, submitLp);
+
+        final boolean[] submitting = {false};
+        btnSubmit.setOnClickListener(view -> {
+            if (submitting[0]) {
+                return;
+            }
+            tvPlanNameError.setVisibility(View.GONE);
+            tvDestinationError.setVisibility(View.GONE);
+            tvDaysError.setVisibility(View.GONE);
+            tvSubmitError.setVisibility(View.GONE);
+            applyFormInputBackground(etPlanName, palette, false);
+            applyFormInputBackground(etDestination, palette, false);
+            applyFormInputBackground(etTravelDays, palette, false);
+
+            String planName = readTrimmed(etPlanName);
+            String destinationName = readTrimmed(etDestination);
+            String daysRaw = readTrimmed(etTravelDays);
+            String note = readTrimmed(etNote);
+
+            View firstInvalid = null;
+            if (planName.isEmpty()) {
+                tvPlanNameError.setText("请输入计划名称");
+                tvPlanNameError.setVisibility(View.VISIBLE);
+                applyFormInputBackground(etPlanName, palette, true);
+                UiMotionHelper.shakeError(etPlanName);
+                firstInvalid = etPlanName;
+            }
+            if (destinationName.isEmpty()) {
+                tvDestinationError.setText("请输入目的地");
+                tvDestinationError.setVisibility(View.VISIBLE);
+                applyFormInputBackground(etDestination, palette, true);
+                UiMotionHelper.shakeError(etDestination);
+                if (firstInvalid == null) {
+                    firstInvalid = etDestination;
+                }
+            }
+            int travelDays = 0;
+            if (!daysRaw.isEmpty()) {
+                travelDays = parsePositiveIntOrZero(daysRaw);
+                if (travelDays <= 0 || travelDays > 90) {
+                    tvDaysError.setText("预计天数请填写 1–90 的整数，或留空");
+                    tvDaysError.setVisibility(View.VISIBLE);
+                    applyFormInputBackground(etTravelDays, palette, true);
+                    UiMotionHelper.shakeError(etTravelDays);
+                    if (firstInvalid == null) {
+                        firstInvalid = etTravelDays;
+                    }
+                }
+            }
+            if (firstInvalid != null) {
+                firstInvalid.requestFocus();
+                return;
+            }
+
+            if (authSession == null || !authSession.isLoggedIn()) {
+                dialog.dismiss();
+                showLoggedOutState();
+                return;
+            }
+
+            submitting[0] = true;
+            setCreateSheetSubmitting(dialog, btnSubmit, etPlanName, etDestination, etTravelDays, etNote, dayChips, true);
+
+            TourInfoApiClient.TravelPlanCreatePayload payload = new TourInfoApiClient.TravelPlanCreatePayload()
+                    .planName(planName)
+                    .destinationName(destinationName)
+                    .travelStatus("pending");
+            if (travelDays > 0) {
+                payload.travelDays(travelDays);
+            }
+            if (!note.isEmpty()) {
+                payload.destinationSummary(note).description(note);
+            }
+
+            tourInfoApiClient.createTravelPlan(payload, authSession.getToken(), new TourInfoApiClient.ApiCallback<TourTravelPlanResult>() {
+                @Override
+                public void onSuccess(TourTravelPlanResult created) {
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        UiMotionHelper.confirm(btnSubmit);
+                        if (dialog.isShowing()) {
+                            dialog.dismiss();
+                        }
+                        String createdName = (created != null && !isBlank(created.getPlanName()))
+                                ? created.getPlanName().trim()
+                                : planName;
+                        showToast("已创建待出行计划「" + createdName + "」");
+                        if (created != null && created.getId() > 0) {
+                            selectedPlanId = created.getId();
+                        }
+                        loadTravelPlans();
+                    });
+                }
+
+                @Override
+                public void onFailure(@NonNull Exception exception) {
+                    if (handleAuthFailureIfNeeded(exception)) {
+                        runOnUiThread(() -> {
+                            if (dialog.isShowing()) {
+                                dialog.dismiss();
+                            }
+                        });
+                        return;
+                    }
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        submitting[0] = false;
+                        setCreateSheetSubmitting(dialog, btnSubmit, etPlanName, etDestination, etTravelDays, etNote, dayChips, false);
+                        tvSubmitError.setText(formatCreatePlanError(exception));
+                        tvSubmitError.setVisibility(View.VISIBLE);
+                        UiMotionHelper.shakeError(tvSubmitError);
+                    });
+                }
+            });
+        });
+
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private void setCreateSheetSubmitting(
+            @NonNull BottomSheetDialog dialog,
+            @NonNull MaterialButton btnSubmit,
+            @NonNull EditText etPlanName,
+            @NonNull EditText etDestination,
+            @NonNull EditText etTravelDays,
+            @NonNull EditText etNote,
+            @NonNull TextView[] dayChips,
+            boolean loading
+    ) {
+        dialog.setCancelable(!loading);
+        btnSubmit.setEnabled(!loading);
+        btnSubmit.setText(loading ? "正在创建待出行计划..." : "创建待出行计划");
+        etPlanName.setEnabled(!loading);
+        etDestination.setEnabled(!loading);
+        etTravelDays.setEnabled(!loading);
+        etNote.setEnabled(!loading);
+        for (TextView chip : dayChips) {
+            chip.setEnabled(!loading);
+            chip.setAlpha(loading ? 0.55f : 1f);
+        }
+    }
+
+    @NonNull
+    private TextView createFormFieldLabel(
+            @NonNull String text,
+            @NonNull AppThemeStyler.Palette palette,
+            int topMarginPx
+    ) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(palette.textPrimary);
+        label.setTextSize(13f);
+        label.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = topMarginPx;
+        label.setLayoutParams(lp);
+        return label;
+    }
+
+    @NonNull
+    private EditText createFormInput(
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull String hint,
+            @NonNull String initialValue,
+            int maxLength,
+            int inputType,
+            int imeOptions,
+            boolean multiline
+    ) {
+        EditText editText = new EditText(this);
+        editText.setHint(hint);
+        editText.setText(initialValue);
+        if (!initialValue.isEmpty()) {
+            editText.setSelection(initialValue.length());
+        }
+        editText.setTextColor(palette.textPrimary);
+        editText.setHintTextColor(palette.textSecondary);
+        editText.setTextSize(14.5f);
+        editText.setFilters(new InputFilter[] {new InputFilter.LengthFilter(maxLength)});
+        if (multiline) {
+            editText.setSingleLine(false);
+            editText.setMinLines(2);
+            editText.setMaxLines(4);
+            editText.setMinHeight(dp(76));
+            editText.setGravity(Gravity.TOP | Gravity.START);
+            editText.setPadding(dp(14), dp(12), dp(14), dp(12));
+        } else {
+            editText.setSingleLine(true);
+            editText.setMinHeight(dp(44));
+            editText.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            editText.setPadding(dp(14), dp(10), dp(14), dp(10));
+        }
+        editText.setInputType(inputType);
+        editText.setImeOptions(imeOptions);
+        applyFormInputBackground(editText, palette, false);
+        return editText;
+    }
+
+    private void applyFormInputBackground(
+            @NonNull EditText editText,
+            @NonNull AppThemeStyler.Palette palette,
+            boolean hasError
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(16));
+        bg.setColor(palette.surfaceElevated);
+        int strokeColor = hasError ? dangerStrokeColor(palette) : palette.stroke;
+        int strokeWidth = hasError ? Math.max(2, dpFloat(1.5f)) : Math.max(1, dp(1));
+        bg.setStroke(strokeWidth, strokeColor);
+        editText.setBackground(bg);
+    }
+
+    @NonNull
+    private TextView createInlineErrorText(@NonNull AppThemeStyler.Palette palette) {
+        TextView tv = new TextView(this);
+        tv.setTextColor(dangerTextColor(palette));
+        tv.setTextSize(12f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(5);
+        lp.setMarginStart(dp(4));
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private void attachErrorClearWatcher(
+            @NonNull EditText editText,
+            @NonNull TextView fieldError,
+            @NonNull TextView submitError,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        editText.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (fieldError.getVisibility() == View.VISIBLE) {
+                    fieldError.setVisibility(View.GONE);
+                    applyFormInputBackground(editText, palette, false);
+                }
+                if (submitError.getVisibility() == View.VISIBLE) {
+                    submitError.setVisibility(View.GONE);
+                }
+            }
+        });
+    }
+
+    private void styleQuickDayChip(
+            @NonNull TextView chip,
+            boolean selected,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(12));
+        if (selected) {
+            bg.setColor(palette.softPrimaryBg);
+            bg.setStroke(Math.max(2, dpFloat(1.5f)), palette.primary);
+            chip.setTextColor(softAccentTextColor(palette));
+        } else {
+            bg.setColor(palette.surfaceElevated);
+            bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+            chip.setTextColor(palette.textPrimary);
+        }
+        chip.setBackground(bg);
+    }
+
+    private void styleCreatePlanPillButton(
+            @NonNull MaterialButton button,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        int textColor = softAccentTextColor(palette);
+        button.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        button.setTextColor(textColor);
+        button.setIconTint(ColorStateList.valueOf(textColor));
+        button.setStrokeWidth(Math.max(1, dp(1)));
+        button.setStrokeColor(ColorStateList.valueOf(withAlpha(palette.primary, palette.isDark ? 96 : 64)));
+        button.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 42)));
+    }
+
+    private int softAccentTextColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#A5B4FF") : palette.primaryButtonBg;
+    }
+
+    private int dangerTextColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#FCA5A5") : Color.parseColor("#C62828");
+    }
+
+    private int dangerBgColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#331B1E") : Color.parseColor("#FFF1F0");
+    }
+
+    private int dangerStrokeColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#F87171") : Color.parseColor("#D92D20");
+    }
+
+    private void configureSoftInputResize(@NonNull BottomSheetDialog dialog) {
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+    }
+
+    @NonNull
+    private String suggestDestinationFromExtras() {
+        String address = trimOrEmpty(currentPlaceAddress);
+        if (!address.isEmpty()) {
+            String[] parts = address.split("[,，·/|]+");
+            for (String raw : parts) {
+                String segment = raw == null ? "" : raw.trim();
+                if (segment.length() >= 2 && segment.length() <= 24) {
+                    return segment;
+                }
+            }
+            return address.length() <= 24 ? address : address.substring(0, 24).trim();
+        }
+        String place = trimOrEmpty(currentPlaceName);
+        return place.length() <= 24 ? place : place.substring(0, 24).trim();
+    }
+
+    @NonNull
+    private String suggestPlanNameFromExtras(@NonNull String suggestedDestination) {
+        String place = trimOrEmpty(currentPlaceName);
+        if (!place.isEmpty()) {
+            String base = place.length() > 16 ? place.substring(0, 16).trim() : place;
+            return base + " 巡礼计划";
+        }
+        if (!suggestedDestination.isEmpty()) {
+            String base = suggestedDestination.length() > 16
+                    ? suggestedDestination.substring(0, 16).trim()
+                    : suggestedDestination;
+            return base + " 巡礼计划";
+        }
+        return "";
+    }
+
+    @NonNull
+    private String formatCreatePlanError(@NonNull Exception exception) {
+        String message = exception.getMessage();
+        if (isBlank(message)) {
+            return "创建失败，请检查网络后重试";
+        }
+        String trimmed = message.trim();
+        if (trimmed.contains("安全网关")) {
+            return trimmed;
+        }
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.contains("timeout")
+                || lower.contains("unable to resolve")
+                || lower.contains("failed to connect")
+                || lower.contains("network")
+                || trimmed.startsWith("HTTP 5")) {
+            return "网络连接不稳定，请稍后重试";
+        }
+        if (trimmed.startsWith("HTTP ")) {
+            return "创建计划失败（" + trimmed + "），请稍后重试";
+        }
+        return trimmed;
+    }
+
+    @NonNull
+    private String readTrimmed(@NonNull EditText editText) {
+        return editText.getText() == null ? "" : editText.getText().toString().trim();
+    }
+
+    private int parsePositiveIntOrZero(@Nullable String raw) {
+        if (isBlank(raw)) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
     }
 
     private boolean handleAuthFailureIfNeeded(@NonNull Exception exception) {
         String message = exception.getMessage();
-        if (message != null && (message.contains("401") || message.contains("403"))) {
+        if (message != null && (message.contains("401")
+                || message.contains("403")
+                || message.contains("未登录")
+                || message.contains("登录已过期")
+                || message.contains("认证失败"))) {
             authSession.clear();
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {

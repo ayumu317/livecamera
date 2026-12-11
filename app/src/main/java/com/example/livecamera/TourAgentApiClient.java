@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -45,6 +46,8 @@ public class TourAgentApiClient {
 
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
     private static final String APP_USER_AGENT = "LiveCamera-LBS-Android/" + BuildConfig.VERSION_NAME;
+    private static final Pattern PLAN_TITLE_RENAME_HINT_PATTERN =
+            Pattern.compile("\\s*[（(]\\s*(?:建议|可)?(?:更名|改名|重命名)[^）)]*[）)]");
 
     private final OkHttpClient httpClient;
     private final OpenCodeDirectClient directClient;
@@ -1047,8 +1050,9 @@ public class TourAgentApiClient {
         sb.append("2. 你已经打通 APP 信息通道，下方附有实时状态快照；当用户询问自己的手帐记录、待出行计划、当前设置、某部动漫的巡礼机位，或要求你打开某页面、切换主题/识别模式、打开相机/相册、记录手帐笔记时，请优先调用对应工具读取真实数据或执行接管，不要说「我无法查看 APP 信息」。\n");
         sb.append("3. 涉及向云端「待出行计划」新增站点时，必须调用 propose_add_spots_to_plan 生成「行程更新提案」卡片，明确提醒用户点击确认后才会写入行程，绝不可宣称已自动写入。\n");
         sb.append("4. 当附带首页拍照识图结果与候选作品列表时，请直接围绕已携带的地点、候选作品与证据分级作答：严格区分「已核实取景来源」「官方联名/巡礼关联」与「AI 推测待核实」，切勿把推测当作实证，也不要编造未核实的具体集数或时间戳。\n");
+        sb.append("5. 排版面向手机竖屏阅读：优先使用简短小标题搭配要点或编号列表，段落简洁清晰；仅在确需横向对比时使用精简表格（最多 3 列）；严禁在回复正文中输出任何原始工具调用标签或 XML/DSML 片段。\n");
         if (!allowAppTakeover) {
-            sb.append("5. 当前用户已在助手设置中关闭了主动接管权限，请仅提供文字建议，不要调用页面跳转或修改偏好工具。\n");
+            sb.append("6. 当前用户已在助手设置中关闭了主动接管权限，请仅提供文字建议，不要调用页面跳转或修改偏好工具。\n");
         }
         if (liveTelemetry != null) {
             sb.append("\n").append(liveTelemetry.buildPromptSummary(ctx));
@@ -1383,24 +1387,7 @@ public class TourAgentApiClient {
                         List<AppAgentBridge.TravelPlanSummary> plans = AppAgentBridge.fetchCloudTravelPlansBlocking(
                                 appContext, authCredential, planId == null ? 0 : planId
                         );
-                        JsonObject out = new JsonObject();
-                        out.addProperty("ok", true);
-                        out.addProperty("count", plans.size());
-                        JsonArray arr = new JsonArray();
-                        for (AppAgentBridge.TravelPlanSummary p : plans) {
-                            JsonObject po = new JsonObject();
-                            po.addProperty("id", p.id);
-                            po.addProperty("name", p.name);
-                            if (!p.destination.isEmpty()) po.addProperty("destination", p.destination);
-                            if (!p.dates.isEmpty()) po.addProperty("dates", p.dates);
-                            if (!p.status.isEmpty()) po.addProperty("status", p.status);
-                            JsonArray stopsArr = new JsonArray();
-                            for (TourAgentModels.AgentStopItem s : p.stops) stopsArr.add(s.toJsonObject());
-                            po.add("stops", stopsArr);
-                            arr.add(po);
-                        }
-                        out.add("plans", arr);
-                        return gson.toJson(out);
+                        return gson.toJson(buildListTravelPlansToolOutput(plans));
                     }
                     case "search_anime_spots": {
                         String animeName = TourAgentModels.optString(args, "anime_name");
@@ -1440,9 +1427,11 @@ public class TourAgentApiClient {
                         stages.add(stage);
                         callback.onStage(stage);
                         Integer planIdObj = TourAgentModels.optInt(args, "plan_id");
-                        int planId = planIdObj == null ? ctx.travelPlanId : Math.max(0, planIdObj);
-                        String planTitle = TourAgentModels.optString(args, "plan_title");
-                        if (planTitle.isEmpty()) planTitle = ctx.travelPlanTitle.isEmpty() ? "巡礼行程" : ctx.travelPlanTitle;
+                        int planId = resolveProposalPlanId(planIdObj, ctx.travelPlanId);
+                        String planTitle = sanitizeProposalPlanTitle(
+                                TourAgentModels.optString(args, "plan_title"),
+                                ctx.travelPlanTitle
+                        );
                         List<TourAgentModels.AgentStopItem> items = new ArrayList<>();
                         if (args.has("spots") && args.get("spots").isJsonArray()) {
                             for (JsonElement el : args.getAsJsonArray("spots")) {
@@ -1455,29 +1444,13 @@ public class TourAgentApiClient {
                         if (items.isEmpty()) {
                             return "{\"ok\":false,\"error\":\"spots_empty\"}";
                         }
-                        String hash = TourAgentModels.computeProposalHash(planId, items);
                         boolean needsLogin = authCredential == null || authCredential.trim().isEmpty();
-                        cards.add(new TourAgentModels.AgentCard(
-                                "action_proposal",
-                                "tool_prop_" + System.currentTimeMillis(),
-                                "prop_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
-                                hash,
-                                "travel_plan_add_stops",
-                                "行程更新提案",
-                                planId > 0
-                                        ? "将向「" + planTitle + "」新增 " + items.size() + " 处机位，确认后才会写入行程"
-                                        : "已整理 " + items.size() + " 处机位，确认时可选择目标待出行计划",
-                                "pending_confirmation",
-                                planId,
-                                planTitle,
-                                needsLogin,
-                                planId > 0 ? "确认加入行程" : "选择行程并加入",
-                                "暂不写入",
-                                null, null, items, "", ""
-                        ));
+                        cards.add(buildProposalActionCard(planId, planTitle, items, needsLogin));
                         JsonObject out = new JsonObject();
                         out.addProperty("ok", true);
                         out.addProperty("status", "pending_user_confirmation");
+                        out.addProperty("target_plan_id", planId);
+                        out.addProperty("plan_title", planTitle);
                         out.addProperty("proposed_count", items.size());
                         return gson.toJson(out);
                     }
@@ -1559,6 +1532,99 @@ public class TourAgentApiClient {
                 return gson.toJson(err);
             }
         };
+    }
+
+    static boolean isTravelPlanWritableStatus(@Nullable String status) {
+        return status != null && "pending".equalsIgnoreCase(status.trim());
+    }
+
+    @NonNull
+    static JsonObject buildListTravelPlansToolOutput(@NonNull List<AppAgentBridge.TravelPlanSummary> plans) {
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", true);
+        out.addProperty("count", plans.size());
+        int writableCount = 0;
+        JsonArray arr = new JsonArray();
+        for (AppAgentBridge.TravelPlanSummary p : plans) {
+            JsonObject po = new JsonObject();
+            po.addProperty("id", p.id);
+            po.addProperty("name", p.name);
+            if (!p.destination.isEmpty()) po.addProperty("destination", p.destination);
+            if (!p.dates.isEmpty()) po.addProperty("dates", p.dates);
+            String normalizedStatus = p.status.trim();
+            boolean writable = isTravelPlanWritableStatus(normalizedStatus);
+            if (writable) writableCount++;
+            if (!normalizedStatus.isEmpty()) {
+                po.addProperty("status", normalizedStatus);
+                po.addProperty("travel_status", normalizedStatus);
+            }
+            po.addProperty("writable", writable);
+            JsonArray stopsArr = new JsonArray();
+            for (TourAgentModels.AgentStopItem s : p.stops) stopsArr.add(s.toJsonObject());
+            po.add("stops", stopsArr);
+            arr.add(po);
+        }
+        out.addProperty("writable_count", writableCount);
+        out.addProperty(
+                "hint",
+                writableCount > 0
+                        ? "仅 writable=true（travel_status=pending）的待出行计划可直接写入；若需新建计划，调用 propose_add_spots_to_plan 时请传 plan_id=0"
+                        : "当前没有可直接写入的 pending 待出行计划，调用 propose_add_spots_to_plan 时请传 plan_id=0 引导用户新建待出行计划"
+        );
+        out.add("plans", arr);
+        return out;
+    }
+
+    static int resolveProposalPlanId(@Nullable Integer requestedPlanId, int contextPlanId) {
+        int candidate = requestedPlanId != null ? requestedPlanId : contextPlanId;
+        if (candidate <= 0) return 0;
+        if (contextPlanId > 0 && candidate == contextPlanId) return contextPlanId;
+        return candidate;
+    }
+
+    @NonNull
+    static String sanitizeProposalPlanTitle(@Nullable String rawTitle, @Nullable String fallbackTitle) {
+        String cleaned = stripRenameHint(rawTitle);
+        if (!cleaned.isEmpty()) return cleaned;
+        String fallback = stripRenameHint(fallbackTitle);
+        return fallback.isEmpty() ? "巡礼行程" : fallback;
+    }
+
+    @NonNull
+    private static String stripRenameHint(@Nullable String title) {
+        String safe = TourAgentModels.safeText(title);
+        if (safe.isEmpty()) return "";
+        return PLAN_TITLE_RENAME_HINT_PATTERN.matcher(safe).replaceAll("").trim();
+    }
+
+    @NonNull
+    static TourAgentModels.AgentCard buildProposalActionCard(
+            int planId,
+            @NonNull String planTitle,
+            @NonNull List<TourAgentModels.AgentStopItem> items,
+            boolean needsLogin
+    ) {
+        int safePlanId = Math.max(0, planId);
+        String cleanTitle = sanitizeProposalPlanTitle(planTitle, null);
+        String hash = TourAgentModels.computeProposalHash(safePlanId, items);
+        return new TourAgentModels.AgentCard(
+                "action_proposal",
+                "tool_prop_" + System.currentTimeMillis(),
+                "prop_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12),
+                hash,
+                "travel_plan_add_stops",
+                "行程更新提案",
+                safePlanId > 0
+                        ? "将向「" + cleanTitle + "」新增 " + items.size() + " 处机位，确认后才会写入行程"
+                        : "已整理 " + items.size() + " 处机位，确认时可选择或新建待出行计划",
+                "pending_confirmation",
+                safePlanId,
+                cleanTitle,
+                needsLogin,
+                safePlanId > 0 ? "确认加入行程" : "选择或新建待出行计划",
+                "暂不写入",
+                null, null, items, "", ""
+        );
     }
 
     @NonNull

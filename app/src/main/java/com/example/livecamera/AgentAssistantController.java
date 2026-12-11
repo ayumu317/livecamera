@@ -30,6 +30,8 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.TableLayout;
+import android.widget.TableRow;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -1591,7 +1593,7 @@ public final class AgentAssistantController {
         bubble.tvBody.setTag(rawText);
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
         float density = activity.getResources().getDisplayMetrics().density;
-        if (!rawText.contains("```")) {
+        if (!AgentMarkdownRenderer.containsStructuredBlocks(rawText)) {
             bubble.bodyBlocksContainer.setVisibility(View.GONE);
             bubble.bodyBlocksContainer.removeAllViews();
             bubble.tvBody.setVisibility(View.VISIBLE);
@@ -1606,6 +1608,8 @@ public final class AgentAssistantController {
             AgentMarkdownRenderer.MarkdownSegment seg = segments.get(i);
             if (seg.kind == AgentMarkdownRenderer.MarkdownSegment.KIND_CODE_BLOCK) {
                 bubble.bodyBlocksContainer.addView(buildCodeBlockCardView(seg.language, seg.content, palette));
+            } else if (seg.kind == AgentMarkdownRenderer.MarkdownSegment.KIND_TABLE && seg.table != null) {
+                bubble.bodyBlocksContainer.addView(buildMarkdownTableCardView(seg.table, palette));
             } else {
                 TextView tvPart = new TextView(activity);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1620,6 +1624,269 @@ public final class AgentAssistantController {
                 bubble.bodyBlocksContainer.addView(tvPart);
             }
         }
+    }
+
+    @NonNull
+    private View buildMarkdownTableCardView(
+            @NonNull AgentMarkdownRenderer.TableData table,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        MaterialCardView card = new MaterialCardView(activity);
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.topMargin = dp(8);
+        cardLp.bottomMargin = dp(8);
+        card.setLayoutParams(cardLp);
+        card.setRadius(dp(16));
+        card.setCardElevation(0f);
+        card.setCardBackgroundColor(palette.surfaceElevated);
+        card.setStrokeWidth(Math.max(1, dp(1)));
+        card.setStrokeColor(palette.stroke);
+        card.setPreventCornerOverlap(true);
+        card.setUseCompatPadding(false);
+
+        HorizontalScrollView hsv = new HorizontalScrollView(activity);
+        hsv.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        hsv.setHorizontalScrollBarEnabled(false);
+        hsv.setHorizontalFadingEdgeEnabled(true);
+        hsv.setFadingEdgeLength(dp(14));
+        hsv.setFillViewport(true);
+
+        TableLayout tableLayout = new TableLayout(activity);
+        tableLayout.setLayoutParams(new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        int colCount = table.headers.size();
+        int[] maxCellLens = new int[colCount];
+        for (int c = 0; c < colCount; c++) {
+            maxCellLens[c] = plainCellLength(table.headers.get(c));
+        }
+        for (List<String> row : table.rows) {
+            for (int c = 0; c < colCount && c < row.size(); c++) {
+                int len = plainCellLength(row.get(c));
+                if (len > maxCellLens[c]) {
+                    maxCellLens[c] = len;
+                }
+            }
+        }
+
+        boolean hasWideColumn = false;
+        for (int c = 0; c < colCount; c++) {
+            if (maxCellLens[c] > 4) {
+                hasWideColumn = true;
+                break;
+            }
+        }
+
+        int screenWidthPx = activity.getResources().getDisplayMetrics().widthPixels;
+        int feedWidthPx = layoutFeed.getWidth();
+        int viewportBudgetPx = feedWidthPx > dp(120)
+                ? Math.max(dp(240), feedWidthPx - dp(10))
+                : Math.max(dp(240), screenWidthPx - dp(44));
+        int[] colMaxWidths = new int[colCount];
+        boolean[] isCompactCol = new boolean[colCount];
+        int compactBudgetPx = 0;
+        int wideCount = 0;
+        boolean stretchedAny = false;
+        for (int c = 0; c < colCount; c++) {
+            boolean isCompact = maxCellLens[c] <= 4 && hasWideColumn && colCount >= 2;
+            isCompactCol[c] = isCompact;
+            if (!isCompact) {
+                tableLayout.setColumnStretchable(c, true);
+                stretchedAny = true;
+                wideCount++;
+            } else {
+                int compactMaxPx = maxCellLens[c] <= 2 ? dp(42) : dp(74);
+                colMaxWidths[c] = compactMaxPx;
+                compactBudgetPx += compactMaxPx;
+            }
+        }
+        if (colCount == 1) {
+            colMaxWidths[0] = viewportBudgetPx;
+        } else if (colCount <= 3) {
+            int targetCount = wideCount > 0 ? wideCount : colCount;
+            int[] targetCols = new int[targetCount];
+            int idx = 0;
+            for (int c = 0; c < colCount; c++) {
+                if (wideCount == 0 || !isCompactCol[c]) {
+                    targetCols[idx++] = c;
+                }
+            }
+            int remainingBudgetPx = wideCount > 0
+                    ? Math.max(0, viewportBudgetPx - compactBudgetPx)
+                    : viewportBudgetPx;
+            int minWideColPx = targetCount >= 3 ? dp(92) : dp(104);
+            allocateProportionalColumnWidths(
+                    colMaxWidths,
+                    maxCellLens,
+                    targetCols,
+                    remainingBudgetPx,
+                    minWideColPx
+            );
+        } else {
+            for (int c = 0; c < colCount; c++) {
+                if (!isCompactCol[c]) {
+                    colMaxWidths[c] = dp(156);
+                }
+            }
+        }
+        if (!stretchedAny && colCount > 0) {
+            tableLayout.setStretchAllColumns(true);
+        }
+
+        int padH = dp(10);
+        int padV = dp(8);
+        int dividerHeight = Math.max(1, dp(1));
+        int headerDividerColor = palette.stroke;
+        int rowDividerColor = Color.argb(
+                palette.isDark ? 165 : 190,
+                Color.red(palette.stroke),
+                Color.green(palette.stroke),
+                Color.blue(palette.stroke)
+        );
+
+        TableRow headerRow = new TableRow(activity);
+        headerRow.setBackgroundColor(palette.softPrimaryBg);
+        for (int c = 0; c < colCount; c++) {
+            int alignment = c < table.alignments.size()
+                    ? table.alignments.get(c)
+                    : AgentMarkdownRenderer.TableData.ALIGN_LEFT;
+            TextView tvHeader = new TextView(activity);
+            tvHeader.setLayoutParams(new TableRow.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            tvHeader.setText(AgentMarkdownRenderer.renderInline(table.headers.get(c), palette));
+            tvHeader.setTextSize(12.5f);
+            tvHeader.setTypeface(null, Typeface.BOLD);
+            tvHeader.setTextColor(palette.textPrimary);
+            tvHeader.setLineSpacing(dp(2), 1f);
+            tvHeader.setPadding(padH, padV, padH, padV);
+            tvHeader.setSingleLine(false);
+            tvHeader.setMaxWidth(colMaxWidths[c]);
+            tvHeader.setGravity(tableAlignmentToGravity(alignment) | Gravity.CENTER_VERTICAL);
+            tvHeader.setTextIsSelectable(true);
+            headerRow.addView(tvHeader);
+        }
+        tableLayout.addView(headerRow);
+
+        View headerDivider = new View(activity);
+        headerDivider.setLayoutParams(new TableLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dividerHeight));
+        headerDivider.setBackgroundColor(headerDividerColor);
+        tableLayout.addView(headerDivider);
+
+        for (int r = 0; r < table.rows.size(); r++) {
+            if (r > 0) {
+                View rowDivider = new View(activity);
+                rowDivider.setLayoutParams(new TableLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dividerHeight));
+                rowDivider.setBackgroundColor(rowDividerColor);
+                tableLayout.addView(rowDivider);
+            }
+            List<String> rowCells = table.rows.get(r);
+            TableRow bodyRow = new TableRow(activity);
+            bodyRow.setBackgroundColor(r % 2 == 0 ? palette.surface : palette.surfaceElevated);
+            for (int c = 0; c < colCount; c++) {
+                String cellText = c < rowCells.size() ? rowCells.get(c) : "";
+                int alignment = c < table.alignments.size()
+                        ? table.alignments.get(c)
+                        : AgentMarkdownRenderer.TableData.ALIGN_LEFT;
+                TextView tvCell = new TextView(activity);
+                tvCell.setLayoutParams(new TableRow.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                tvCell.setText(AgentMarkdownRenderer.renderInline(cellText, palette));
+                tvCell.setTextSize(13f);
+                tvCell.setTextColor(palette.textBody);
+                tvCell.setLineSpacing(dp(3), 1f);
+                tvCell.setPadding(padH, padV, padH, padV);
+                tvCell.setSingleLine(false);
+                tvCell.setMaxWidth(colMaxWidths[c]);
+                tvCell.setGravity(tableAlignmentToGravity(alignment) | Gravity.TOP);
+                tvCell.setTextIsSelectable(true);
+                bodyRow.addView(tvCell);
+            }
+            tableLayout.addView(bodyRow);
+        }
+
+        hsv.addView(tableLayout);
+        card.addView(hsv);
+        return card;
+    }
+
+    private static void allocateProportionalColumnWidths(
+            @NonNull int[] colMaxWidths,
+            @NonNull int[] maxCellLens,
+            @NonNull int[] targetCols,
+            int totalBudgetPx,
+            int minColPx
+    ) {
+        int count = targetCols.length;
+        if (count == 0) {
+            return;
+        }
+        if (totalBudgetPx <= minColPx * count) {
+            for (int col : targetCols) {
+                colMaxWidths[col] = minColPx;
+            }
+            return;
+        }
+        int[] weights = new int[count];
+        int weightSum = 0;
+        for (int i = 0; i < count; i++) {
+            int w = Math.max(4, Math.min(28, maxCellLens[targetCols[i]]));
+            weights[i] = w;
+            weightSum += w;
+        }
+        int[] alloc = new int[count];
+        int allocSum = 0;
+        for (int i = 0; i < count; i++) {
+            int width = Math.max(minColPx, (int) (((long) totalBudgetPx * weights[i]) / weightSum));
+            alloc[i] = width;
+            allocSum += width;
+        }
+        while (allocSum > totalBudgetPx) {
+            int widestIdx = -1;
+            int widestSlack = 0;
+            for (int i = 0; i < count; i++) {
+                int slack = alloc[i] - minColPx;
+                if (slack > widestSlack) {
+                    widestSlack = slack;
+                    widestIdx = i;
+                }
+            }
+            if (widestIdx < 0) {
+                break;
+            }
+            int trim = Math.min(widestSlack, allocSum - totalBudgetPx);
+            alloc[widestIdx] -= trim;
+            allocSum -= trim;
+        }
+        if (allocSum < totalBudgetPx) {
+            int widestIdx = 0;
+            for (int i = 1; i < count; i++) {
+                if (weights[i] > weights[widestIdx]) {
+                    widestIdx = i;
+                }
+            }
+            alloc[widestIdx] += (totalBudgetPx - allocSum);
+        }
+        for (int i = 0; i < count; i++) {
+            colMaxWidths[targetCols[i]] = alloc[i];
+        }
+    }
+
+    private static int tableAlignmentToGravity(int alignment) {
+        if (alignment == AgentMarkdownRenderer.TableData.ALIGN_CENTER) {
+            return Gravity.CENTER_HORIZONTAL;
+        }
+        if (alignment == AgentMarkdownRenderer.TableData.ALIGN_RIGHT) {
+            return Gravity.END;
+        }
+        return Gravity.START;
+    }
+
+    private static int plainCellLength(@NonNull String rawCell) {
+        return AgentMarkdownRenderer.stripToPlainText(rawCell).trim().length();
     }
 
     @NonNull

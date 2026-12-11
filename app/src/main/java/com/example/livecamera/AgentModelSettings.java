@@ -38,7 +38,8 @@ public final class AgentModelSettings {
     public static final String PROTOCOL_ANTHROPIC_MESSAGES = "anthropic-messages";
 
     public static final String DEFAULT_OPENCODE_MODEL_ID = "deepseek-v4.1-flash";
-    public static final String DEFAULT_EFFORT = "medium";
+    public static final String DEFAULT_EFFORT = "low";
+    public static final int DEFAULT_EFFORT_INDEX = 2;
     public static final int DEFAULT_CONTEXT_WINDOW_TOKENS = 300_000;
     public static final int MIN_CONTEXT_WINDOW_TOKENS = 16_000;
     public static final int MAX_CONTEXT_WINDOW_TOKENS = 2_000_000;
@@ -223,7 +224,11 @@ public final class AgentModelSettings {
     }
 
     public AgentModelSettings(@NonNull Context context) {
-        this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        this(context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+    }
+
+    AgentModelSettings(@NonNull SharedPreferences prefs) {
+        this.prefs = prefs;
         migrateLegacyOpenCodeConfigIfNeeded();
     }
 
@@ -454,11 +459,16 @@ public final class AgentModelSettings {
     }
 
     public int getReasoningEffortIndex() {
-        String effort = getReasoningEffort();
-        for (int i = 0; i < EFFORT_VALUES.length; i++) {
-            if (EFFORT_VALUES[i].equals(effort)) return i;
+        return effortIndexForValue(getReasoningEffort());
+    }
+
+    public static int effortIndexForValue(@Nullable String effort) {
+        if (effort != null) {
+            for (int i = 0; i < EFFORT_VALUES.length; i++) {
+                if (EFFORT_VALUES[i].equals(effort)) return i;
+            }
         }
-        return 3; // medium
+        return DEFAULT_EFFORT_INDEX; // low ("中")
     }
 
     public void setReasoningEffortByIndex(int index) {

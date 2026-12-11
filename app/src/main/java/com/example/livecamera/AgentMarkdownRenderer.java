@@ -13,8 +13,10 @@ import android.text.style.TypefaceSpan;
 import android.text.style.UnderlineSpan;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -36,6 +38,7 @@ public final class AgentMarkdownRenderer {
         static final int TYPE_QUOTE = 6;
         static final int TYPE_DIVIDER = 7;
         static final int TYPE_CODE = 8;
+        static final int TYPE_HEADING_4 = 9;
 
         final int type;
         @NonNull final String prefix;
@@ -48,18 +51,70 @@ public final class AgentMarkdownRenderer {
         }
     }
 
+    public static final class TableData {
+        public static final int ALIGN_LEFT = 0;
+        public static final int ALIGN_CENTER = 1;
+        public static final int ALIGN_RIGHT = 2;
+
+        @NonNull public final List<String> headers;
+        @NonNull public final List<Integer> alignments;
+        @NonNull public final List<List<String>> rows;
+
+        public TableData(
+                @NonNull List<String> headers,
+                @NonNull List<Integer> alignments,
+                @NonNull List<List<String>> rows
+        ) {
+            this.headers = Collections.unmodifiableList(new ArrayList<>(headers));
+            this.alignments = Collections.unmodifiableList(new ArrayList<>(alignments));
+            List<List<String>> copiedRows = new ArrayList<>(rows.size());
+            for (List<String> row : rows) {
+                copiedRows.add(Collections.unmodifiableList(new ArrayList<>(row)));
+            }
+            this.rows = Collections.unmodifiableList(copiedRows);
+        }
+    }
+
     public static final class MarkdownSegment {
         public static final int KIND_TEXT = 0;
         public static final int KIND_CODE_BLOCK = 1;
+        public static final int KIND_TABLE = 2;
 
         public final int kind;
         @NonNull public final String language;
         @NonNull public final String content;
+        @Nullable public final TableData table;
 
         public MarkdownSegment(int kind, @NonNull String language, @NonNull String content) {
+            this(kind, language, content, null);
+        }
+
+        public MarkdownSegment(
+                int kind,
+                @NonNull String language,
+                @NonNull String content,
+                @Nullable TableData table
+        ) {
             this.kind = kind;
             this.language = language;
             this.content = content;
+            this.table = table;
+        }
+    }
+
+    private static final class ParsedTableMatch {
+        @NonNull final TableData tableData;
+        @NonNull final String rawMarkdown;
+        final int nextLineIndex;
+
+        ParsedTableMatch(
+                @NonNull TableData tableData,
+                @NonNull String rawMarkdown,
+                int nextLineIndex
+        ) {
+            this.tableData = tableData;
+            this.rawMarkdown = rawMarkdown;
+            this.nextLineIndex = nextLineIndex;
         }
     }
 
@@ -85,6 +140,46 @@ public final class AgentMarkdownRenderer {
         }
     }
 
+    public static boolean containsStructuredBlocks(@NonNull String rawMarkdown) {
+        return rawMarkdown.contains("```") || containsTable(rawMarkdown);
+    }
+
+    public static boolean containsTable(@NonNull String rawMarkdown) {
+        if (rawMarkdown.indexOf('|') < 0 || rawMarkdown.indexOf('-') < 0) {
+            return false;
+        }
+        String normalized = rawMarkdown.replace("\r\n", "\n").replace('\r', '\n');
+        String[] lines = normalized.split("\n", -1);
+        boolean inFence = false;
+        for (int i = 0; i < lines.length; i++) {
+            String trimmed = lines[i].trim();
+            if (trimmed.startsWith("```")) {
+                inFence = !inFence;
+                continue;
+            }
+            if (inFence) {
+                continue;
+            }
+            if (tryParseTableAt(lines, i) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @NonNull
+    public static CharSequence renderInline(
+            @NonNull String text,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (text.isEmpty()) {
+            return "";
+        }
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        appendInline(out, text, palette);
+        return out;
+    }
+
     @NonNull
     public static CharSequence render(
             @NonNull String rawMarkdown,
@@ -95,20 +190,57 @@ public final class AgentMarkdownRenderer {
             return "";
         }
         List<ParsedBlock> blocks = parseBlocks(rawMarkdown);
-        SpannableStringBuilder out = new SpannableStringBuilder();
-        int indentPx = Math.round(14f * density);
-        int quoteMarginPx = Math.round(10f * density);
+        int firstNonBlank = 0;
+        while (firstNonBlank < blocks.size() && isBlankParagraph(blocks.get(firstNonBlank))) {
+            firstNonBlank++;
+        }
+        int lastNonBlank = blocks.size() - 1;
+        while (lastNonBlank >= firstNonBlank && isBlankParagraph(blocks.get(lastNonBlank))) {
+            lastNonBlank--;
+        }
+        if (firstNonBlank > lastNonBlank) {
+            return "";
+        }
 
-        for (int i = 0; i < blocks.size(); i++) {
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        int listLeadPx = Math.round(2f * density);
+        int indentPx = Math.round(16f * density);
+        int quoteMarginPx = Math.round(10f * density);
+        boolean lastWasBlankSpacer = false;
+        boolean lastWasHeading = false;
+
+        for (int i = firstNonBlank; i <= lastNonBlank; i++) {
             ParsedBlock block = blocks.get(i);
-            if (i > 0) {
+            if (isBlankParagraph(block)) {
+                if (!lastWasBlankSpacer && out.length() > 0) {
+                    out.append('\n');
+                    int spacerStart = out.length();
+                    out.append('\u200B');
+                    out.setSpan(new RelativeSizeSpan(0.42f), spacerStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    lastWasBlankSpacer = true;
+                    lastWasHeading = false;
+                }
+                continue;
+            }
+
+            boolean isHeading = isHeadingBlock(block.type);
+            if (out.length() > 0) {
+                if (isHeading && !lastWasBlankSpacer && !lastWasHeading) {
+                    out.append('\n');
+                    int spacerStart = out.length();
+                    out.append('\u200B');
+                    out.setSpan(new RelativeSizeSpan(0.36f), spacerStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
                 out.append('\n');
             }
+            lastWasBlankSpacer = false;
+            lastWasHeading = isHeading;
             int blockStart = out.length();
 
             if (block.type == ParsedBlock.TYPE_DIVIDER) {
-                out.append("──────────────");
+                out.append("────────────────");
                 out.setSpan(new ForegroundColorSpan(palette.stroke), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new RelativeSizeSpan(0.85f), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 continue;
             }
 
@@ -130,7 +262,7 @@ public final class AgentMarkdownRenderer {
                 out.setSpan(new ForegroundColorSpan(palette.primary), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new StyleSpan(Typeface.BOLD), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 appendInline(out, block.text, palette);
-                out.setSpan(new LeadingMarginSpan.Standard(0, indentPx), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new LeadingMarginSpan.Standard(listLeadPx, indentPx), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 continue;
             }
 
@@ -139,7 +271,7 @@ public final class AgentMarkdownRenderer {
                 out.setSpan(new ForegroundColorSpan(palette.primary), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 out.setSpan(new StyleSpan(Typeface.BOLD), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 appendInline(out, block.text, palette);
-                out.setSpan(new LeadingMarginSpan.Standard(0, indentPx + Math.round(4f * density)), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                out.setSpan(new LeadingMarginSpan.Standard(listLeadPx, indentPx + Math.round(6f * density)), blockStart, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 continue;
             }
 
@@ -154,17 +286,24 @@ public final class AgentMarkdownRenderer {
                 continue;
             }
 
-            if (block.type == ParsedBlock.TYPE_HEADING_1
-                    || block.type == ParsedBlock.TYPE_HEADING_2
-                    || block.type == ParsedBlock.TYPE_HEADING_3) {
+            if (isHeading) {
                 appendInline(out, block.text, palette);
                 int end = out.length();
                 if (end > blockStart) {
-                    float scale = block.type == ParsedBlock.TYPE_HEADING_1
-                            ? 1.18f
-                            : (block.type == ParsedBlock.TYPE_HEADING_2 ? 1.10f : 1.04f);
+                    float scale;
+                    if (block.type == ParsedBlock.TYPE_HEADING_1) {
+                        scale = 1.20f;
+                    } else if (block.type == ParsedBlock.TYPE_HEADING_2) {
+                        scale = 1.12f;
+                    } else if (block.type == ParsedBlock.TYPE_HEADING_3) {
+                        scale = 1.05f;
+                    } else {
+                        scale = 1.00f;
+                    }
                     out.setSpan(new StyleSpan(Typeface.BOLD), blockStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    out.setSpan(new RelativeSizeSpan(scale), blockStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (scale != 1.00f) {
+                        out.setSpan(new RelativeSizeSpan(scale), blockStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
                     out.setSpan(new ForegroundColorSpan(palette.textPrimary), blockStart, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 continue;
@@ -175,9 +314,44 @@ public final class AgentMarkdownRenderer {
         return out;
     }
 
+    private static boolean isBlankParagraph(@NonNull ParsedBlock block) {
+        return block.type == ParsedBlock.TYPE_PARAGRAPH && block.text.trim().isEmpty();
+    }
+
+    private static boolean isHeadingBlock(int type) {
+        return type == ParsedBlock.TYPE_HEADING_1
+                || type == ParsedBlock.TYPE_HEADING_2
+                || type == ParsedBlock.TYPE_HEADING_3
+                || type == ParsedBlock.TYPE_HEADING_4;
+    }
+
     @NonNull
     public static String stripToPlainText(@NonNull String rawMarkdown) {
         if (rawMarkdown.isEmpty()) return "";
+        if (!containsTable(rawMarkdown)) {
+            return stripBlocksToPlainText(rawMarkdown);
+        }
+        List<MarkdownSegment> segments = splitSegments(rawMarkdown);
+        StringBuilder sb = new StringBuilder();
+        for (MarkdownSegment seg : segments) {
+            String part;
+            if (seg.kind == MarkdownSegment.KIND_TABLE && seg.table != null) {
+                part = formatTableAsPlainText(seg.table);
+            } else if (seg.kind == MarkdownSegment.KIND_CODE_BLOCK) {
+                part = seg.content;
+            } else {
+                part = stripBlocksToPlainText(seg.content);
+            }
+            if (!part.isEmpty()) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(part);
+            }
+        }
+        return sb.toString();
+    }
+
+    @NonNull
+    private static String stripBlocksToPlainText(@NonNull String rawMarkdown) {
         List<ParsedBlock> blocks = parseBlocks(rawMarkdown);
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < blocks.size(); i++) {
@@ -195,12 +369,48 @@ public final class AgentMarkdownRenderer {
             if (block.type == ParsedBlock.TYPE_CODE) {
                 sb.append(block.text);
             } else {
-                for (InlineSpanToken tok : parseInlineTokens(block.text)) {
-                    sb.append(tok.text);
-                }
+                appendStrippedInline(sb, block.text);
             }
         }
         return sb.toString();
+    }
+
+    @NonNull
+    private static String formatTableAsPlainText(@NonNull TableData table) {
+        StringBuilder sb = new StringBuilder();
+        String headerLine = joinPlainCells(table.headers);
+        if (!headerLine.isEmpty()) {
+            sb.append(headerLine);
+        }
+        for (List<String> row : table.rows) {
+            String rowLine = joinPlainCells(row);
+            if (!rowLine.isEmpty()) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(rowLine);
+            }
+        }
+        return sb.toString();
+    }
+
+    @NonNull
+    private static String joinPlainCells(@NonNull List<String> cells) {
+        StringBuilder line = new StringBuilder();
+        for (String cell : cells) {
+            StringBuilder plainCell = new StringBuilder();
+            appendStrippedInline(plainCell, cell);
+            String cleaned = plainCell.toString().trim();
+            if (!cleaned.isEmpty()) {
+                if (line.length() > 0) line.append(" · ");
+                line.append(cleaned);
+            }
+        }
+        return line.toString();
+    }
+
+    private static void appendStrippedInline(@NonNull StringBuilder out, @NonNull String text) {
+        for (InlineSpanToken tok : parseInlineTokens(text)) {
+            out.append(tok.text);
+        }
     }
 
     private static void appendInline(
@@ -244,7 +454,7 @@ public final class AgentMarkdownRenderer {
         if (rawMarkdown.isEmpty()) {
             return segments;
         }
-        if (!rawMarkdown.contains("```")) {
+        if (!containsStructuredBlocks(rawMarkdown)) {
             segments.add(new MarkdownSegment(MarkdownSegment.KIND_TEXT, "", rawMarkdown));
             return segments;
         }
@@ -255,7 +465,9 @@ public final class AgentMarkdownRenderer {
         StringBuilder textBuf = new StringBuilder();
         StringBuilder fenceBuf = new StringBuilder();
 
-        for (String line : lines) {
+        int i = 0;
+        while (i < lines.length) {
+            String line = lines[i];
             String trimmed = line.trim();
             if (trimmed.startsWith("```")) {
                 if (!inFence) {
@@ -271,15 +483,30 @@ public final class AgentMarkdownRenderer {
                     }
                     fenceLang = "";
                 }
+                i++;
                 continue;
             }
             if (inFence) {
                 if (fenceBuf.length() > 0) fenceBuf.append('\n');
                 fenceBuf.append(line);
-            } else {
-                if (textBuf.length() > 0) textBuf.append('\n');
-                textBuf.append(line);
+                i++;
+                continue;
             }
+            ParsedTableMatch tableMatch = tryParseTableAt(lines, i);
+            if (tableMatch != null) {
+                flushTextSegment(segments, textBuf);
+                segments.add(new MarkdownSegment(
+                        MarkdownSegment.KIND_TABLE,
+                        "",
+                        tableMatch.rawMarkdown,
+                        tableMatch.tableData
+                ));
+                i = tableMatch.nextLineIndex;
+                continue;
+            }
+            if (textBuf.length() > 0) textBuf.append('\n');
+            textBuf.append(line);
+            i++;
         }
         if (inFence && fenceBuf.length() > 0) {
             segments.add(new MarkdownSegment(MarkdownSegment.KIND_CODE_BLOCK, fenceLang, fenceBuf.toString()));
@@ -292,11 +519,213 @@ public final class AgentMarkdownRenderer {
         if (textBuf.length() == 0) {
             return;
         }
-        String text = textBuf.toString();
+        String text = trimOuterBlankLines(textBuf.toString());
         textBuf.setLength(0);
-        if (!text.trim().isEmpty()) {
+        if (!text.isEmpty()) {
             segments.add(new MarkdownSegment(MarkdownSegment.KIND_TEXT, "", text));
         }
+    }
+
+    @NonNull
+    private static String trimOuterBlankLines(@NonNull String text) {
+        String[] lines = text.split("\n", -1);
+        int start = 0;
+        while (start < lines.length && lines[start].trim().isEmpty()) {
+            start++;
+        }
+        int end = lines.length - 1;
+        while (end >= start && lines[end].trim().isEmpty()) {
+            end--;
+        }
+        if (start > end) {
+            return "";
+        }
+        if (start == 0 && end == lines.length - 1) {
+            return text;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = start; i <= end; i++) {
+            if (i > start) sb.append('\n');
+            sb.append(lines[i]);
+        }
+        return sb.toString();
+    }
+
+    @Nullable
+    private static ParsedTableMatch tryParseTableAt(@NonNull String[] lines, int startIndex) {
+        if (startIndex + 2 >= lines.length) {
+            return null;
+        }
+        String headerTrimmed = lines[startIndex].trim();
+        if (headerTrimmed.isEmpty() || headerTrimmed.startsWith("```") || !hasUnescapedPipe(headerTrimmed)) {
+            return null;
+        }
+        if (parseTableSeparator(headerTrimmed) != null) {
+            return null;
+        }
+        List<String> headers = splitTableRow(headerTrimmed);
+        if (headers == null || headers.isEmpty()) {
+            return null;
+        }
+        String sepTrimmed = lines[startIndex + 1].trim();
+        List<Integer> alignments = parseTableSeparator(sepTrimmed);
+        if (alignments == null || alignments.size() != headers.size()) {
+            return null;
+        }
+
+        int colCount = headers.size();
+        List<List<String>> rows = new ArrayList<>();
+        int idx = startIndex + 2;
+        while (idx < lines.length) {
+            String rowTrimmed = lines[idx].trim();
+            if (rowTrimmed.isEmpty()
+                    || rowTrimmed.startsWith("```")
+                    || isHorizontalRule(rowTrimmed)
+                    || !hasUnescapedPipe(rowTrimmed)
+                    || parseTableSeparator(rowTrimmed) != null) {
+                break;
+            }
+            List<String> cells = splitTableRow(rowTrimmed);
+            if (cells == null || cells.isEmpty()) {
+                break;
+            }
+            List<String> normalizedRow = new ArrayList<>(colCount);
+            for (int c = 0; c < colCount; c++) {
+                normalizedRow.add(c < cells.size() ? cells.get(c) : "");
+            }
+            rows.add(normalizedRow);
+            idx++;
+        }
+
+        if (rows.isEmpty()) {
+            return null;
+        }
+
+        StringBuilder raw = new StringBuilder();
+        for (int lineIdx = startIndex; lineIdx < idx; lineIdx++) {
+            if (lineIdx > startIndex) raw.append('\n');
+            raw.append(lines[lineIdx]);
+        }
+        return new ParsedTableMatch(new TableData(headers, alignments, rows), raw.toString(), idx);
+    }
+
+    @Nullable
+    private static List<Integer> parseTableSeparator(@NonNull String trimmedLine) {
+        if (trimmedLine.isEmpty() || !hasUnescapedPipe(trimmedLine)) {
+            return null;
+        }
+        List<String> cells = splitTableRow(trimmedLine);
+        if (cells == null || cells.isEmpty()) {
+            return null;
+        }
+        if (cells.size() == 1 && (!trimmedLine.startsWith("|") || !endsWithUnescapedPipe(trimmedLine))) {
+            return null;
+        }
+        List<Integer> alignments = new ArrayList<>(cells.size());
+        for (String cell : cells) {
+            if (cell.isEmpty()) {
+                return null;
+            }
+            boolean leftColon = cell.charAt(0) == ':';
+            boolean rightColon = cell.length() > 1 && cell.charAt(cell.length() - 1) == ':';
+            int start = leftColon ? 1 : 0;
+            int end = rightColon ? cell.length() - 1 : cell.length();
+            if (start >= end) {
+                return null;
+            }
+            int dashCount = 0;
+            for (int i = start; i < end; i++) {
+                if (cell.charAt(i) != '-') {
+                    return null;
+                }
+                dashCount++;
+            }
+            if (dashCount < 1) {
+                return null;
+            }
+            if (leftColon && rightColon) {
+                alignments.add(TableData.ALIGN_CENTER);
+            } else if (rightColon) {
+                alignments.add(TableData.ALIGN_RIGHT);
+            } else {
+                alignments.add(TableData.ALIGN_LEFT);
+            }
+        }
+        return alignments;
+    }
+
+    @Nullable
+    private static List<String> splitTableRow(@NonNull String trimmedLine) {
+        if (!hasUnescapedPipe(trimmedLine)) {
+            return null;
+        }
+        int start = trimmedLine.startsWith("|") ? 1 : 0;
+        int end = endsWithUnescapedPipe(trimmedLine) ? trimmedLine.length() - 1 : trimmedLine.length();
+        if (start > end) {
+            return null;
+        }
+        List<String> cells = new ArrayList<>();
+        StringBuilder cell = new StringBuilder();
+        int lastTick = end > start ? trimmedLine.lastIndexOf('`', end - 1) : -1;
+        boolean inCode = false;
+        int i = start;
+        while (i < end) {
+            char ch = trimmedLine.charAt(i);
+            if (ch == '\\' && i + 1 < end && trimmedLine.charAt(i + 1) == '|') {
+                cell.append('|');
+                i += 2;
+                continue;
+            }
+            if (ch == '`') {
+                if (!inCode) {
+                    if (i < lastTick) {
+                        inCode = true;
+                    }
+                } else {
+                    inCode = false;
+                }
+                cell.append(ch);
+                i++;
+                continue;
+            }
+            if (ch == '|' && !inCode) {
+                cells.add(cell.toString().trim());
+                cell.setLength(0);
+                i++;
+                continue;
+            }
+            cell.append(ch);
+            i++;
+        }
+        cells.add(cell.toString().trim());
+        return cells;
+    }
+
+    private static boolean hasUnescapedPipe(@NonNull String s) {
+        int n = s.length();
+        for (int i = 0; i < n; i++) {
+            char ch = s.charAt(i);
+            if (ch == '\\' && i + 1 < n && s.charAt(i + 1) == '|') {
+                i++;
+                continue;
+            }
+            if (ch == '|') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean endsWithUnescapedPipe(@NonNull String s) {
+        int len = s.length();
+        if (len == 0 || s.charAt(len - 1) != '|') {
+            return false;
+        }
+        int backslashes = 0;
+        for (int i = len - 2; i >= 0 && s.charAt(i) == '\\'; i--) {
+            backslashes++;
+        }
+        return (backslashes % 2) == 0;
     }
 
     @NonNull
@@ -336,6 +765,18 @@ public final class AgentMarkdownRenderer {
             }
             if (isHorizontalRule(trimmed)) {
                 blocks.add(new ParsedBlock(ParsedBlock.TYPE_DIVIDER, "", ""));
+                continue;
+            }
+            if (trimmed.startsWith("###### ") && trimmed.length() > 7) {
+                blocks.add(new ParsedBlock(ParsedBlock.TYPE_HEADING_4, "", trimmed.substring(7).trim()));
+                continue;
+            }
+            if (trimmed.startsWith("##### ") && trimmed.length() > 6) {
+                blocks.add(new ParsedBlock(ParsedBlock.TYPE_HEADING_4, "", trimmed.substring(6).trim()));
+                continue;
+            }
+            if (trimmed.startsWith("#### ") && trimmed.length() > 5) {
+                blocks.add(new ParsedBlock(ParsedBlock.TYPE_HEADING_4, "", trimmed.substring(5).trim()));
                 continue;
             }
             if (trimmed.startsWith("### ") && trimmed.length() > 4) {
