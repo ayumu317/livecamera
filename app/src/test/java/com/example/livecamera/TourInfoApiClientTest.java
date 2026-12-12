@@ -398,6 +398,25 @@ public class TourInfoApiClientTest {
     }
 
     @Test
+    public void deleteOnlyTargetsSelectedPlanOrStopAndUsesSession() throws Exception {
+        server.enqueue(jsonResponse("{\"success\":true,\"data\":null}"));
+        this.<Void>awaitSuccess(callback -> client.deleteTravelPlan(21, "plan-token", callback));
+        RecordedRequest plan = server.takeRequest(1, TimeUnit.SECONDS);
+        assertNotNull(plan);
+        assertEquals("DELETE", plan.getMethod());
+        assertEquals("/api/admin/travel-plans/21", plan.getPath());
+        assertEquals("Bearer plan-token", plan.getHeader("Authorization"));
+
+        server.enqueue(jsonResponse("{\"success\":true,\"data\":null}"));
+        this.<Void>awaitSuccess(callback -> client.deleteTravelStop(42, "stop-token", callback));
+        RecordedRequest stop = server.takeRequest(1, TimeUnit.SECONDS);
+        assertNotNull(stop);
+        assertEquals("DELETE", stop.getMethod());
+        assertEquals("/api/admin/travel-attractions/42", stop.getPath());
+        assertEquals("Bearer stop-token", stop.getHeader("Authorization"));
+    }
+
+    @Test
     public void listTravelPlansBuildsExpectedUrlAndParsesPage() throws Exception {
         server.enqueue(jsonResponse("{\"success\":true,\"code\":200,\"message\":\"success\",\"data\":{\"items\":[{\"id\":2,\"plan_name\":\"Tokyo Week\",\"destination_name\":\"Tokyo\",\"destination_city\":\"Tokyo\",\"destination_country\":\"Japan\",\"travel_days\":3,\"budget_amount\":1200,\"travel_status\":\"pending\"}],\"total\":1,\"page\":1,\"page_size\":20}}"));
 

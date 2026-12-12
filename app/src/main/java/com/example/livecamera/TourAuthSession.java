@@ -79,6 +79,11 @@ public class TourAuthSession {
         return firstNonBlank(storage.getString(KEY_USERNAME), LOCAL_APP_USER_ID);
     }
 
+    boolean ownsTravelPlan(TourTravelPlanResult plan) {
+        return isLoggedIn() && plan != null && plan.getUserId() > 0
+                && String.valueOf(plan.getUserId()).equals(storage.getString(KEY_USER_ID));
+    }
+
     public String getToken() {
         return storage.getString(KEY_TOKEN);
     }

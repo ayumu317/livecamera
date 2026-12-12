@@ -42,6 +42,21 @@ import java.util.Locale;
 
 public class TravelPlanActivity extends AppCompatActivity {
 
+    static final String EXTRA_CREATE_PLAN = "extra_create_plan";
+    private int activeListRequestId;
+    private int managementRequestId;
+    private static int planRevision;
+    private int displayedRevision;
+
+    static void notifyPlansChanged(android.app.Activity host) {
+        planRevision++;
+        if (host instanceof TravelPlanActivity) {
+            TravelPlanActivity plans = (TravelPlanActivity) host;
+            plans.displayedRevision = planRevision;
+            plans.loadTravelPlans();
+        }
+    }
+
     public static final String EXTRA_PLACE_NAME = "extra_place_name";
     public static final String EXTRA_PLACE_ADDRESS = "extra_place_address";
     public static final String EXTRA_PLACE_DESCRIPTION = "extra_place_description";
@@ -133,6 +148,11 @@ public class TravelPlanActivity extends AppCompatActivity {
         lastLoggedInState = authSession.isLoggedIn();
         lastUserId = authSession.getCurrentAppUserId();
         lastThemeKey = AppThemeStyler.getSavedThemeKey(this);
+        displayedRevision = planRevision;
+        if (savedInstanceState == null && getIntent().hasExtra(EXTRA_CREATE_PLAN)) {
+            showCreateTravelPlanSheet();
+            getIntent().removeExtra(EXTRA_CREATE_PLAN);
+        }
         loadTravelPlans();
     }
 
@@ -150,7 +170,9 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         boolean currentLoggedIn = authSession != null && authSession.isLoggedIn();
         String currentUserId = authSession == null ? "" : authSession.getCurrentAppUserId();
-        if (currentLoggedIn != lastLoggedInState || !currentUserId.equals(lastUserId)) {
+        if (currentLoggedIn != lastLoggedInState || !currentUserId.equals(lastUserId)
+                || displayedRevision != planRevision) {
+            displayedRevision = planRevision;
             lastLoggedInState = currentLoggedIn;
             lastUserId = currentUserId;
             loadTravelPlans();
@@ -250,6 +272,13 @@ public class TravelPlanActivity extends AppCompatActivity {
         ivTimelineEmptyPin = findViewById(R.id.ivTimelineEmptyPin);
         tvTravelTimelineEmpty = findViewById(R.id.tvTravelTimelineEmpty);
 
+        findViewById(R.id.btnTravelPlanManage).setOnClickListener(view -> {
+            int planId = selectedPlanId;
+            int request = ++managementRequestId;
+            new TravelPlanActions(this, authSession, tourInfoApiClient,
+                    () -> request == managementRequestId && selectedPlanId == planId,
+                    this::showToast, this::loadTravelPlans).inspect(planId, TravelPlanCommand.MANAGE);
+        });
         btnTravelPlanAddPlace = findViewById(R.id.btnTravelPlanAddPlace);
         btnTravelPlanAddPlace.setOnClickListener(view -> {
             UiMotionHelper.tick(view);
@@ -372,6 +401,13 @@ public class TravelPlanActivity extends AppCompatActivity {
     }
 
     private void loadTravelPlans() {
+        int request = ++activeListRequestId;
+        selectedPlanId = authSession.getCurrentAppUserId().equals(lastUserId) ? selectedPlanId : 0;
+        activeOverviewRequestId++;
+        managementRequestId++;
+        currentOverview = null;
+        updateAddPlaceButton();
+        findViewById(R.id.btnTravelPlanManage).setVisibility(View.GONE);
         if (authSession == null || !authSession.isLoggedIn()) {
             showLoggedOutState();
             return;
@@ -385,19 +421,22 @@ public class TravelPlanActivity extends AppCompatActivity {
         pbTravelSync.setVisibility(View.VISIBLE);
         tvTravelPlanStatus.setText("正在同步云端待出行计划...");
 
-        tourInfoApiClient.listTravelPlans(1, 20, authSession.getToken(), new TourInfoApiClient.ApiCallback<TourTravelPlanPageResult>() {
+        String sessionCredential = authSession.getToken();
+        tourInfoApiClient.listPendingPlans(authSession, new TourInfoApiClient.ApiCallback<List<TourTravelPlanResult>>() {
             @Override
-            public void onSuccess(TourTravelPlanPageResult data) {
+            public void onSuccess(List<TourTravelPlanResult> data) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
+                    if (request != activeListRequestId || !sessionCredential.equals(authSession.getToken())) return;
                     renderPlanList(data);
                 });
             }
 
             @Override
             public void onFailure(@NonNull Exception exception) {
+                if (!sessionCredential.equals(authSession.getToken()) || request != activeListRequestId) return;
                 if (handleAuthFailureIfNeeded(exception)) {
                     return;
                 }
@@ -405,22 +444,23 @@ public class TravelPlanActivity extends AppCompatActivity {
                     if (isFinishing() || isDestroyed()) {
                         return;
                     }
+                    if (request != activeListRequestId || !sessionCredential.equals(authSession.getToken())) return;
                     showEmptyState(EmptyMode.SYNC_FAILED);
                 });
             }
         });
     }
 
-    private void renderPlanList(@Nullable TourTravelPlanPageResult pageResult) {
+    private void renderPlanList(@NonNull List<TourTravelPlanResult> plans) {
         pbTravelSync.setVisibility(View.GONE);
         layoutTravelPlanList.removeAllViews();
-        List<TourTravelPlanResult> plans = pageResult == null ? null : pageResult.getItems();
-        if (plans == null || plans.isEmpty()) {
+
+        if (plans.isEmpty()) {
             showEmptyState(EmptyMode.EMPTY_PLANS);
             return;
         }
 
-        int totalCount = pageResult.getTotal() > 0 ? pageResult.getTotal() : plans.size();
+        int totalCount = plans.size();
         updateHeaderBadge(String.format(Locale.CHINA, "已同步 %d 个", totalCount));
         cardTravelEmpty.setVisibility(View.GONE);
         cardTravelPlanStatus.setVisibility(View.VISIBLE);
@@ -570,18 +610,22 @@ public class TravelPlanActivity extends AppCompatActivity {
 
     private void selectPlan(int planId) {
         selectedPlanId = planId;
+        currentOverview = null;
+        findViewById(R.id.btnTravelPlanManage).setVisibility(View.GONE);
         final int requestId = ++activeOverviewRequestId;
+        String sessionCredential = authSession.getToken();
         updatePlanSelectionHighlight();
         updateAddPlaceButton();
         showDetailLoadingState();
 
-        tourInfoApiClient.getTravelPlanOverview(planId, authSession.getToken(), new TourInfoApiClient.ApiCallback<TourTravelPlanOverviewResult>() {
+        tourInfoApiClient.getTravelPlanOverview(planId, sessionCredential, new TourInfoApiClient.ApiCallback<TourTravelPlanOverviewResult>() {
             @Override
             public void onSuccess(TourTravelPlanOverviewResult data) {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed() || requestId != activeOverviewRequestId) {
                         return;
                     }
+                    if (!sessionCredential.equals(authSession.getToken())) return;
                     currentOverview = data;
                     renderPlanOverview(data);
                 });
@@ -589,6 +633,7 @@ public class TravelPlanActivity extends AppCompatActivity {
 
             @Override
             public void onFailure(@NonNull Exception exception) {
+                if (!sessionCredential.equals(authSession.getToken()) || requestId != activeOverviewRequestId) return;
                 if (handleAuthFailureIfNeeded(exception)) {
                     return;
                 }
@@ -630,6 +675,10 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
 
         TourTravelPlanResult plan = overview.getPlan();
+        boolean editable = authSession.ownsTravelPlan(plan) && plan.getId() == selectedPlanId
+                && TourAgentApiClient.isTravelPlanWritableStatus(plan.getTravelStatus());
+        findViewById(R.id.btnTravelPlanManage).setVisibility(editable ? View.VISIBLE : View.GONE);
+        updateAddPlaceButton();
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
 
         tvTravelPlanDetail.setVisibility(View.GONE);
@@ -909,6 +958,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             return;
         }
 
+        String sessionCredential = authSession.getToken();
         final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
         final BottomSheetDialog dialog = new BottomSheetDialog(this);
         configureSoftInputResize(dialog);
@@ -956,7 +1006,8 @@ public class TravelPlanActivity extends AppCompatActivity {
         formContainer.setPadding(0, 0, 0, dp(4));
 
         String suggestedDestination = suggestDestinationFromExtras();
-        String suggestedPlanName = suggestPlanNameFromExtras(suggestedDestination);
+        String suggestedPlanName = getIntent().getStringExtra(EXTRA_CREATE_PLAN);
+        if (isBlank(suggestedPlanName)) suggestedPlanName = suggestPlanNameFromExtras(suggestedDestination);
 
         // Field 1: 计划名称 *
         formContainer.addView(createFormFieldLabel("计划名称 *", palette, 0));
@@ -1170,6 +1221,12 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         final boolean[] submitting = {false};
         btnSubmit.setOnClickListener(view -> {
+            if (!authSession.isLoggedIn() || !sessionCredential.equals(authSession.getToken())) {
+                dialog.dismiss();
+                showToast("登录账号已变化，请重新新建计划");
+                loadTravelPlans();
+                return;
+            }
             if (submitting[0]) {
                 return;
             }
@@ -1241,13 +1298,15 @@ public class TravelPlanActivity extends AppCompatActivity {
                 payload.destinationSummary(note).description(note);
             }
 
-            tourInfoApiClient.createTravelPlan(payload, authSession.getToken(), new TourInfoApiClient.ApiCallback<TourTravelPlanResult>() {
+            tourInfoApiClient.createTravelPlan(payload, sessionCredential, new TourInfoApiClient.ApiCallback<TourTravelPlanResult>() {
                 @Override
                 public void onSuccess(TourTravelPlanResult created) {
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) {
                             return;
                         }
+                        if (!sessionCredential.equals(authSession.getToken())) return;
+                        displayedRevision = ++planRevision;
                         UiMotionHelper.confirm(btnSubmit);
                         if (dialog.isShowing()) {
                             dialog.dismiss();
@@ -1572,7 +1631,10 @@ public class TravelPlanActivity extends AppCompatActivity {
     }
 
     private void updateAddPlaceButton() {
-        boolean canAdd = selectedPlanId > 0 && !isBlank(currentPlaceName)
+        boolean canAdd = currentOverview != null && authSession.ownsTravelPlan(currentOverview.getPlan())
+                  && currentOverview.getPlan().getId() == selectedPlanId
+                  && TourAgentApiClient.isTravelPlanWritableStatus(currentOverview.getPlan().getTravelStatus())
+                  && !isBlank(currentPlaceName)
                 && authSession != null && authSession.isLoggedIn();
         btnTravelPlanAddPlace.setVisibility(canAdd ? View.VISIBLE : View.GONE);
         btnTravelPlanAddPlace.setEnabled(canAdd);

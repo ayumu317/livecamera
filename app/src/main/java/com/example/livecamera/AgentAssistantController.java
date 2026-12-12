@@ -184,6 +184,8 @@ public final class AgentAssistantController {
     private int foldedTurnCount = 0;
     private int compressionCount = 0;
     private boolean isCompacting = false;
+    private TourInfoApiClient planClient;
+    private int planActionId;
     private String sessionId = "";
     private String currentSessionTitle = "";
     private String currentProjectId = "";
@@ -355,6 +357,7 @@ public final class AgentAssistantController {
 
     public void destroy() {
         destroyed = true;
+        if (planClient != null) planClient.cancelAll();
         apiClient.cancelAll();
         stopReasoningHeaderPulse();
         stopTraceHeaderPulse();
@@ -607,6 +610,9 @@ public final class AgentAssistantController {
             }
         }
 
+        if (authSession.isLoggedIn()) {
+            items.add(new String[]{"我的行程", "查询、新建或管理待出行计划", "管理我的待出行计划", ""});
+        }
         layoutDynamicSuggestions.removeAllViews();
         if (items.isEmpty()) {
             layoutDynamicSuggestions.setVisibility(View.GONE);
@@ -1106,6 +1112,21 @@ public final class AgentAssistantController {
             appendUserBubble(clean);
             persistCurrentSessionIfNonEmpty();
             refreshContextMeter();
+        }
+
+        TravelPlanCommand planCommand = TravelPlanCommand.parse(clean);
+        if (planCommand != null && (explicitIntent == null || explicitIntent.isEmpty())) {
+            if (planClient == null) planClient = TourManagementBackendConfig.newClient(activity);
+            int request = ++planActionId;
+            String chat = sessionId;
+            new TravelPlanActions(activity, authSession, planClient,
+                    () -> !destroyed && request == planActionId && java.util.Objects.equals(chat, sessionId),
+                    message -> {
+                        appendLocalAssistantBubble("待出行计划", message);
+                        persistCurrentSessionIfNonEmpty();
+                        scrollToBottomSmooth();
+                    }, () -> TravelPlanActivity.notifyPlansChanged(activity)).handle(planCommand, clean);
+            return;
         }
 
         isRequestRunning = true;

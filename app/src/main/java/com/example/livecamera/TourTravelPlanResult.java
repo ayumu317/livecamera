@@ -7,6 +7,13 @@ public class TourTravelPlanResult {
     @SerializedName("id")
     private int id;
 
+    @SerializedName("user_id")
+    private long userId;
+
+    public long getUserId() {
+        return userId;
+    }
+
     @SerializedName("plan_name")
     private String planName;
 

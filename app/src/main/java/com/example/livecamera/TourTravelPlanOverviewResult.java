@@ -19,7 +19,7 @@ public class TourTravelPlanOverviewResult {
     @SerializedName("hotels")
     private List<Map<String, Object>> hotels;
 
-    @SerializedName("weather_records")
+    @SerializedName(value = "weather_records", alternate = {"weather"})
     private List<Map<String, Object>> weatherRecords;
 
     public TourTravelPlanResult getPlan() {

@@ -508,6 +508,37 @@ public class TourInfoApiClient {
         executeGet(url, TourTravelPlanPageResult.class, token, callback);
     }
 
+    void listPendingPlans(TourAuthSession auth, ApiCallback<List<TourTravelPlanResult>> callback) {
+        fetchPlanPage(auth, auth.getToken(), 1, new LinkedHashMap<>(), callback);
+    }
+
+    private void fetchPlanPage(TourAuthSession auth, String token, int page,
+                               Map<Integer, TourTravelPlanResult> plans,
+                               ApiCallback<List<TourTravelPlanResult>> callback) {
+        listTravelPlans(page, 100, token, new ApiCallback<TourTravelPlanPageResult>() {
+            @Override public void onSuccess(TourTravelPlanPageResult result) {
+                if (result == null || result.getItems() == null || !token.equals(auth.getToken())) {
+                    callback.onFailure(new IOException("行程列表不可用或账号已切换"));
+                    return;
+                }
+                for (TourTravelPlanResult plan : result.getItems()) {
+                    if (auth.ownsTravelPlan(plan) && TourAgentApiClient.isTravelPlanWritableStatus(plan.getTravelStatus())) {
+                        plans.put(plan.getId(), plan);
+                    }
+                }
+                if (!result.getItems().isEmpty() && page * 100 < result.getTotal()) {
+                    fetchPlanPage(auth, token, page + 1, plans, callback);
+                } else {
+                    callback.onSuccess(new java.util.ArrayList<>(plans.values()));
+                }
+            }
+
+            @Override public void onFailure(@NonNull Exception error) {
+                callback.onFailure(error);
+            }
+        });
+    }
+
     public void getTravelPlanOverview(
             int planId,
             @Nullable String token,
@@ -545,6 +576,24 @@ public class TourInfoApiClient {
                 .addPathSegments("api/admin/travel-plans/" + planId + "/attractions/from-place")
                 .build();
         executePost(url, payload.values, TourTravelAttractionResult.class, token, callback);
+    }
+
+    public void deleteTravelPlan(int planId, String token, ApiCallback<Void> callback) {
+        deleteTravelRecord("travel-plans", planId, token, callback);
+    }
+
+    public void deleteTravelStop(int stopId, String token, ApiCallback<Void> callback) {
+        deleteTravelRecord("travel-attractions", stopId, token, callback);
+    }
+
+    private void deleteTravelRecord(String resource, int id, String token, ApiCallback<Void> callback) {
+        if (id <= 0 || isBlank(token)) {
+            notifyFailure(callback, new IllegalArgumentException("请登录后选择有效的行程记录"));
+            return;
+        }
+        HttpUrl url = requireBaseUrl().addPathSegments("api/admin/" + resource + "/" + id).build();
+        Request request = addCommonHeaders(new Request.Builder().url(url).delete());
+        enqueue(addAuthHeader(request.newBuilder(), token).build(), Void.class, callback);
     }
 
     public void createTravelPlan(

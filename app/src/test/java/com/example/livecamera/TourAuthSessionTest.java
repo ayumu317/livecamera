@@ -36,6 +36,10 @@ public class TourAuthSessionTest {
         assertEquals("token-123", session.getToken());
         assertEquals("旅行者", session.getDisplayName());
         assertEquals("user", session.getRole());
+        Gson gson = new Gson();
+        assertTrue(session.ownsTravelPlan(gson.fromJson("{\"user_id\":7}", TourTravelPlanResult.class)));
+        assertFalse(session.ownsTravelPlan(gson.fromJson("{\"user_id\":8}", TourTravelPlanResult.class)));
+        assertFalse(session.ownsTravelPlan(gson.fromJson("{}", TourTravelPlanResult.class)));
     }
 
     @Test
