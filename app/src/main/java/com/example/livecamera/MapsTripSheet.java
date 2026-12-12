@@ -16,6 +16,7 @@ import okhttp3.*;
 /** Per-dialog, account-bound working copy. Only the final proposal confirmation writes stops. */
 final class MapsTripSheet {
     private final Activity host;
+    private final android.content.Context controls;
     private final TourTravelPlanOverviewResult existing;
     private final Runnable refresh;
     private final TourAuthSession auth;
@@ -50,6 +51,16 @@ final class MapsTripSheet {
 
     MapsTripSheet(Activity host, TourTravelPlanOverviewResult existing, Runnable refresh) {
         this.host = host;
+        // Night mode on the device can differ from the saved app palette.
+        colors=AppThemeStyler.resolvePalette(host);
+        android.view.ContextThemeWrapper themed=new android.view.ContextThemeWrapper(host,
+                colors.isDark ? com.google.android.material.R.style.Theme_Material3_Dark_NoActionBar
+                              : com.google.android.material.R.style.Theme_Material3_Light_NoActionBar);
+        android.content.res.Configuration mode=new android.content.res.Configuration();
+        mode.uiMode=colors.isDark ? android.content.res.Configuration.UI_MODE_NIGHT_YES
+                                 : android.content.res.Configuration.UI_MODE_NIGHT_NO;
+        themed.applyOverrideConfiguration(mode);
+        controls=themed;
         this.existing = existing;
         this.refresh = refresh;
         auth = new TourAuthSession(host);
@@ -62,7 +73,7 @@ final class MapsTripSheet {
     }
 
     private MaterialAlertDialogBuilder box(String title) {
-        return new MaterialAlertDialogBuilder(host).setTitle(title).setNegativeButton("取消",null);
+        return new MaterialAlertDialogBuilder(controls).setTitle(title).setNegativeButton("取消",null);
     }
     private void toast(String msg) { Toast.makeText(host,msg,Toast.LENGTH_LONG).show(); }
     private boolean valid() {
@@ -77,7 +88,7 @@ final class MapsTripSheet {
         return l;
     }
     private EditText field(LinearLayout target,String text,String hint) {
-        EditText e = new EditText(host);
+        EditText e = new EditText(controls);
         e.setSingleLine(); e.setHint(hint); e.setText(text); e.setContentDescription(hint);
         target.addView(e); return e;
     }
@@ -141,7 +152,7 @@ final class MapsTripSheet {
         body=column();
         scroll = new ScrollView(host);
         scroll.addView(body);
-        dialog = new MaterialAlertDialogBuilder(host).setTitle("步行规划")
+        dialog = new MaterialAlertDialogBuilder(controls).setTitle("步行规划")
                 .setView(scroll).setNegativeButton("关闭",null).show();
         scroll.setBackgroundColor(colors.surface);
         if(dialog.getWindow()!=null){
@@ -266,7 +277,7 @@ final class MapsTripSheet {
     }
     private void times() {
         LinearLayout l=column();
-        Button from=new Button(host),to=new Button(host);
+        Button from=new Button(controls),to=new Button(controls);
         Calendar a=Calendar.getInstance(),b=Calendar.getInstance();
         a.setTime(read(depart));b.setTime(read(deadline));
         Runnable display=()->{
@@ -279,7 +290,7 @@ final class MapsTripSheet {
             pickTime(a,()->{b.setTimeInMillis(a.getTimeInMillis()+(gap>0?gap:10800000L));display.run();});
         });
         to.setOnClickListener(v->pickTime(b,display));
-        CheckBox back=new CheckBox(host);back.setText("返回起点");back.setChecked(returnTrip);
+        CheckBox back=new CheckBox(controls);back.setText("返回起点");back.setChecked(returnTrip);
         to.setVisibility(returnTrip?0:8);
         back.setOnCheckedChangeListener((button,checked)->to.setVisibility(checked?0:8));
         l.addView(from);l.addView(back);l.addView(to);
@@ -294,8 +305,8 @@ final class MapsTripSheet {
         });
     }
     private void pickTime(Calendar when,Runnable done){
-        new android.app.DatePickerDialog(host,(view,y,m,d)->
-            new android.app.TimePickerDialog(host,(clock,h,min)->{
+        new android.app.DatePickerDialog(controls,(view,y,m,d)->
+            new android.app.TimePickerDialog(controls,(clock,h,min)->{
                 when.set(y,m,d,h,min);done.run();
             },when.get(Calendar.HOUR_OF_DAY),when.get(Calendar.MINUTE),true).show(),
             when.get(Calendar.YEAR),when.get(Calendar.MONTH),when.get(Calendar.DAY_OF_MONTH)).show();
@@ -367,8 +378,8 @@ final class MapsTripSheet {
         if(origin){gpsStart=false;start=point;invalidate();scroll.scrollTo(0,0);return;}
         LinearLayout l=column();
         EditText name=field(l,choice.getName(),"自定义站名");
-        Spinner role=new Spinner(host);
-        role.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,roles));
+        Spinner role=new Spinner(controls);
+        role.setAdapter(new ArrayAdapter<>(controls,android.R.layout.simple_spinner_dropdown_item,roles));
         if ("车站".equals(choice.getPlaceKind())) role.setSelection(2);
         if ("入口".equals(choice.getPlaceKind())) role.setSelection(1);
         l.addView(role);
@@ -621,7 +632,7 @@ final class MapsTripSheet {
         }).show();
     }
     private void info(String title,String text){
-        new MaterialAlertDialogBuilder(host).setTitle(title).setMessage(text+"\n\nGoogle Maps")
+        new MaterialAlertDialogBuilder(controls).setTitle(title).setMessage(text+"\n\nGoogle Maps")
             .setPositiveButton("完成",null).show();
     }
     private void field(JsonObject req,Consumer<JsonObject> done){
@@ -637,10 +648,15 @@ final class MapsTripSheet {
                 JsonObject point=stops.get(item.get("index").getAsInt());
                 out.append(str(point,"name")).append("\n");
                 String inside=str(item,"inside");
-                if(!inside.isEmpty())out.append("true".equals(inside)?"圈内 · ":"圈外 · ");
-                else out.append("逐点核对 · ");
-                if(str(item,"out").isEmpty())out.append("去程待确认");
-                else out.append(item.get("within").getAsBoolean()?"可达":"超时").append("  去 ").append(str(item,"out")).append(" 分钟");
+                if(str(item,"out").isEmpty()){
+                    if(!inside.isEmpty())out.append("true".equals(inside)?"预估在圈内 · ":"预估在圈外 · ");
+                    out.append("去程待确认");
+                }else{
+                    boolean within=item.get("within").getAsBoolean();
+                    out.append(within?"单程可达":"单程超时");
+                    if(!inside.isEmpty()&&Boolean.parseBoolean(inside)!=within)out.append("（按步行路线）");
+                    out.append("\n去 ").append(str(item,"out")).append(" 分钟");
+                }
                 if(str(item,"back").isEmpty())out.append(" · 返程待确认");
                 else out.append(" · 回 ").append(str(item,"back")).append(" 分钟");
                 if(!str(item,"total").isEmpty())out.append("\n含停留 ").append(str(point,"stay_minutes"))
@@ -687,9 +703,9 @@ final class MapsTripSheet {
             ImageView view=new ImageView(host);view.setAdjustViewBounds(true);
             view.setContentDescription("附近街景，方向未核实");view.setImageBitmap(bitmap);
             content.addView(view,-1,-2);
-            TextView attribution=new TextView(host);attribution.setText("Google Maps  "+str(data,"copyright"));
+            TextView attribution=new TextView(controls);attribution.setText("Google Maps  "+str(data,"copyright"));
             content.addView(attribution);
-            new MaterialAlertDialogBuilder(host).setTitle(title).setView(content).setPositiveButton("返回路线",null).show();
+            new MaterialAlertDialogBuilder(controls).setTitle(title).setView(content).setPositiveButton("返回路线",null).show();
         });
     }
     private void weather(int i){
