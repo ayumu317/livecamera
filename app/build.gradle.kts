@@ -65,6 +65,9 @@ android {
 
     buildTypes {
         debug {
+            if (project.findProperty("ISOLATED_MAPS_QA") == "true") {
+                applicationIdSuffix = ".mapsqa"
+            }
             buildConfigField("String", "OPENCODE_GO_API_KEY", "\"$debugOpenCodeGoApiKey\"")
         }
         release {

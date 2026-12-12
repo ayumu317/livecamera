@@ -210,6 +210,11 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         layoutTravelPlanListHeaderRow = findViewById(R.id.layoutTravelPlanListHeaderRow);
         tvTravelPlanListHeader = findViewById(R.id.tvTravelPlanListHeader);
+        findViewById(R.id.btnMapsTrip).setOnClickListener(v -> {
+            TourTravelPlanOverviewResult plan = currentOverview != null && currentOverview.getPlan() != null
+                    && currentOverview.getPlan().getId() == selectedPlanId ? currentOverview : null;
+            new MapsTripSheet(this, plan, this::loadTravelPlans).show();
+        });
         btnTravelPlanCreate = findViewById(R.id.btnTravelPlanCreate);
         layoutTravelPlanList = findViewById(R.id.layoutTravelPlanList);
 

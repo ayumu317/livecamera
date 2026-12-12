@@ -22,6 +22,10 @@ public class TourTravelAttractionResult {
     @SerializedName("latitude")
     private Double latitude;
 
+    @SerializedName("map_ref")
+    private String mapRef;
+    public String getMapRef() { return mapRef; }
+
     @SerializedName("description")
     private String description;
 

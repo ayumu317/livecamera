@@ -2939,7 +2939,16 @@ public class MainActivity extends AppCompatActivity {
                                     renderDomesticTravelResult(parsedResult, true);
                                 }
                             } else {
-                                openGooglePlaceDirections(chosen);
+                                new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                                        .setTitle(chosen.getName())
+                                        .setMessage(chosen.getAddress() + "\nGoogle Maps")
+                                        .setPositiveButton("确认并规划行程", (dialog, which) -> {
+                                            if (!isStaleSearch(dialogSearchGeneration))
+                                                new MapsTripSheet(this, null, null).confirm(chosen, false);
+                                        })
+                                        .setNeutralButton("步行导航", (dialog, which) -> {
+                                            if (!isStaleSearch(dialogSearchGeneration)) openGooglePlaceDirections(chosen);
+                                        }).setNegativeButton("取消", null).show();
                             }
                         }
                         sheetDialog.dismiss();
