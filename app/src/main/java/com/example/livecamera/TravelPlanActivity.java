@@ -1558,12 +1558,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     }
 
     private boolean handleAuthFailureIfNeeded(@NonNull Exception exception) {
-        String message = exception.getMessage();
-        if (message != null && (message.contains("401")
-                || message.contains("403")
-                || message.contains("未登录")
-                || message.contains("登录已过期")
-                || message.contains("认证失败"))) {
+        if (exception instanceof TourInfoApiClient.Unauthenticated) {
             authSession.clear();
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {

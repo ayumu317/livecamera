@@ -4,7 +4,11 @@
    for details.
 -->
 <data-extraction-rules>
+    <device-transfer>
+        <exclude domain="sharedpref" path="tour_auth_session.xml" />
+    </device-transfer>
     <cloud-backup>
+        <exclude domain="sharedpref" path="tour_auth_session.xml" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>

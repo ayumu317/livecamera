@@ -46,6 +46,8 @@ public class LocationSearchClient {
         private String coordinateType = "UNKNOWN";
         private String attribution = "";
         private String googlePlaceId = "";
+        private String placeKind = "";
+        public String getPlaceKind() { return placeKind; }
         private final List<LocationResult> candidates = new ArrayList<>();
 
         public LocationResult(
@@ -217,6 +219,7 @@ public class LocationSearchClient {
                     String id = getString(candidate, "place_id");
                     if (!id.matches("[A-Za-z0-9_-]{1,255}")) continue;
                     option.googlePlaceId = id;
+                    option.placeKind = getString(candidate,"place_kind");
                 } else {
                     option.coordinateType = getString(candidate, "coordinate_type");
                 }

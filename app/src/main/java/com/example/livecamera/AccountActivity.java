@@ -183,6 +183,13 @@ public class AccountActivity extends AppCompatActivity {
         btnProfileSave.setOnClickListener(view -> submitProfileUpdate());
         btnChangeCredential.setOnClickListener(view -> submitCredentialChange());
         btnAccountLogout.setOnClickListener(view -> {
+            String signedOutCredential = authSession.getToken();
+            if (!signedOutCredential.isEmpty()) {
+                TourManagementBackendConfig.newClient(this).revokeSession(signedOutCredential, () ->
+                        runOnUiThread(() -> {
+                            if (!isDestroyed() && !isFinishing()) showToast("本机已退出，服务端会话撤销尚未确认");
+                        }));
+            }
             authSession.clear();
             currentAvatarUrl = "";
             clearProfileFields();
@@ -612,8 +619,7 @@ public class AccountActivity extends AppCompatActivity {
     }
 
     private boolean clearSessionIfAuthFailed(@NonNull Exception exception) {
-        String message = exception.getMessage();
-        if (message == null || (!message.contains("401") && !message.contains("403"))) {
+        if (!(exception instanceof TourInfoApiClient.Unauthenticated)) {
             return false;
         }
         authSession.clear();

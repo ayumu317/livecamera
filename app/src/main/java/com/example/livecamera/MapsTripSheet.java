@@ -36,6 +36,12 @@ final class MapsTripSheet {
     private List<JsonObject> undo;
     private boolean reverseOnly;
     private boolean returnTrip = true;
+    private NativeLocationHelper gps;
+    private androidx.activity.result.ActivityResultLauncher<String[]> permission;
+    private android.graphics.Bitmap map;
+    private int shownLeg = -1;
+    private boolean gpsStart;
+    private boolean mapFailed;
 
     MapsTripSheet(Activity host, TourTravelPlanOverviewResult existing, Runnable refresh) {
         this.host = host;
@@ -89,18 +95,25 @@ final class MapsTripSheet {
         scroll.addView(body);
         dialog = new MaterialAlertDialogBuilder(host).setTitle("步行规划")
                 .setView(scroll).setNegativeButton("关闭",null).show();
-        dialog.setOnDismissListener(d -> { generation++; if(active!=null) active.cancel(); });
+        dialog.setOnDismissListener(d -> {
+            generation++;
+            if(active!=null) active.cancel();
+            if(permission!=null) permission.unregister();
+            if(gps!=null) gps.stop();
+            map=null;
+        });
         render();
     }
     private void invalidate() {
         generation++;
         if (active!=null) active.cancel();
-        result=null; undo=null;
+        result=null; undo=null; map=null; mapFailed=false;
         render();
     }
     private void render() {
         body.removeAllViews();
         action(start==null ? "选择出发地" : "从 "+str(start,"name")+" 出发 · 更换",()->search(true));
+        action(gpsStart ? "重新获取当前位置" : "用当前位置出发",this::askLocation);
         action(depart+" 出发\n"+(returnTrip ? deadline+" 前返回起点" : "单程")+" · 调整",this::times);
         label("出发和返程按手机时区 "+local.getTimeZone().getID()+"，各站按当地时间显示。");
         if (existing!=null && stops.isEmpty()) action("读取所选行程的已确认地点",this::restore);
@@ -118,6 +131,7 @@ final class MapsTripSheet {
         }
         if (submitting) label("正在查询，请稍候…");
         if (result!=null) {
+            routeMap();
             label("当前顺序\n"+summary(result.getAsJsonObject("current")));
             if (result.get("suggested") instanceof JsonObject) {
                 JsonObject suggested=result.getAsJsonObject("suggested");
@@ -201,7 +215,9 @@ final class MapsTripSheet {
     private void search(boolean origin) {
         LinearLayout l=column();
         EditText input=field(l,"","输入境外地名或车站");
-        box(origin ? "查找出发地" : "查找站点").setView(l).setPositiveButton("搜索",(d,w)->{
+        box(origin ? "查找出发地" : "查找站点").setView(l)
+                .setNeutralButton("按地址核对",(d,w)->resolveAddress(input.getText().toString(),origin))
+                .setPositiveButton("搜索",(d,w)->{
             int ticket=++generation;
             submitting=true;render();
             new LocationSearchClient(host).search(input.getText().toString(),false,new LocationSearchClient.Callback(){
@@ -212,12 +228,7 @@ final class MapsTripSheet {
                 public void onNotFound(){finish(()->toast("未找到地点，请加上城市或区名"));}
                 public void onFailure(Exception e){finish(()->toast("地点查询失败，请重试"));}
                 public void onSuccess(LocationSearchClient.LocationResult data){finish(()->{
-                    List<LocationSearchClient.LocationResult> list=data.getCandidates();
-                    if(list.isEmpty() && data.hasNavigableCoordinates())list.add(data);
-                    if(list.isEmpty()){toast("没有可核验的地点，请补充城市或区名");return;}
-                    String[] names=new String[list.size()];
-                    for(int i=0;i<list.size();i++) names[i]=list.get(i).getName()+"\n"+list.get(i).getAddress();
-                    box("确认地点 · "+data.getAttribution()).setItems(names,(dlg,index)->confirm(list.get(index),origin)).show();
+                    choosePlace(data,origin,input.getText().toString());
                 });}
             });
         }).show();
@@ -231,11 +242,13 @@ final class MapsTripSheet {
             point.addProperty("coordinate_type","WGS84");
         } else {toast("地点坐标待确认");return;}
         point.addProperty("name",choice.getName());
-        if(origin){start=point;invalidate();return;}
+        if(origin){gpsStart=false;start=point;invalidate();return;}
         LinearLayout l=column();
         EditText name=field(l,choice.getName(),"自定义站名");
         Spinner role=new Spinner(host);
         role.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_spinner_dropdown_item,roles));
+        if ("车站".equals(choice.getPlaceKind())) role.setSelection(2);
+        if ("入口".equals(choice.getPlaceKind())) role.setSelection(1);
         l.addView(role);
         box("确认站名和地点类型").setView(l).setPositiveButton("加入规划",(d,w)->{
             String label=name.getText().toString().trim();
@@ -250,10 +263,151 @@ final class MapsTripSheet {
         }).show();
     }
 
+    private void choosePlace(LocationSearchClient.LocationResult data,boolean origin,String query) {
+        List<LocationSearchClient.LocationResult> list=data.getCandidates();
+        if(list.isEmpty() && data.hasNavigableCoordinates()) list.add(data);
+        if(list.isEmpty() && query==null){toast("没有匹配的门牌，请补充城市或区名");return;}
+        String[] names=new String[list.size()];
+        for(int i=0;i<list.size();i++) {
+            LocationSearchClient.LocationResult item=list.get(i);
+            String kind=item.getPlaceKind();
+            names[i]=item.getName()+(kind.isEmpty() ? "" : " · "+kind)+"\n"+item.getAddress();
+        }
+        MaterialAlertDialogBuilder chooser=box("确认地点 · "+data.getAttribution());
+        if (names.length>0) chooser.setItems(names,(d,i)->confirm(list.get(i),origin));
+        else chooser.setMessage("没有可确认的地点，尝试按地址核对。");
+        if (query!=null) chooser.setNeutralButton("按地址核对",(d,w)->resolveAddress(query,origin));
+        chooser.show();
+    }
+
+    private void resolveAddress(String query,boolean origin) {
+        if(query.trim().isEmpty()){toast("请填写城市、街道或门牌");return;}
+        JsonObject req=new JsonObject();
+        req.addProperty("keyword",query.trim());
+        post("routes/address",req,data->{
+            try {
+                LocationSearchClient.LocationResult parsed=LocationSearchClient
+                        .parseGatewayResult(data.toString()).locationResult;
+                choosePlace(parsed,origin,null);
+            } catch(IOException e){toast("地址结果不可用，请尝试地名搜索");}
+        });
+    }
+
+    private void askLocation() {
+        box("使用一次当前位置？")
+                .setMessage("仅本次规划使用。点击计算或查看地图时，巡礼服务会将起点坐标提交给 Google。起点不会保存到行程。")
+                .setPositiveButton("允许本次使用",(d,w)->{
+                    if (!valid()) return;
+                    String fine=android.Manifest.permission.ACCESS_FINE_LOCATION;
+                    String coarse=android.Manifest.permission.ACCESS_COARSE_LOCATION;
+                    if(host.checkSelfPermission(fine)==0 || host.checkSelfPermission(coarse)==0){
+                        locate();return;
+                    }
+                    androidx.activity.ComponentActivity owner=(androidx.activity.ComponentActivity)host;
+                    if(permission==null) permission=owner.getActivityResultRegistry().register(
+                            "maps-trip-"+UUID.randomUUID(),
+                            new androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+                            grants->{
+                                if(!valid()) return;
+                                if(grants.containsValue(true)) locate();
+                                else toast("未获得定位权限，可以手动选择出发地");
+                            });
+                    permission.launch(new String[]{fine,coarse});
+                }).show();
+    }
+
+    private void locate() {
+        if(gps==null) gps=new NativeLocationHelper(host);
+        int ticket=++generation;
+        submitting=true;render();
+        gps.startSingleLocation(new DeviceLocationProvider.LocationCallback() {
+            public void onSuccess(double latitude,double longitude,String address) {
+                if(ticket!=generation || !valid()) return;
+                submitting=false;
+                start=new JsonObject();
+                start.addProperty("coordinate_type","WGS84");
+                start.addProperty("name","当前位置");
+                start.addProperty("latitude",latitude);
+                start.addProperty("longitude",longitude);
+                gpsStart=true;invalidate();
+            }
+            public void onFailure(String reason) {
+                if(ticket!=generation || !valid()) return;
+                submitting=false;render();toast(reason);
+            }
+        });
+    }
+
+    private void addWaypoints(JsonObject req) {
+        req.addProperty("start_kind",gpsStart?"current_location":"confirmed_spot");
+        if(gpsStart)req.addProperty("use_current_location",true);
+        req.add("start",start);
+        req.add("stops",new Gson().toJsonTree(stops));
+    }
+
+    private void routeMap() {
+        if (map!=null) {
+            label(shownLeg<0 ? "全程步行图 · S 为起点，蓝色为去程，红色为返程" : segment(shownLeg));
+            ImageView image=new ImageView(host);
+            image.setAdjustViewBounds(true);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setContentDescription("Google Maps 步行路线图");
+            image.setImageBitmap(map);
+            body.addView(image,LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);
+        }
+        if (mapFailed) label("暂时无法显示地图，可切换分段或查看下方时间线。");
+        action(map==null ? "查看行程地图" : "切换全程或分段地图",()->{
+            if(map==null && !mapFailed){loadMap(-1);return;}
+            String[] options=new String[1+stops.size()+(returnTrip?1:0)];
+            options[0]="全程步行图";
+            for(int i=1;i<options.length;i++) options[i]=segment(i-1);
+            box("选择路线").setItems(options,(d,i)->loadMap(i-1)).show();
+        });
+    }
+
+    private String segment(int index) {
+        String from=index==0 ? "S "+str(start,"name") : index+" "+str(stops.get(index-1),"name");
+        String to=index==stops.size() ? "S "+str(start,"name") : (index+1)+" "+str(stops.get(index),"name");
+        return from+" → "+to;
+    }
+
+    private void loadMap(int leg) {
+        if(submitting || !valid())return;
+        int ticket=++generation;
+        JsonObject req=new JsonObject();
+        addWaypoints(req);
+        req.addProperty("leg",leg);
+        req.addProperty("return_trip",returnTrip);
+        submitting=true;map=null;mapFailed=false;render();
+        Request request=sites.newRequestBuilder(sites.newUrlBuilder("api/app/agent/routes/map").build())
+                .header("Accept","image/png")
+                .post(RequestBody.create(req.toString(),MediaType.get("application/json; charset=utf-8"))).build();
+        active=http.newCall(request);
+        active.enqueue(new Callback() {
+            private void finish(android.graphics.Bitmap bitmap) {
+                host.runOnUiThread(()->{
+                    if(ticket!=generation || !valid())return;
+                    submitting=false;map=bitmap;mapFailed=map==null;shownLeg=leg;
+                    render();
+                });
+            }
+            public void onFailure(Call c,IOException e){finish(null);}
+            public void onResponse(Call c,Response response) {
+                try(Response r=response) {
+                    if(!r.isSuccessful() || !r.header("Content-Type","").startsWith("image/png")){
+                        finish(null);return;
+                    }
+                    finish(android.graphics.BitmapFactory.decodeStream(r.body().byteStream()));
+                }catch(RuntimeException e){finish(null);}
+            }
+        });
+    }
+
     private void preview(boolean optimize) {
         JsonObject req=new JsonObject();
-        req.addProperty("maps_version",1);req.addProperty("start_kind","confirmed_spot");
-        req.add("start",start);req.add("stops",new Gson().toJsonTree(stops));
+        map=null;mapFailed=false;
+        req.addProperty("maps_version",1);
+        addWaypoints(req);
         req.addProperty("depart_at",iso.format(read(depart)));
         if(returnTrip)req.addProperty("return_by",iso.format(read(deadline)));
         req.addProperty("optimize",optimize);

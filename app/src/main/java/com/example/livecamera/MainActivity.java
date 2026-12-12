@@ -2966,7 +2966,8 @@ public class MainActivity extends AppCompatActivity {
                     ivPin.setImageTintList(ColorStateList.valueOf(palette.primary));
                 }
                 if (tvName != null) {
-                    tvName.setText(chosen.getName());
+                    tvName.setText(chosen.getPlaceKind().isEmpty() ? chosen.getName()
+                            : chosen.getName() + " · " + chosen.getPlaceKind());
                     tvName.setTextColor(palette.textPrimary);
                 }
                 if (tvAddress != null) {

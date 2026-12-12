@@ -188,6 +188,20 @@ public class TourInfoApiClient {
         }
     }
 
+    void revokeSession(@NonNull String token, @NonNull Runnable failed) {
+        HttpUrl url = requireBaseUrl().addPathSegments("api/auth/logout").build();
+        executePost(url, new LinkedHashMap<>(), Object.class, token, new ApiCallback<Object>() {
+            public void onSuccess(Object ignored) {}
+            public void onFailure(Exception error) {
+                if (!(error instanceof Unauthenticated)) failed.run();
+            }
+        });
+    }
+
+    static final class Unauthenticated extends IOException {
+        Unauthenticated(String message) { super(message); }
+    }
+
     public void login(
             @Nullable String username,
             @Nullable String password,
@@ -689,7 +703,8 @@ public class TourInfoApiClient {
                         String message = isCloudflareHtmlBlock(closeable)
                                 ? "服务连接被安全网关拦截，请稍后重试"
                                 : parseErrorMessage(body, closeable.code());
-                        notifyFailure(callback, new IOException(message));
+                        notifyFailure(callback, closeable.code() == 401
+                                ? new Unauthenticated(message) : new IOException(message));
                         return;
                     }
                     if (anonymousSupport != null) anonymousSupport.captureAnonymousSession(closeable);

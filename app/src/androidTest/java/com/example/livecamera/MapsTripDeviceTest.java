@@ -43,15 +43,24 @@ public class MapsTripDeviceTest {
         assumeTrue(BuildConfig.SITES_BASE_URL.equals("http://127.0.0.1:17581"));
         TourAuthSession session=new TourAuthSession(context);
         String payload="{\"username\":\"qa_"+UUID.randomUUID()+"\",\"password\":\""+UUID.randomUUID()+"\"}";
-        Request request=new Request.Builder().url(BuildConfig.SITES_BASE_URL+"/api/auth/register")
+        Request request=new Request.Builder().header("X-Client-Platform","android").url(BuildConfig.SITES_BASE_URL+"/api/auth/register")
                 .post(RequestBody.create(payload,MediaType.get("application/json"))).build();
         try(Response response=new OkHttpClient().newCall(request).execute()){
             assertEquals(201,response.code());
-            session.save(new Gson().fromJson(SitesApiSupport.unwrapData(response.body().string()),TourAuthResult.class));
+            TourAuthResult account=new Gson().fromJson(SitesApiSupport.unwrapData(response.body().string()),TourAuthResult.class);
+            assertEquals(2592000L,account.getExpiresIn());
+            session.save(account);
         }
         assertTrue(session.isLoggedIn());
         try(ActivityScenario<TravelPlanActivity> scene=ActivityScenario.launch(TravelPlanActivity.class)){
             onView(withId(R.id.btnMapsTrip)).perform(click());
+            tap("用当前位置出发");
+            tap("取消");
+            tap("选择出发地");
+            onView(isAssignableFrom(EditText.class)).perform(replaceText("東京都江東区有明3丁目11-1"),closeSoftKeyboard());
+            tap("按地址核对");
+            waitFor("11-1 Ariake");
+            tap("取消");
             search("秋葉原駅","Akihabara Station",true);
             search("神田明神","神田神社",false);
             search("神田明神 随神門","Zuishin Gate",false);
@@ -59,6 +68,13 @@ public class MapsTripDeviceTest {
             tap("比较推荐顺序");
             waitFor("当前顺序").check(matches(withText(containsString("Asia/Tokyo"))))
                     .check(matches(withText(containsString("合计步行"))));
+            tap("查看行程地图");
+            waitFor("全程步行图");
+            onView(withContentDescription("Google Maps 步行路线图")).check(matches(isEnabled()));
+            tap("切换全程或分段地图");
+            tap("→ 1 ");
+            waitFor("切换全程或分段地图");
+            onView(withContentDescription("Google Maps 步行路线图")).check(matches(isEnabled()));
             tap("采纳建议并重新核对");
             waitFor("当前顺序").check(matches(withText(containsString("合计步行"))));
             tap("撤销推荐顺序");
@@ -75,6 +91,13 @@ public class MapsTripDeviceTest {
             tap("搜索");tap("东京国际会展中心");
             tap("查看开放时间与步行路线");
             waitFor("赶不上返程");
+            if ("emulator".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("gpsFixture"))) {
+                tap("用当前位置出发");
+                tap("允许本次使用");
+                waitFor("从 当前位置");
+                tap("查看开放时间与步行路线");
+                waitFor("当前顺序").check(matches(withText(containsString("合计步行"))));
+            }
         }
         // Inject only the vision payload. Candidate lookup and the subsequent requests use the local Worker.
         try(ActivityScenario<MainActivity> home=ActivityScenario.launch(MainActivity.class)){
