@@ -185,6 +185,7 @@ public final class AgentAssistantController {
     private int compressionCount = 0;
     private boolean isCompacting = false;
     private TourInfoApiClient planClient;
+    private final TravelPlanConversation planConversation = new TravelPlanConversation();
     private int planActionId;
     private String sessionId = "";
     private String currentSessionTitle = "";
@@ -1114,10 +1115,11 @@ public final class AgentAssistantController {
             refreshContextMeter();
         }
 
-        TravelPlanCommand planCommand = TravelPlanCommand.parse(clean);
+        int request = ++planActionId;
+        planConversation.bind(sessionId, authSession.getToken());
+        TravelPlanCommand planCommand = TravelPlanCommand.parse(clean, planConversation.hasContext());
         if (planCommand != null && (explicitIntent == null || explicitIntent.isEmpty())) {
             if (planClient == null) planClient = TourManagementBackendConfig.newClient(activity);
-            int request = ++planActionId;
             String chat = sessionId;
             new TravelPlanActions(activity, authSession, planClient,
                     () -> !destroyed && request == planActionId && java.util.Objects.equals(chat, sessionId),
@@ -1125,9 +1127,10 @@ public final class AgentAssistantController {
                         appendLocalAssistantBubble("待出行计划", message);
                         persistCurrentSessionIfNonEmpty();
                         scrollToBottomSmooth();
-                    }, () -> TravelPlanActivity.notifyPlansChanged(activity)).handle(planCommand, clean);
+                    }, () -> TravelPlanActivity.notifyPlansChanged(activity), planConversation).handle(planCommand, clean);
             return;
         }
+        planConversation.clear();
 
         isRequestRunning = true;
         userPausedAutoScroll = false;
@@ -4962,6 +4965,8 @@ public final class AgentAssistantController {
     }
 
     private void resetConversationWorkspace(@NonNull String initialProjectId, boolean persistBeforeReset) {
+        ++planActionId;
+        planConversation.clear();
         if (persistBeforeReset) {
             persistCurrentSessionIfNonEmpty();
         }
@@ -5021,6 +5026,8 @@ public final class AgentAssistantController {
 
         String appUserId = authSession.getCurrentAppUserId();
         AgentSessionStore.SavedSession target = sessionStore.getSession(appUserId, saved.sessionId);
+        ++planActionId;
+        planConversation.clear();
         if (target == null) {
             target = saved;
         }

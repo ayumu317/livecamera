@@ -94,6 +94,101 @@ public class TravelPlanActionsDeviceTest {
         credential = login.getToken();
     }
 
+    @Test public void followDisplayedOrderAndRejectStaleConfirmation() throws Exception {
+        registerLocalAccount();
+        String plans = "admin/travel-plans";
+        int id = call(plans, "{\"plan_name\":\"台场\",\"destination_name\":\"东京\"}").get("id").getAsInt();
+        call(plans, "{\"plan_name\":\"另一份计划\",\"destination_name\":\"京都\"}");
+        String path = plans + "/" + id;
+        call(path + "/attractions/from-place", "{\"title\":\"水之广场\"}");
+        try (ActivityScenario<AgentAssistantActivity> screen = ActivityScenario.launch(AgentAssistantActivity.class)) {
+            send("查询我的待出行计划");
+            waitFor("共 2 个待出行计划");
+            call(plans, "{\"plan_name\":\"后来插入的计划\",\"destination_name\":\"东京\"}");
+            send("查看第二个");
+            waitFor("第1站 · 水之广场");
+            send("把刚才第二个计划删掉");
+            waitFor("将同时删除1 个站点");
+            tap("取消");
+            assertEquals(3, call(plans, null).get("total").getAsInt());
+            send("移除第一站");
+            waitFor("移除这个站点");
+            call(path + "/attractions/from-place", "{\"title\":\"其他设备新增\"}");
+            tap("确认移除站点");
+            waitFor("计划内容有变化");
+            assertEquals(2, call(path + "/overview", null).getAsJsonArray("attractions").size());
+            send("删除第二个计划");
+            waitFor("没有这个序号");
+            assertEquals(3, call(plans, null).get("total").getAsInt());
+        }
+    }
+
+    @Test public void editThenReplaceAndMoveInOneChat() throws Exception {
+        registerLocalAccount();
+        String plans = "admin/travel-plans";
+        int id = call(plans, "{\"plan_name\":\"东京\",\"destination_name\":\"东京\"}").get("id").getAsInt();
+        int target = call(plans, "{\"plan_name\":\"收集路线\",\"destination_name\":\"东京\"}").get("id").getAsInt();
+        String path = plans + "/" + id;
+        call(path + "/attractions/from-place", "{\"title\":\"旧机位\",\"latitude\":35.4,\"longitude\":139.2}");
+        try (ActivityScenario<AgentAssistantActivity> screen = ActivityScenario.launch(AgentAssistantActivity.class)) {
+            send("查看计划「东京」");
+            waitFor("第1站 · 旧机位");
+            send("改名为「秋日东京」，改成三天，2027年1月31日出发");
+            tap("预览修改");
+            waitFor("2027-02-02");
+            assertEquals("东京", call(path + "/overview", null).getAsJsonObject("plan").get("plan_name").getAsString());
+            onView(withText("确认修改")).perform(click());
+            waitFor("共 3 天");
+            JsonObject saved = call(path + "/overview", null).getAsJsonObject("plan");
+            assertEquals("秋日东京", saved.get("plan_name").getAsString());
+            assertEquals("2027-02-02", saved.get("end_date").getAsString());
+            send("把第一站换成秋叶原");
+            tap("预览替换");
+            waitFor("确认替换站点");
+            onView(withText("确认替换")).perform(click());
+            waitFor("第1站 · 秋叶原");
+            assertTrue(call(path + "/overview", null).getAsJsonArray("attractions").get(0).getAsJsonObject().get("latitude").isJsonNull());
+            send("加一站「神田」");
+            tap("确认添加");
+            waitFor("第2站 · 神田");
+            send("把第一站和第二站移到另一个计划");
+            tap("1. 秋叶原");
+            tap("2. 神田");
+            tap("选择目标计划");
+            tap("· #" + target);
+            waitFor("确认移动 2 个站点");
+            assertEquals(2, call(path + "/overview", null).getAsJsonArray("attractions").size());
+            onView(withText("确认移动")).perform(click());
+            waitFor("已移动 2 个站点");
+            assertEquals(0, call(path + "/overview", null).getAsJsonArray("attractions").size());
+            assertEquals(2, call(plans + "/" + target + "/overview", null).getAsJsonArray("attractions").size());
+        }
+    }
+
+    @Test public void legacyServiceStillEditsAndNeverSplitsAnUnsupportedMove() throws Exception {
+        assumeTrue("true".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("legacyOverview")));
+        registerLocalAccount();
+        String plans = "admin/travel-plans";
+        int id = call(plans, "{\"plan_name\":\"兼容测试\",\"destination_name\":\"东京\"}").get("id").getAsInt();
+        String path = plans + "/" + id;
+        call(path + "/attractions/from-place", "{\"title\":\"保留站点\"}");
+        assertFalse(call(path + "/overview?for_change=1", null).has("change_version"));
+        try (ActivityScenario<AgentAssistantActivity> screen = ActivityScenario.launch(AgentAssistantActivity.class)) {
+            send("查看行程");
+            waitFor("第1站 · 保留站点");
+            send("改成三天，周五出发");
+            tap("预览修改");
+            waitFor("确认修改行程");
+            onView(withText("确认修改")).perform(click());
+            waitFor("共 3 天");
+            send("把第一站移到另一个计划");
+            waitFor("当前服务尚未支持安全替换");
+            JsonObject saved = call(path + "/overview", null);
+            assertEquals(3, saved.getAsJsonObject("plan").get("travel_days").getAsInt());
+            assertEquals("保留站点", saved.getAsJsonArray("attractions").get(0).getAsJsonObject().get("attraction_name").getAsString());
+        }
+    }
+
     @Test public void confirmOnlyOwnPendingPlan() throws Exception {
         registerLocalAccount();
         String plans = "admin/travel-plans";

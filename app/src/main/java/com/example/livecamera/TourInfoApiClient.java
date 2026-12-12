@@ -544,6 +544,11 @@ public class TourInfoApiClient {
             @Nullable String token,
             @Nullable ApiCallback<TourTravelPlanOverviewResult> callback
     ) {
+        getTravelPlanOverview(planId, token, false, callback);
+    }
+
+    void getTravelPlanOverview(int planId, String token, boolean forChange,
+                               ApiCallback<TourTravelPlanOverviewResult> callback) {
         if (planId <= 0) {
             notifyFailure(callback, new IllegalArgumentException("planId is invalid"));
             return;
@@ -552,10 +557,9 @@ public class TourInfoApiClient {
             notifyFailure(callback, new IllegalArgumentException("token is empty"));
             return;
         }
-        HttpUrl url = requireBaseUrl()
-                .addPathSegments("api/admin/travel-plans/" + planId + "/overview")
-                .build();
-        executeGet(url, TourTravelPlanOverviewResult.class, token, callback);
+        HttpUrl.Builder url = requireBaseUrl().addPathSegments("api/admin/travel-plans/" + planId + "/overview");
+        if (forChange) url.addQueryParameter("for_change", "1");
+        executeGet(url.build(), TourTravelPlanOverviewResult.class, token, callback);
     }
 
     public void addPlaceToTravelPlan(
@@ -576,6 +580,23 @@ public class TourInfoApiClient {
                 .addPathSegments("api/admin/travel-plans/" + planId + "/attractions/from-place")
                 .build();
         executePost(url, payload.values, TourTravelAttractionResult.class, token, callback);
+    }
+
+    static final class PlanConflict extends IOException { }
+
+    void applyPlanChange(TourTravelPlanOverviewResult data, String action, Map<String, Object> fields,
+                         String token, ApiCallback<Void> callback) {
+        Map<String, Object> body = new LinkedHashMap<>(fields);
+        body.put("plan_id", data.getPlan().getId());
+        body.put("version", data.getChangeVersion());
+        body.put("action", action);
+        HttpUrl url = requireBaseUrl().addPathSegments("api/app/agent/plan-changes").build();
+        executePost(url, body, Void.class, token, callback);
+    }
+
+    void editTravelPlan(int id, TravelPlanEdit edit, String token, ApiCallback<TourTravelPlanResult> callback) {
+        HttpUrl url = requireBaseUrl().addPathSegments("api/admin/travel-plans/" + id).build();
+        executePut(url, edit.changes, TourTravelPlanResult.class, token, callback);
     }
 
     public void deleteTravelPlan(int planId, String token, ApiCallback<Void> callback) {
@@ -752,6 +773,10 @@ public class TourInfoApiClient {
                         String message = isCloudflareHtmlBlock(closeable)
                                 ? "服务连接被安全网关拦截，请稍后重试"
                                 : parseErrorMessage(body, closeable.code());
+                        if (closeable.code() == 409 && "/api/app/agent/plan-changes".equals(request.url().encodedPath())) {
+                            notifyFailure(callback, new PlanConflict());
+                            return;
+                        }
                         notifyFailure(callback, closeable.code() == 401
                                 ? new Unauthenticated(message) : new IOException(message));
                         return;

@@ -7,6 +7,15 @@ import java.util.Map;
 
 public class TourTravelPlanOverviewResult {
 
+    @SerializedName("change_version")
+    private String changeVersion;
+
+    String getChangeVersion() { return changeVersion; }
+
+    boolean supportsGuardedChanges() {
+        return changeVersion != null && changeVersion.matches("[0-9a-f]{64}");
+    }
+
     @SerializedName("plan")
     private TourTravelPlanResult plan;
 
