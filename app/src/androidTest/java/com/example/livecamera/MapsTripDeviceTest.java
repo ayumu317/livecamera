@@ -19,7 +19,7 @@ import static org.junit.Assume.assumeTrue;
 
 public class MapsTripDeviceTest {
     private ViewInteraction waitFor(String text) throws Exception {
-        for(int i=0;i<60;i++){
+        for(int i=0;i<30;i++){
             try {return onView(withText(containsString(text))).check(matches(isEnabled()));}
             catch(androidx.test.espresso.NoMatchingViewException | AssertionError e){Thread.sleep(250);}
         }
@@ -27,6 +27,7 @@ public class MapsTripDeviceTest {
     }
     private void tap(String text) throws Exception {
         ViewInteraction v=waitFor(text);
+        Thread.sleep(380); // Let OEM dialog transitions finish before injecting a tap.
         try {v.perform(scrollTo(),click());}
         catch(androidx.test.espresso.PerformException e){v.perform(click());}
     }
@@ -37,6 +38,29 @@ public class MapsTripDeviceTest {
         if(!origin)tap("加入规划");
     }
 
+    private void pinch(WalkingMap map){
+        android.app.Instrumentation device=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+        int[] xy=new int[2];
+        device.runOnMainSync(()->map.getLocationOnScreen(xy));
+        long start=android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent.PointerProperties[] fingers=new android.view.MotionEvent.PointerProperties[2];
+        android.view.MotionEvent.PointerCoords[] points=new android.view.MotionEvent.PointerCoords[2];
+        for(int i=0;i<2;i++){
+            fingers[i]=new android.view.MotionEvent.PointerProperties();fingers[i].id=i;fingers[i].toolType=1;
+            points[i]=new android.view.MotionEvent.PointerCoords();points[i].pressure=1;points[i].size=1;
+            points[i].y=xy[1]+map.getHeight()*.5f;
+        }
+        for(int i=0;i<14;i++){
+            float distance=map.getWidth()*(.11f+.019f*i);
+            points[0].x=xy[0]+map.getWidth()*.5f-distance;
+            points[1].x=xy[0]+map.getWidth()*.5f+distance;
+            int action=i==0?0:i==1?261:i==12?262:i==13?1:2;
+            android.view.MotionEvent e=android.view.MotionEvent.obtain(start,android.os.SystemClock.uptimeMillis(),
+                action,i==0||i==13?1:2,fingers,points,0,0,1f,1f,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
+            device.sendPointerSync(e);e.recycle();android.os.SystemClock.sleep(25);
+        }
+        device.waitForIdleSync();
+    }
     @Test public void confirmedPlacesRouteAndReceipt() throws Exception {
         Context context=ApplicationProvider.getApplicationContext();
         assumeTrue(context.getPackageName().equals("com.example.livecamera.mapsqa"));
@@ -65,26 +89,49 @@ public class MapsTripDeviceTest {
             search("神田明神","神田神社",false);
             search("神田明神 随神門","Zuishin Gate",false);
             search("明神男坂","Otoko-zaka",false);
+            tap("Zuishin Gate");tap("更改地点类型");tap("入口");
             tap("比较推荐顺序");
             waitFor("当前顺序").check(matches(withText(containsString("Asia/Tokyo"))))
                     .check(matches(withText(containsString("合计步行"))));
             tap("查看行程地图");
             waitFor("全程步行图");
             onView(withContentDescription("Google Maps 步行路线图")).check(matches(isEnabled()));
+            waitFor("地图数据");
+            WalkingMap[] live=new WalkingMap[1];
+            onView(withContentDescription("Google Maps 步行路线图")).perform(scrollTo()).check((v,e)->live[0]=(WalkingMap)v);
+            double initial=live[0].zoomLevel(),center=live[0].centerX();
+            pinch(live[0]);
+            assertTrue(live[0].zoomLevel()>initial);
+            Thread.sleep(1400);
+            onView(withContentDescription("放大地图")).perform(scrollTo(),click());
+            Thread.sleep(1700);
+            onView(withContentDescription("Google Maps 步行路线图")).perform(scrollTo(),swipeLeft());
+            Thread.sleep(1700);
+            assertTrue(Math.abs(live[0].centerX()-center)>1e-8);
+            onView(withContentDescription("复位地图")).perform(scrollTo(),click());
+            waitFor("地图数据");
+            assertEquals(initial,live[0].zoomLevel(),1e-5);
+            Thread.sleep(1700);
+            tap("现场工具");tap("入口街景");tap("Zuishin Gate");
+            waitFor("打开街景");tap("打开街景");waitFor("返回路线");tap("返回路线");
+            tap("现场工具");tap("步行圈");tap("15 分钟");waitFor("逐站往返");tap("完成");
+            tap("现场工具");tap("分段爬升");tap("→ 1 ");waitFor("步行起伏");tap("完成");
+            tap("现场工具");tap("到达时天气");tap("神田神社");waitFor("降水概率");
+            tap("试排室内路线");tap("神田神社");tap("试算");waitFor("室内备选");tap("取消");
             tap("切换全程或分段地图");
             tap("→ 1 ");
-            waitFor("切换全程或分段地图");
+            waitFor("地图数据");
             onView(withContentDescription("Google Maps 步行路线图")).check(matches(isEnabled()));
             tap("采纳建议并重新核对");
             waitFor("当前顺序").check(matches(withText(containsString("合计步行"))));
             tap("撤销推荐顺序");
             waitFor("1  神田神社");
-            tap("新建行程并保存站点");
+            tap("保存站点");tap("新建行程并保存站点");
             onView(isAssignableFrom(EditText.class)).perform(replaceText("神田三站"),closeSoftKeyboard());
             tap("预览");tap("确认写入行程");
             Thread.sleep(1800);
             onView(withId(R.id.btnMapsTrip)).perform(click());
-            tap("读取所选行程");
+
             waitFor("Otoko-zaka");
             tap("选择出发地");
             onView(isAssignableFrom(EditText.class)).perform(replaceText("東京ビッグサイト"),closeSoftKeyboard());
@@ -92,7 +139,7 @@ public class MapsTripDeviceTest {
             tap("查看开放时间与步行路线");
             waitFor("赶不上返程");
             if ("emulator".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("gpsFixture"))) {
-                tap("用当前位置出发");
+                tap("编辑路线");tap("用当前位置出发");
                 tap("允许本次使用");
                 waitFor("从 当前位置");
                 tap("查看开放时间与步行路线");
@@ -118,7 +165,7 @@ public class MapsTripDeviceTest {
             });
             tap("东京国际会展中心");tap("确认并规划行程");tap("加入规划");
             waitFor("1  东京国际会展中心");
-            tap("追加到已有行程");tap("神田三站");
+            tap("保存站点");tap("追加到已有行程");tap("神田三站");
             waitFor("确认写入行程");
             tap("取消");
         } finally { session.clear(); }

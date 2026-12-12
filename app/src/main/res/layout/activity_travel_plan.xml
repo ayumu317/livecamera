@@ -106,7 +106,7 @@
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
                 android:layout_marginTop="12dp"
-                android:text="步行规划与开放时间"
+                android:text="规划步行路线"
                 tools:ignore="HardcodedText" />
 
             <!-- Rich Empty / Logged-Out / Sync-Paused Card -->
