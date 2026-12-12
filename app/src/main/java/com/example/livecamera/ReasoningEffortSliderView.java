@@ -192,7 +192,7 @@ public class ReasoningEffortSliderView extends View {
         );
         sheenPaint.setShader(sheenShader);
 
-        int accent = AgentModelSettings.effortAccentColorForIndex(tier);
+        int accent = AgentModelSettings.effortAccentColorForIndex(tier, darkTheme);
         thumbStrokePaint.setColor(ultraFast && tier >= 3 ? Color.parseColor("#F59E0B") : accent);
         int haloCenter = Color.argb(tier >= 4 ? 130 : 82, Color.red(accent), Color.green(accent), Color.blue(accent));
         thumbGlowShader = new RadialGradient(0f, 0f, dp(24f), haloCenter, 0x00000000, Shader.TileMode.CLAMP);

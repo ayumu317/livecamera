@@ -56,6 +56,13 @@ public class FeatureGuideActivity extends AppCompatActivity {
         applyWindowInsets();
         AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainFeatureGuide));
         applyGuideThemeAccents();
+        UiMotionHelper.staggerSpringPopIn(
+                50L,
+                findViewById(R.id.cardGuideHero),
+                findViewById(R.id.cardGuideSteps),
+                findViewById(R.id.cardGuideModes),
+                findViewById(R.id.cardGuideTips)
+        );
         ViewCompat.requestApplyInsets(findViewById(R.id.mainFeatureGuide));
     }
 

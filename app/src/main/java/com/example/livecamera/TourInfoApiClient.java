@@ -102,6 +102,74 @@ public class TourInfoApiClient {
         }
     }
 
+    public static final class TravelPlanCreatePayload {
+        private final Map<String, Object> values = new LinkedHashMap<>();
+
+        @NonNull
+        public TravelPlanCreatePayload put(String key, @Nullable Object value) {
+            if (!isBlank(key) && value != null) {
+                values.put(key, value);
+            }
+            return this;
+        }
+
+        @NonNull
+        public TravelPlanCreatePayload planName(@Nullable String planName) {
+            if (!isBlank(planName)) {
+                values.put("plan_name", planName.trim());
+            }
+            return this;
+        }
+
+        @NonNull
+        public TravelPlanCreatePayload destinationName(@Nullable String destinationName) {
+            if (!isBlank(destinationName)) {
+                values.put("destination_name", destinationName.trim());
+            }
+            return this;
+        }
+
+        @NonNull
+        public TravelPlanCreatePayload travelStatus(@Nullable String travelStatus) {
+            if (!isBlank(travelStatus)) {
+                values.put("travel_status", travelStatus.trim());
+            }
+            return this;
+        }
+
+        @NonNull
+        public TravelPlanCreatePayload startDate(@Nullable String startDate) {
+            if (!isBlank(startDate)) {
+                values.put("start_date", startDate.trim());
+            }
+            return this;
+        }
+
+        @NonNull
+        public TravelPlanCreatePayload travelDays(int travelDays) {
+            if (travelDays > 0) {
+                values.put("travel_days", travelDays);
+            }
+            return this;
+        }
+
+        @NonNull
+        public TravelPlanCreatePayload destinationSummary(@Nullable String destinationSummary) {
+            if (!isBlank(destinationSummary)) {
+                values.put("destination_summary", destinationSummary.trim());
+            }
+            return this;
+        }
+
+        @NonNull
+        public TravelPlanCreatePayload description(@Nullable String description) {
+            if (!isBlank(description)) {
+                values.put("description", description.trim());
+            }
+            return this;
+        }
+    }
+
     public static final class ProfilePayload {
         private final Map<String, Object> values = new LinkedHashMap<>();
 
@@ -465,6 +533,56 @@ public class TourInfoApiClient {
         executePost(url, payload.values, TourTravelAttractionResult.class, token, callback);
     }
 
+    public void createTravelPlan(
+            @NonNull TravelPlanCreatePayload payload,
+            @NonNull String authToken,
+            @NonNull ApiCallback<TourTravelPlanResult> callback
+    ) {
+        if (isBlank(authToken)) {
+            notifyFailure(callback, new IllegalArgumentException("token is empty"));
+            return;
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : payload.values.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            Object value = entry.getValue();
+            if (value instanceof String) {
+                String trimmed = ((String) value).trim();
+                if (!trimmed.isEmpty()) {
+                    body.put(entry.getKey(), trimmed);
+                }
+            } else {
+                body.put(entry.getKey(), value);
+            }
+        }
+        String planName = body.get("plan_name") instanceof String ? (String) body.get("plan_name") : null;
+        String destinationName = body.get("destination_name") instanceof String
+                ? (String) body.get("destination_name")
+                : null;
+        if (isBlank(planName)) {
+            notifyFailure(callback, new IllegalArgumentException("plan_name is empty"));
+            return;
+        }
+        if (isBlank(destinationName)) {
+            notifyFailure(callback, new IllegalArgumentException("destination_name is empty"));
+            return;
+        }
+        Object rawStatus = body.get("travel_status");
+        if (!(rawStatus instanceof String) || isBlank((String) rawStatus)) {
+            body.put("travel_status", "pending");
+        }
+        Object rawDays = body.get("travel_days");
+        if (rawDays instanceof Number && ((Number) rawDays).intValue() <= 0) {
+            body.remove("travel_days");
+        }
+        HttpUrl url = requireBaseUrl()
+                .addPathSegments("api/admin/travel-plans")
+                .build();
+        executePost(url, body, TourTravelPlanResult.class, authToken, callback);
+    }
+
     public void cancelAll() {
         httpClient.dispatcher().cancelAll();
     }
@@ -618,9 +736,20 @@ public class TourInfoApiClient {
     @SuppressWarnings("unchecked")
     private <T> T parseData(@NonNull String responseBody, @NonNull Type dataType) {
         JsonObject root = JsonParser.parseString(responseBody).getAsJsonObject();
-        boolean success = !root.has("success") || root.get("success").getAsBoolean();
+        boolean success;
+        if (root.has("success") && !root.get("success").isJsonNull()) {
+            success = root.get("success").getAsBoolean();
+        } else if (root.has("code") && root.get("code").isJsonPrimitive()
+                && root.get("code").getAsJsonPrimitive().isNumber()) {
+            int code = root.get("code").getAsInt();
+            success = code == 0 || (code >= 200 && code < 300);
+        } else {
+            success = true;
+        }
         if (!success) {
-            String message = root.has("message") ? root.get("message").getAsString() : "management backend error";
+            String message = (root.has("message") && !root.get("message").isJsonNull())
+                    ? root.get("message").getAsString()
+                    : "management backend error";
             throw new IllegalStateException(message);
         }
         if (dataType == Void.class) {

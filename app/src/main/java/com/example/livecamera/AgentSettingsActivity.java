@@ -408,7 +408,7 @@ public class AgentSettingsActivity extends AppCompatActivity {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
         int idx = agentSettings.getReasoningEffortIndex();
         boolean fast = agentSettings.isUltraFastEnabled();
-        int accent = AgentModelSettings.effortAccentColorForIndex(idx);
+        int accent = AgentModelSettings.effortAccentColorForIndex(idx, palette.isDark);
         tvEffortValue.setText((fast ? "⚡ " : "") + AgentModelSettings.effortLabelForIndex(idx));
         tvEffortValue.setTextColor(accent);
         tvEffortDesc.setText(fast
@@ -498,8 +498,7 @@ public class AgentSettingsActivity extends AppCompatActivity {
         btnSave.setText("保存上下文设置");
         btnSave.setAllCaps(false);
         btnSave.setCornerRadius(dp(16));
-        btnSave.setBackgroundTintList(ColorStateList.valueOf(palette.primary));
-        btnSave.setTextColor(Color.WHITE);
+        AppThemeStyler.stylePrimaryFilledButton(btnSave, palette);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bLp.topMargin = dp(14);
         btnSave.setLayoutParams(bLp);
@@ -618,10 +617,7 @@ public class AgentSettingsActivity extends AppCompatActivity {
         View pb = row.findViewById(R.id.pbSettingLoading);
         View swatch = row.findViewById(R.id.vSettingSwatch);
 
-        if (ivIcon != null) {
-            ivIcon.setImageResource(iconRes);
-            ivIcon.setImageTintList(ColorStateList.valueOf(palette.primary));
-        }
+        styleSettingIcon(ivIcon, iconRes, palette);
         if (tvTitle != null) {
             tvTitle.setText(title);
             tvTitle.setTextColor(palette.textPrimary);
@@ -664,10 +660,7 @@ public class AgentSettingsActivity extends AppCompatActivity {
         ImageView ivIcon = row.findViewById(R.id.ivSettingIcon);
         TextView tvTitle = row.findViewById(R.id.tvSettingTitle);
         TextView tvSummary = row.findViewById(R.id.tvSettingSubtitle);
-        if (ivIcon != null) {
-            ivIcon.setImageResource(iconRes);
-            ivIcon.setImageTintList(ColorStateList.valueOf(palette.primary));
-        }
+        styleSettingIcon(ivIcon, iconRes, palette);
         if (tvTitle != null) {
             tvTitle.setText(title);
             tvTitle.setTextColor(palette.textPrimary);
@@ -679,6 +672,23 @@ public class AgentSettingsActivity extends AppCompatActivity {
         if (sw != null) {
             sw.setChecked(checked);
         }
+    }
+
+    private void styleSettingIcon(
+            @Nullable ImageView ivIcon,
+            @DrawableRes int iconRes,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (ivIcon == null) {
+            return;
+        }
+        ivIcon.setImageResource(iconRes);
+        ivIcon.setImageTintList(ColorStateList.valueOf(palette.primary));
+        GradientDrawable iconBg = new GradientDrawable();
+        iconBg.setShape(GradientDrawable.RECTANGLE);
+        iconBg.setCornerRadius(dp(12));
+        iconBg.setColor(palette.softPrimaryBg);
+        ivIcon.setBackground(iconBg);
     }
 
     private int dp(int value) {

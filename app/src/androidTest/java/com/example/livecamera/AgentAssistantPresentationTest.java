@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
@@ -26,9 +27,14 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.security.KeyStore;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @RunWith(AndroidJUnit4.class)
 public class AgentAssistantPresentationTest {
@@ -36,126 +42,133 @@ public class AgentAssistantPresentationTest {
     @Test
     public void fullScreenAgentAssistant_rendersGlassHeaderContextPillAndQuickCards() {
         Context appContext = ApplicationProvider.getApplicationContext();
-        TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
-                "home_result",
-                "LoveLive! 虹咲学园学园偶像同好会",
-                296659,
-                "东京国际展示场",
-                "东京都江东区有明 3-11-1",
-                35.6298,
-                139.7942,
-                0,
-                "",
-                null,
-                null,
-                "",
-                ""
-        );
-        Intent intent = new Intent(appContext, AgentAssistantActivity.class);
-        intent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, snapshot.toJsonString());
+        AgentSettingsSnapshot agentSettingsSnapshot = AgentSettingsSnapshot.capture(appContext);
+        PrefsSnapshot pilgrimPrefsSnapshot = PrefsSnapshot.capture(appContext, PilgrimAssistantStore.PREFS_NAME);
+        try {
+            TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
+                    "home_result",
+                    "LoveLive! 虹咲学园学园偶像同好会",
+                    296659,
+                    "东京国际展示场",
+                    "东京都江东区有明 3-11-1",
+                    35.6298,
+                    139.7942,
+                    0,
+                    "",
+                    null,
+                    null,
+                    "",
+                    ""
+            );
+            Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+            intent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, snapshot.toJsonString());
 
-        try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
-            scenario.onActivity(activity -> {
-                TextView tvTitle = activity.findViewById(R.id.tvSecondaryHeaderTitle);
-                View contextBar = activity.findViewById(R.id.layoutAgentContextBar);
-                TextView tvContext = activity.findViewById(R.id.tvAgentContextText);
-                View btnClear = activity.findViewById(R.id.btnAgentClearContext);
-                View cardWelcome = activity.findViewById(R.id.cardAgentWelcome);
-                View btnSend = activity.findViewById(R.id.btnAgentSend);
+            try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+                scenario.onActivity(activity -> {
+                    TextView tvTitle = activity.findViewById(R.id.tvSecondaryHeaderTitle);
+                    View contextBar = activity.findViewById(R.id.layoutAgentContextBar);
+                    TextView tvContext = activity.findViewById(R.id.tvAgentContextText);
+                    View btnClear = activity.findViewById(R.id.btnAgentClearContext);
+                    View cardWelcome = activity.findViewById(R.id.cardAgentWelcome);
+                    View btnSend = activity.findViewById(R.id.btnAgentSend);
 
-                assertNotNull(tvTitle);
-                assertEquals("巡礼助手", tvTitle.getText().toString());
-                assertEquals(View.VISIBLE, contextBar.getVisibility());
-                assertTrue(tvContext.getText().toString().contains("东京国际展示场"));
-                assertEquals(View.VISIBLE, cardWelcome.getVisibility());
-                assertEquals(View.VISIBLE, btnSend.getVisibility());
+                    assertNotNull(tvTitle);
+                    assertEquals("巡礼助手", tvTitle.getText().toString());
+                    assertEquals(View.VISIBLE, contextBar.getVisibility());
+                    assertTrue(tvContext.getText().toString().contains("东京国际展示场"));
+                    assertEquals(View.VISIBLE, cardWelcome.getVisibility());
+                    assertEquals(View.VISIBLE, btnSend.getVisibility());
 
-                btnClear.performClick();
-                assertEquals(View.GONE, contextBar.getVisibility());
+                    btnClear.performClick();
+                    assertEquals(View.GONE, contextBar.getVisibility());
 
-                // Verify Codex-style reasoning effort popover, 6-stop slider & UltraFast bolt
-                View btnEffort = activity.findViewById(R.id.btnAgentModelEffort);
-                View popover = activity.findViewById(R.id.cardAgentReasoningPopover);
-                ReasoningEffortSliderView slider = activity.findViewById(R.id.sliderReasoningEffort);
-                TextView tvLevel = activity.findViewById(R.id.tvEffortPopoverLevel);
-                View btnFast = activity.findViewById(R.id.btnEffortPopoverFast);
-                View tvFastBadge = activity.findViewById(R.id.tvUltraFastBadge);
-                View btnTopSettings = activity.findViewById(R.id.btnAgentTopSettings);
-                assertNotNull(btnEffort);
-                assertNotNull(popover);
-                assertNotNull(slider);
-                assertNotNull(btnFast);
-                assertNotNull(btnTopSettings);
-                assertEquals(View.GONE, popover.getVisibility());
+                    // Verify Codex-style reasoning effort popover, 6-stop slider & UltraFast bolt
+                    View btnEffort = activity.findViewById(R.id.btnAgentModelEffort);
+                    View popover = activity.findViewById(R.id.cardAgentReasoningPopover);
+                    ReasoningEffortSliderView slider = activity.findViewById(R.id.sliderReasoningEffort);
+                    TextView tvLevel = activity.findViewById(R.id.tvEffortPopoverLevel);
+                    View btnFast = activity.findViewById(R.id.btnEffortPopoverFast);
+                    View tvFastBadge = activity.findViewById(R.id.tvUltraFastBadge);
+                    View btnTopSettings = activity.findViewById(R.id.btnAgentTopSettings);
+                    assertNotNull(btnEffort);
+                    assertNotNull(popover);
+                    assertNotNull(slider);
+                    assertNotNull(btnFast);
+                    assertNotNull(btnTopSettings);
+                    assertEquals(View.GONE, popover.getVisibility());
 
-                btnEffort.performClick();
-                assertEquals(View.VISIBLE, popover.getVisibility());
-                slider.setCurrentStep(4, true);
-                assertEquals("Max", tvLevel.getText().toString());
-                slider.setCurrentStep(5, true);
-                assertEquals("Ultra", tvLevel.getText().toString());
+                    btnEffort.performClick();
+                    assertEquals(View.VISIBLE, popover.getVisibility());
+                    slider.setCurrentStep(4, true);
+                    assertEquals("Max", tvLevel.getText().toString());
+                    slider.setCurrentStep(5, true);
+                    assertEquals("Ultra", tvLevel.getText().toString());
 
-                boolean beforeFast = tvFastBadge.getVisibility() == View.VISIBLE;
-                btnFast.performClick();
-                assertEquals(beforeFast ? View.GONE : View.VISIBLE, tvFastBadge.getVisibility());
-                btnFast.performClick(); // restore cleanly
+                    boolean beforeFast = tvFastBadge.getVisibility() == View.VISIBLE;
+                    btnFast.performClick();
+                    assertEquals(beforeFast ? View.GONE : View.VISIBLE, tvFastBadge.getVisibility());
+                    btnFast.performClick(); // restore cleanly
 
-                // Verify clean PA connectivity pill, Codex-style circular context ring & floating dark popover
-                TextView tvBridgeChip = activity.findViewById(R.id.tvAgentBridgeChip);
-                View layoutCtxStats = activity.findViewById(R.id.layoutAgentContextStats);
-                View ctxRing = activity.findViewById(R.id.viewAgentContextRing);
-                TextView tvCtxMeter = activity.findViewById(R.id.tvAgentContextMeterText);
-                View ctxPopover = activity.findViewById(R.id.cardAgentContextPopover);
-                TextView tvCtxPopoverDetail = activity.findViewById(R.id.tvContextPopoverDetail);
-                View btnCompact = activity.findViewById(R.id.btnAgentCompact);
-                assertNotNull(tvBridgeChip);
-                assertNotNull(layoutCtxStats);
-                assertNotNull(ctxRing);
-                assertNotNull(tvCtxMeter);
-                assertNotNull(ctxPopover);
-                assertNotNull(tvCtxPopoverDetail);
-                assertNotNull(btnCompact);
-                assertEquals(View.VISIBLE, tvBridgeChip.getVisibility());
-                assertTrue(tvBridgeChip.getText().toString().contains("PA"));
-                assertTrue(tvCtxMeter.getText().toString().endsWith("%"));
-                assertEquals(View.GONE, ctxPopover.getVisibility());
+                    // Verify clean PA connectivity pill, Codex-style circular context ring & floating dark popover
+                    TextView tvBridgeChip = activity.findViewById(R.id.tvAgentBridgeChip);
+                    View layoutCtxStats = activity.findViewById(R.id.layoutAgentContextStats);
+                    View ctxRing = activity.findViewById(R.id.viewAgentContextRing);
+                    TextView tvCtxMeter = activity.findViewById(R.id.tvAgentContextMeterText);
+                    View ctxPopover = activity.findViewById(R.id.cardAgentContextPopover);
+                    TextView tvCtxPopoverDetail = activity.findViewById(R.id.tvContextPopoverDetail);
+                    View btnCompact = activity.findViewById(R.id.btnAgentCompact);
+                    assertNotNull(tvBridgeChip);
+                    assertNotNull(layoutCtxStats);
+                    assertNotNull(ctxRing);
+                    assertNotNull(tvCtxMeter);
+                    assertNotNull(ctxPopover);
+                    assertNotNull(tvCtxPopoverDetail);
+                    assertNotNull(btnCompact);
+                    assertEquals(View.VISIBLE, tvBridgeChip.getVisibility());
+                    assertTrue(tvBridgeChip.getText().toString().contains("PA"));
+                    assertTrue(tvCtxMeter.getText().toString().endsWith("%"));
+                    assertEquals(View.GONE, ctxPopover.getVisibility());
 
-                layoutCtxStats.performClick();
-                assertEquals(View.VISIBLE, ctxPopover.getVisibility());
-                assertEquals(View.GONE, popover.getVisibility());
-                String expectedWindow = new AgentModelSettings(appContext).getContextWindowDisplayLabel();
-                assertTrue("Expected popover detail to include " + expectedWindow + " but got: " + tvCtxPopoverDetail.getText(),
-                        tvCtxPopoverDetail.getText().toString().contains(expectedWindow));
-                layoutCtxStats.performClick();
-                assertEquals(View.GONE, ctxPopover.getVisibility());
-            });
-        }
+                    layoutCtxStats.performClick();
+                    assertEquals(View.VISIBLE, ctxPopover.getVisibility());
+                    assertEquals(View.GONE, popover.getVisibility());
+                    String expectedWindow = new AgentModelSettings(appContext).getContextWindowDisplayLabel();
+                    assertTrue("Expected popover detail to include " + expectedWindow + " but got: " + tvCtxPopoverDetail.getText(),
+                            tvCtxPopoverDetail.getText().toString().contains(expectedWindow));
+                    layoutCtxStats.performClick();
+                    assertEquals(View.GONE, ctxPopover.getVisibility());
+                });
+            }
 
-        // Also verify dedicated AgentSettingsActivity shows My PA bridge + server-default advanced direct switch + context window + auto-compact + takeover
-        try (ActivityScenario<AgentSettingsActivity> s2 = ActivityScenario.launch(AgentSettingsActivity.class)) {
-            s2.onActivity(settingsActivity -> {
-                TextView title = settingsActivity.findViewById(R.id.tvSecondaryHeaderTitle);
-                View rowMyPaBridge = settingsActivity.findViewById(R.id.rowAgentMyPaBridge);
-                View rowMyPaDevices = settingsActivity.findViewById(R.id.rowAgentMyPaDevices);
-                View rowAdvancedDirect = settingsActivity.findViewById(R.id.rowAgentAdvancedDirect);
-                View rowCtx = settingsActivity.findViewById(R.id.rowAgentContextWindow);
-                View rowAutoCompact = settingsActivity.findViewById(R.id.rowAgentAutoCompact);
-                View rowAppTakeover = settingsActivity.findViewById(R.id.rowAgentAppTakeover);
-                TextView ctxVal = rowCtx.findViewById(R.id.tvSettingValue);
-                String expectedWindow = new AgentModelSettings(appContext).getContextWindowDisplayLabel();
-                assertEquals("巡礼助手设置", title.getText().toString());
-                assertNotNull(rowMyPaBridge);
-                assertNotNull(rowMyPaDevices);
-                assertNotNull(rowAdvancedDirect);
-                assertEquals(View.VISIBLE, rowMyPaBridge.getVisibility());
-                assertEquals(View.VISIBLE, rowMyPaDevices.getVisibility());
-                assertEquals(View.VISIBLE, rowAdvancedDirect.getVisibility());
-                assertTrue(ctxVal.getText().toString().contains(expectedWindow));
-                assertNotNull(rowAutoCompact);
-                assertNotNull(rowAppTakeover);
-                assertEquals(View.VISIBLE, rowAutoCompact.getVisibility());
-                assertEquals(View.VISIBLE, rowAppTakeover.getVisibility());
-            });
+            // Also verify dedicated AgentSettingsActivity shows My PA bridge + server-default advanced direct switch + context window + auto-compact + takeover
+            try (ActivityScenario<AgentSettingsActivity> s2 = ActivityScenario.launch(AgentSettingsActivity.class)) {
+                s2.onActivity(settingsActivity -> {
+                    TextView title = settingsActivity.findViewById(R.id.tvSecondaryHeaderTitle);
+                    View rowMyPaBridge = settingsActivity.findViewById(R.id.rowAgentMyPaBridge);
+                    View rowMyPaDevices = settingsActivity.findViewById(R.id.rowAgentMyPaDevices);
+                    View rowAdvancedDirect = settingsActivity.findViewById(R.id.rowAgentAdvancedDirect);
+                    View rowCtx = settingsActivity.findViewById(R.id.rowAgentContextWindow);
+                    View rowAutoCompact = settingsActivity.findViewById(R.id.rowAgentAutoCompact);
+                    View rowAppTakeover = settingsActivity.findViewById(R.id.rowAgentAppTakeover);
+                    TextView ctxVal = rowCtx.findViewById(R.id.tvSettingValue);
+                    String expectedWindow = new AgentModelSettings(appContext).getContextWindowDisplayLabel();
+                    assertEquals("巡礼助手设置", title.getText().toString());
+                    assertNotNull(rowMyPaBridge);
+                    assertNotNull(rowMyPaDevices);
+                    assertNotNull(rowAdvancedDirect);
+                    assertEquals(View.VISIBLE, rowMyPaBridge.getVisibility());
+                    assertEquals(View.VISIBLE, rowMyPaDevices.getVisibility());
+                    assertEquals(View.VISIBLE, rowAdvancedDirect.getVisibility());
+                    assertTrue(ctxVal.getText().toString().contains(expectedWindow));
+                    assertNotNull(rowAutoCompact);
+                    assertNotNull(rowAppTakeover);
+                    assertEquals(View.VISIBLE, rowAutoCompact.getVisibility());
+                    assertEquals(View.VISIBLE, rowAppTakeover.getVisibility());
+                });
+            }
+        } finally {
+            pilgrimPrefsSnapshot.restore();
+            agentSettingsSnapshot.restore();
         }
     }
 
@@ -201,25 +214,43 @@ public class AgentAssistantPresentationTest {
         Context appContext = ApplicationProvider.getApplicationContext();
         PaDeviceKeyStore store = new PaDeviceKeyStore(appContext);
         String testUser = "android-keystore-stage-c-selftest";
-        PaDeviceKeyStore.DeviceSigner signer = store.createAndroidSigner(testUser);
+        String alias = "pa_stage_c_ec_" + PaDeviceKeyStore.accountScopeKey(testUser)
+                + "_v" + store.getKeyGeneration(testUser);
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        boolean aliasExistedBefore = ks.containsAlias(alias);
 
-        String spkiB64 = signer.getPublicKeySpkiBase64Url();
-        assertTrue("Android Keystore SPKI must match Stage C regex: " + spkiB64,
-                spkiB64.matches("^[A-Za-z0-9_-]{100,180}$"));
+        try {
+            PaDeviceKeyStore.DeviceSigner signer = store.createAndroidSigner(testUser);
 
-        String deviceId = "11111111-2222-4333-8444-555555555555";
-        String challenge = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg";
-        String sigB64 = signer.signProofBase64Url(deviceId, challenge);
-        assertTrue("Android Keystore DER ECDSA signature must match Stage C regex: " + sigB64,
-                sigB64.matches("^[A-Za-z0-9_-]{80,110}$"));
+            String spkiB64 = signer.getPublicKeySpkiBase64Url();
+            assertTrue("Android Keystore SPKI must match Stage C regex: " + spkiB64,
+                    spkiB64.matches("^[A-Za-z0-9_-]{100,180}$"));
 
-        java.security.PublicKey pub = java.security.KeyFactory.getInstance("EC")
-                .generatePublic(new java.security.spec.X509EncodedKeySpec(PaMobileModels.base64UrlDecode(spkiB64)));
-        java.security.Signature verifier = java.security.Signature.getInstance("SHA256withECDSA");
-        verifier.initVerify(pub);
-        verifier.update(PaMobileModels.buildProofBytes(deviceId, challenge));
-        assertTrue("Android Keystore signature must verify cleanly against exact Stage C proof string",
-                verifier.verify(PaMobileModels.base64UrlDecode(sigB64)));
+            String deviceId = "11111111-2222-4333-8444-555555555555";
+            String challenge = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg";
+            String sigB64 = signer.signProofBase64Url(deviceId, challenge);
+            assertTrue("Android Keystore DER ECDSA signature must match Stage C regex: " + sigB64,
+                    sigB64.matches("^[A-Za-z0-9_-]{80,110}$"));
+
+            java.security.PublicKey pub = java.security.KeyFactory.getInstance("EC")
+                    .generatePublic(new java.security.spec.X509EncodedKeySpec(PaMobileModels.base64UrlDecode(spkiB64)));
+            java.security.Signature verifier = java.security.Signature.getInstance("SHA256withECDSA");
+            verifier.initVerify(pub);
+            verifier.update(PaMobileModels.buildProofBytes(deviceId, challenge));
+            assertTrue("Android Keystore signature must verify cleanly against exact Stage C proof string",
+                    verifier.verify(PaMobileModels.base64UrlDecode(sigB64)));
+        } finally {
+            if (!aliasExistedBefore) {
+                try {
+                    ks.load(null);
+                    if (ks.containsAlias(alias)) {
+                        ks.deleteEntry(alias);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     @Test
@@ -241,212 +272,221 @@ public class AgentAssistantPresentationTest {
     @Test
     public void pilgrimV01ToolStrip_rendersFallbackBadgeAndOpensWorkAndGuideSheets() {
         Context appContext = ApplicationProvider.getApplicationContext();
+        AgentSettingsSnapshot agentSettingsSnapshot = AgentSettingsSnapshot.capture(appContext);
+        PrefsSnapshot pilgrimPrefsSnapshot = PrefsSnapshot.capture(appContext, PilgrimAssistantStore.PREFS_NAME);
+        SessionSnapshot sessionSnapshot = SessionSnapshot.capture(appContext);
 
-        // 1) Normal session (visionFallbackUsed = false): top fallback banner must stay GONE
-        TourAgentModels.AgentContextSnapshot normalSnapshot = new TourAgentModels.AgentContextSnapshot(
-                "home_result",
-                "孤独摇滚！",
-                328609,
-                "下北泽站北口",
-                "东京都世田谷区北泽 2 丁目",
-                35.6616,
-                139.6666,
-                0,
-                "",
-                null,
-                null,
-                "",
-                "",
-                "默认主识图模型",
-                false,
-                "",
-                false,
-                null
-        );
-        Intent normalIntent = new Intent(appContext, AgentAssistantActivity.class);
-        normalIntent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, normalSnapshot.toJsonString());
-        try (ActivityScenario<AgentAssistantActivity> normalScenario = ActivityScenario.launch(normalIntent)) {
-            normalScenario.onActivity(activity -> {
-                View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
-                View btnTopSettings = activity.findViewById(R.id.btnAgentTopSettings);
-                TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
-                assertNotNull(btnSidebar);
-                assertNotNull(btnTopSettings);
-                assertNotNull(tvFallback);
-                assertEquals(View.VISIBLE, btnSidebar.getVisibility());
-                assertTrue(btnSidebar.isClickable());
-                assertTrue("btnAgentSidebar should sit cleanly to the left of btnAgentTopSettings",
-                        btnSidebar.getRight() <= btnTopSettings.getLeft());
-                assertEquals("Fallback banner must be GONE when visionFallbackUsed is false",
-                        View.GONE, tvFallback.getVisibility());
-            });
-        }
+        try {
+            // 1) Normal session (visionFallbackUsed = false): top fallback banner must stay GONE
+            TourAgentModels.AgentContextSnapshot normalSnapshot = new TourAgentModels.AgentContextSnapshot(
+                    "home_result",
+                    "孤独摇滚！",
+                    328609,
+                    "下北泽站北口",
+                    "东京都世田谷区北泽 2 丁目",
+                    35.6616,
+                    139.6666,
+                    0,
+                    "",
+                    null,
+                    null,
+                    "",
+                    "",
+                    "默认主识图模型",
+                    false,
+                    "",
+                    false,
+                    null
+            );
+            Intent normalIntent = new Intent(appContext, AgentAssistantActivity.class);
+            normalIntent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, normalSnapshot.toJsonString());
+            try (ActivityScenario<AgentAssistantActivity> normalScenario = ActivityScenario.launch(normalIntent)) {
+                normalScenario.onActivity(activity -> {
+                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                    View btnTopSettings = activity.findViewById(R.id.btnAgentTopSettings);
+                    TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
+                    assertNotNull(btnSidebar);
+                    assertNotNull(btnTopSettings);
+                    assertNotNull(tvFallback);
+                    assertEquals(View.VISIBLE, btnSidebar.getVisibility());
+                    assertTrue(btnSidebar.isClickable());
+                    assertTrue("btnAgentSidebar should sit cleanly to the left of btnAgentTopSettings",
+                            btnSidebar.getRight() <= btnTopSettings.getLeft());
+                    assertEquals("Fallback banner must be GONE when visionFallbackUsed is false",
+                            View.GONE, tvFallback.getVisibility());
+                });
+            }
 
-        // 2) Fallback session (visionFallbackUsed = true) + Codex left sidebar tools & sheets
-        List<PilgrimAssistantStore.WorkCandidate> candidates = Arrays.asList(
-                new PilgrimAssistantStore.WorkCandidate(
-                        "孤独摇滚！",
-                        328609,
-                        "下北泽 Shelter",
-                        true,
-                        "已核实实景地标"
-                ),
-                new PilgrimAssistantStore.WorkCandidate(
-                        "路人女主的养成方法",
-                        0,
-                        "",
-                        false,
-                        "视觉特征相近"
-                )
-        );
-        TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
-                "home_result",
-                "孤独摇滚！",
-                328609,
-                "下北泽站北口",
-                "东京都世田谷区北泽 2 丁目",
-                35.6616,
-                139.6666,
-                0,
-                "",
-                null,
-                null,
-                "",
-                "",
-                "备用识图模型",
-                true,
-                "主模型 429 已切换",
-                false,
-                candidates
-        );
-        Intent intent = new Intent(appContext, AgentAssistantActivity.class);
-        intent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, snapshot.toJsonString());
+            // 2) Fallback session (visionFallbackUsed = true) + Codex left sidebar tools & sheets
+            List<PilgrimAssistantStore.WorkCandidate> candidates = Arrays.asList(
+                    new PilgrimAssistantStore.WorkCandidate(
+                            "孤独摇滚！",
+                            328609,
+                            "下北泽 Shelter",
+                            true,
+                            "已核实实景地标"
+                    ),
+                    new PilgrimAssistantStore.WorkCandidate(
+                            "路人女主的养成方法",
+                            0,
+                            "",
+                            false,
+                            "视觉特征相近"
+                    )
+            );
+            TourAgentModels.AgentContextSnapshot snapshot = new TourAgentModels.AgentContextSnapshot(
+                    "home_result",
+                    "孤独摇滚！",
+                    328609,
+                    "下北泽站北口",
+                    "东京都世田谷区北泽 2 丁目",
+                    35.6616,
+                    139.6666,
+                    0,
+                    "",
+                    null,
+                    null,
+                    "",
+                    "",
+                    "备用识图模型",
+                    true,
+                    "主模型 429 已切换",
+                    false,
+                    candidates
+            );
+            Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+            intent.putExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON, snapshot.toJsonString());
 
-        try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
-            scenario.onActivity(activity -> {
-                DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
-                View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
-                TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
+            try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+                scenario.onActivity(activity -> {
+                    DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                    TextView tvFallback = activity.findViewById(R.id.tvPilgrimVisionFallbackBadge);
 
-                assertNotNull(drawer);
-                assertNotNull(btnSidebar);
-                assertNotNull(tvFallback);
+                    assertNotNull(drawer);
+                    assertNotNull(btnSidebar);
+                    assertNotNull(tvFallback);
 
-                assertEquals(View.VISIBLE, btnSidebar.getVisibility());
-                assertTrue(btnSidebar.isClickable());
-                assertFalse(drawer.isDrawerOpen(GravityCompat.START));
+                    assertEquals(View.VISIBLE, btnSidebar.getVisibility());
+                    assertTrue(btnSidebar.isClickable());
+                    assertFalse(drawer.isDrawerOpen(GravityCompat.START));
 
-                assertEquals(View.VISIBLE, tvFallback.getVisibility());
-                assertTrue("Expected fallback badge to contain 备用, got: " + tvFallback.getText(),
-                        tvFallback.getText().toString().contains("备用"));
-                assertTrue(tvFallback.isClickable());
-                tvFallback.performClick();
+                    assertEquals(View.VISIBLE, tvFallback.getVisibility());
+                    assertTrue("Expected fallback badge to contain 备用, got: " + tvFallback.getText(),
+                            tvFallback.getText().toString().contains("备用"));
+                    assertTrue(tvFallback.isClickable());
+                    tvFallback.performClick();
 
-                btnSidebar.performClick();
-            });
+                    btnSidebar.performClick();
+                });
 
-            waitForDrawerOpenState(scenario, true);
+                waitForDrawerOpenState(scenario, true);
 
-            scenario.onActivity(activity -> {
-                DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
-                View btnNewChat = activity.findViewById(R.id.btnSidebarNewChat);
-                TextView tvNewChatLabel = activity.findViewById(R.id.tvSidebarNewChatLabel);
-                View btnCreateProject = activity.findViewById(R.id.btnSidebarCreateProject);
-                ViewGroup projectsTree = activity.findViewById(R.id.layoutSidebarProjectsTree);
-                View rowCandidates = activity.findViewById(R.id.rowSidebarWorkCandidates);
-                View rowGuide = activity.findViewById(R.id.rowSidebarLayeredGuide);
-                View rowDrafts = activity.findViewById(R.id.rowSidebarRouteDrafts);
-                View rowInTrip = activity.findViewById(R.id.rowSidebarInTripMode);
-                TextView tvWorkBadge = activity.findViewById(R.id.tvSidebarWorkBadge);
-                TextView tvGuideBadge = activity.findViewById(R.id.tvSidebarGuideBadge);
+                scenario.onActivity(activity -> {
+                    DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                    View btnNewChat = activity.findViewById(R.id.btnSidebarNewChat);
+                    TextView tvNewChatLabel = activity.findViewById(R.id.tvSidebarNewChatLabel);
+                    View btnCreateProject = activity.findViewById(R.id.btnSidebarCreateProject);
+                    ViewGroup projectsTree = activity.findViewById(R.id.layoutSidebarProjectsTree);
+                    View rowCandidates = activity.findViewById(R.id.rowSidebarWorkCandidates);
+                    View rowGuide = activity.findViewById(R.id.rowSidebarLayeredGuide);
+                    View rowDrafts = activity.findViewById(R.id.rowSidebarRouteDrafts);
+                    View rowInTrip = activity.findViewById(R.id.rowSidebarInTripMode);
+                    TextView tvWorkBadge = activity.findViewById(R.id.tvSidebarWorkBadge);
+                    TextView tvGuideBadge = activity.findViewById(R.id.tvSidebarGuideBadge);
 
-                assertTrue("Drawer should be open after clicking btnAgentSidebar",
-                        drawer.isDrawerOpen(GravityCompat.START));
-                assertNotNull(btnNewChat);
-                assertNotNull(tvNewChatLabel);
-                assertNotNull(btnCreateProject);
-                assertNotNull(projectsTree);
-                assertNotNull(rowCandidates);
-                assertNotNull(rowGuide);
-                assertNotNull(rowDrafts);
-                assertNotNull(rowInTrip);
+                    assertTrue("Drawer should be open after clicking btnAgentSidebar",
+                            drawer.isDrawerOpen(GravityCompat.START));
+                    assertNotNull(btnNewChat);
+                    assertNotNull(tvNewChatLabel);
+                    assertNotNull(btnCreateProject);
+                    assertNotNull(projectsTree);
+                    assertNotNull(rowCandidates);
+                    assertNotNull(rowGuide);
+                    assertNotNull(rowDrafts);
+                    assertNotNull(rowInTrip);
 
-                assertEquals(View.VISIBLE, btnNewChat.getVisibility());
-                assertTrue(btnNewChat.isClickable());
-                assertEquals("新聊天", tvNewChatLabel.getText().toString());
-                assertEquals(View.VISIBLE, btnCreateProject.getVisibility());
-                assertTrue(btnCreateProject.isClickable());
-                assertEquals(View.VISIBLE, projectsTree.getVisibility());
+                    assertEquals(View.VISIBLE, btnNewChat.getVisibility());
+                    assertTrue(btnNewChat.isClickable());
+                    assertEquals("新聊天", tvNewChatLabel.getText().toString());
+                    assertEquals(View.VISIBLE, btnCreateProject.getVisibility());
+                    assertTrue(btnCreateProject.isClickable());
+                    assertEquals(View.VISIBLE, projectsTree.getVisibility());
 
-                assertEquals(View.VISIBLE, rowCandidates.getVisibility());
-                assertTrue(rowCandidates.isClickable());
-                assertEquals(View.VISIBLE, rowGuide.getVisibility());
-                assertTrue(rowGuide.isClickable());
-                assertEquals(View.VISIBLE, rowDrafts.getVisibility());
-                assertTrue(rowDrafts.isClickable());
-                assertEquals(View.VISIBLE, rowInTrip.getVisibility());
-                assertTrue(rowInTrip.isClickable());
+                    assertEquals(View.VISIBLE, rowCandidates.getVisibility());
+                    assertTrue(rowCandidates.isClickable());
+                    assertEquals(View.VISIBLE, rowGuide.getVisibility());
+                    assertTrue(rowGuide.isClickable());
+                    assertEquals(View.VISIBLE, rowDrafts.getVisibility());
+                    assertTrue(rowDrafts.isClickable());
+                    assertEquals(View.VISIBLE, rowInTrip.getVisibility());
+                    assertTrue(rowInTrip.isClickable());
 
-                assertNotNull(tvWorkBadge);
-                assertEquals(View.VISIBLE, tvWorkBadge.getVisibility());
-                assertTrue(tvWorkBadge.getText().toString().contains("孤独摇滚"));
-                assertNotNull(tvGuideBadge);
-                assertEquals(View.VISIBLE, tvGuideBadge.getVisibility());
+                    assertNotNull(tvWorkBadge);
+                    assertEquals(View.VISIBLE, tvWorkBadge.getVisibility());
+                    assertTrue(tvWorkBadge.getText().toString().contains("孤独摇滚"));
+                    assertNotNull(tvGuideBadge);
+                    assertEquals(View.VISIBLE, tvGuideBadge.getVisibility());
 
-                // Back press closes drawer instead of finishing activity
-                activity.getOnBackPressedDispatcher().onBackPressed();
-            });
+                    // Back press closes drawer instead of finishing activity
+                    activity.getOnBackPressedDispatcher().onBackPressed();
+                });
 
-            waitForDrawerOpenState(scenario, false);
+                waitForDrawerOpenState(scenario, false);
 
-            scenario.onActivity(activity -> {
-                DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
-                assertFalse(drawer.isDrawerOpen(GravityCompat.START));
-                assertFalse(activity.isFinishing());
+                scenario.onActivity(activity -> {
+                    DrawerLayout drawer = activity.findViewById(R.id.drawerAgentAssistant);
+                    assertFalse(drawer.isDrawerOpen(GravityCompat.START));
+                    assertFalse(activity.isFinishing());
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                        btnSidebar.performClick();
+                    }
+                });
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
-                    btnSidebar.performClick();
+                    waitForDrawerOpenState(scenario, true);
+                    scenario.onActivity(activity -> {
+                        View rowGuide = activity.findViewById(R.id.rowSidebarLayeredGuide);
+                        rowGuide.performClick();
+                    });
+
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    scenario.onActivity(activity -> {
+                        View guideHeading = findInGlobalWindows("现场导游解说");
+                        View confirmSpotBtn = findInGlobalWindows("确认当前机位，解锁场景解说与导航");
+                        assertNotNull("Layered guide sheet heading should be visible", guideHeading);
+                        assertNotNull("Confirm spot button should be visible when spotConfirmed is false", confirmSpotBtn);
+                        confirmSpotBtn.performClick();
+
+                        View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
+                        btnSidebar.performClick();
+                    });
+
+                    waitForDrawerOpenState(scenario, true);
+                    scenario.onActivity(activity -> {
+                        View rowCandidates = activity.findViewById(R.id.rowSidebarWorkCandidates);
+                        rowCandidates.performClick();
+                    });
+
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+                    scenario.onActivity(activity -> {
+                        View workHeading = findInGlobalWindows("核对作品与取景机位");
+                        View moreToggle = findInGlobalWindows("更多候选");
+                        View applyBtn = findInGlobalWindows("应用并刷新解说与机位");
+                        assertNotNull("Work candidate sheet heading should be visible", workHeading);
+                        assertNotNull("Collapsible unverified candidates toggle should be visible", moreToggle);
+                        assertNotNull("Apply button should be visible", applyBtn);
+                        applyBtn.performClick();
+                    });
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                 }
-            });
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                waitForDrawerOpenState(scenario, true);
-                scenario.onActivity(activity -> {
-                    View rowGuide = activity.findViewById(R.id.rowSidebarLayeredGuide);
-                    rowGuide.performClick();
-                });
-
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-                scenario.onActivity(activity -> {
-                    View guideHeading = findInGlobalWindows("现场导游解说");
-                    View confirmSpotBtn = findInGlobalWindows("确认当前机位，解锁场景解说与导航");
-                    assertNotNull("Layered guide sheet heading should be visible", guideHeading);
-                    assertNotNull("Confirm spot button should be visible when spotConfirmed is false", confirmSpotBtn);
-                    confirmSpotBtn.performClick();
-
-                    View btnSidebar = activity.findViewById(R.id.btnAgentSidebar);
-                    btnSidebar.performClick();
-                });
-
-                waitForDrawerOpenState(scenario, true);
-                scenario.onActivity(activity -> {
-                    View rowCandidates = activity.findViewById(R.id.rowSidebarWorkCandidates);
-                    rowCandidates.performClick();
-                });
-
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-                scenario.onActivity(activity -> {
-                    View workHeading = findInGlobalWindows("核对作品与取景机位");
-                    View moreToggle = findInGlobalWindows("更多候选");
-                    View applyBtn = findInGlobalWindows("应用并刷新解说与机位");
-                    assertNotNull("Work candidate sheet heading should be visible", workHeading);
-                    assertNotNull("Collapsible unverified candidates toggle should be visible", moreToggle);
-                    assertNotNull("Apply button should be visible", applyBtn);
-                    applyBtn.performClick();
-                });
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             }
+        } finally {
+            sessionSnapshot.deleteCreatedSessions();
+            pilgrimPrefsSnapshot.restore();
+            agentSettingsSnapshot.restore();
         }
     }
 
@@ -852,11 +892,12 @@ public class AgentAssistantPresentationTest {
     @Test
     public void pilgrimModelPill_defaultsToServerChannelAndShowsVerifiedCandidates() {
         Context appContext = ApplicationProvider.getApplicationContext();
+        AgentSettingsSnapshot agentSettingsSnapshot = AgentSettingsSnapshot.capture(appContext);
+        PrefsSnapshot pilgrimPrefsSnapshot = PrefsSnapshot.capture(appContext, PilgrimAssistantStore.PREFS_NAME);
         AgentModelSettings settings = new AgentModelSettings(appContext);
-        boolean advancedBefore = settings.isAdvancedDirectModelEnabled();
-        settings.setAdvancedDirectModelEnabled(false);
 
         try {
+            settings.setAdvancedDirectModelEnabled(false);
             List<PilgrimAssistantStore.WorkCandidate> candidates = Arrays.asList(
                     new PilgrimAssistantStore.WorkCandidate(
                             "孤独摇滚！",
@@ -975,7 +1016,8 @@ public class AgentAssistantPresentationTest {
                 }
             }
         } finally {
-            settings.setAdvancedDirectModelEnabled(advancedBefore);
+            pilgrimPrefsSnapshot.restore();
+            agentSettingsSnapshot.restore();
         }
     }
 
@@ -985,6 +1027,7 @@ public class AgentAssistantPresentationTest {
         TourAuthSession auth = new TourAuthSession(appContext);
         String appUserId = auth.getCurrentAppUserId();
         AgentSessionStore sessionStore = new AgentSessionStore(appContext);
+        PrefsSnapshot pilgrimPrefsSnapshot = PrefsSnapshot.capture(appContext, PilgrimAssistantStore.PREFS_NAME);
         String testSessionId = "test_long_route_card_" + System.currentTimeMillis();
 
         List<TourAgentModels.AgentStopItem> stops = Arrays.asList(
@@ -1029,9 +1072,9 @@ public class AgentAssistantPresentationTest {
                 TourAgentModels.AgentContextSnapshot.empty(),
                 msgs
         );
-        sessionStore.saveOrUpdateSession(appUserId, saved);
 
         try {
+            sessionStore.saveOrUpdateSession(appUserId, saved);
             Intent intent = new Intent(appContext, AgentAssistantActivity.class);
             try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
                 scenario.onActivity(activity -> {
@@ -1068,6 +1111,7 @@ public class AgentAssistantPresentationTest {
             }
         } finally {
             sessionStore.deleteSession(appUserId, testSessionId);
+            pilgrimPrefsSnapshot.restore();
         }
     }
 
@@ -1092,6 +1136,83 @@ public class AgentAssistantPresentationTest {
                 assertTrue("Dedicated OpenCode Go key row must be removed",
                         findInGlobalWindows("OpenCode Go 频道密钥") == null);
             });
+        }
+    }
+
+    @Test
+    public void restoredSession_rendersCompactionMarkerAndCopyableCodeBlock() {
+        Context appContext = ApplicationProvider.getApplicationContext();
+        TourAuthSession auth = new TourAuthSession(appContext);
+        String appUserId = auth.getCurrentAppUserId();
+        AgentSessionStore sessionStore = new AgentSessionStore(appContext);
+        String testSessionId = "test_marker_codeblock_" + System.currentTimeMillis();
+
+        List<TourAgentModels.AgentChatMessage> msgs = Arrays.asList(
+                new TourAgentModels.AgentChatMessage(true, "给我梦之大桥机位坐标", null, ""),
+                new TourAgentModels.AgentChatMessage(
+                        false,
+                        "坐标信息如下：\n```coords\n35.6298, 139.7942\n```\n可直接复制到地图检索。",
+                        Collections.emptyList(),
+                        "direct_fallback"
+                )
+        );
+        AgentSessionStore.SavedSession saved = new AgentSessionStore.SavedSession(
+                testSessionId,
+                "Marker 与代码块验收",
+                "",
+                "",
+                false,
+                "2026-12-08T05:00:00Z",
+                "2026-12-08T05:05:00Z",
+                "已确认台场梦之大桥机位与 16:30 黄金光线时段",
+                4,
+                1,
+                TourAgentModels.AgentContextSnapshot.empty(),
+                msgs
+        );
+
+        try {
+            sessionStore.saveOrUpdateSession(appUserId, saved);
+            Intent intent = new Intent(appContext, AgentAssistantActivity.class);
+            try (ActivityScenario<AgentAssistantActivity> scenario = ActivityScenario.launch(intent)) {
+                scenario.onActivity(activity -> {
+                    AgentAssistantController controller = activity.getAgentController();
+                    assertNotNull(controller);
+                    controller.restoreSavedSession(saved);
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    View feed = activity.findViewById(R.id.layoutAgentFeed);
+                    assertNotNull(feed);
+
+                    View markerPill = findViewContainingText(feed, "已折叠 4 轮");
+                    assertNotNull("Compaction marker pill should render", markerPill);
+                    assertTrue(markerPill.isShown());
+
+                    View summaryDetail = findViewContainingText(feed, "已确认台场梦之大桥机位");
+                    assertNotNull("Compaction marker detail should exist", summaryDetail);
+                    assertFalse("Compaction marker detail should stay collapsed initially", summaryDetail.isShown());
+
+                    markerPill.performClick();
+                });
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+
+                scenario.onActivity(activity -> {
+                    View feed = activity.findViewById(R.id.layoutAgentFeed);
+                    View summaryDetailAfter = findViewContainingText(feed, "已确认台场梦之大桥机位");
+                    assertNotNull(summaryDetailAfter);
+                    assertTrue("Compaction marker detail should expand when clicked", summaryDetailAfter.isShown());
+
+                    assertNotNull("Restore divider marker should render", findViewContainingText(feed, "已恢复历史对话"));
+                    assertNotNull("CodeBlock language label should render", findViewWithExactText(feed, "COORDS"));
+                    assertNotNull("CodeBlock content should render", findViewWithExactText(feed, "35.6298, 139.7942"));
+                    assertNotNull("CodeBlock copy button should render", findViewWithExactText(feed, "复制代码"));
+                    assertNotNull("Assistant footer copy button should preserve exact text", findViewWithExactText(feed, "复制"));
+                });
+            }
+        } finally {
+            sessionStore.deleteSession(appUserId, testSessionId);
         }
     }
 
@@ -1212,5 +1333,162 @@ public class AgentAssistantPresentationTest {
             }
         }
         return null;
+    }
+
+    private static final class AgentSettingsSnapshot {
+        private static final String KEY_REASONING_EFFORT = "agent_reasoning_effort";
+        private static final String KEY_ULTRA_FAST = "agent_ultra_fast_enabled";
+        private static final String KEY_ADVANCED_DIRECT = "agent_advanced_direct_enabled";
+
+        private final SharedPreferences prefs;
+        private final boolean hasEffort;
+        @Nullable private final String effort;
+        private final boolean hasUltraFast;
+        private final boolean ultraFast;
+        private final boolean hasAdvancedDirect;
+        private final boolean advancedDirect;
+
+        private AgentSettingsSnapshot(
+                @NonNull SharedPreferences prefs,
+                boolean hasEffort,
+                @Nullable String effort,
+                boolean hasUltraFast,
+                boolean ultraFast,
+                boolean hasAdvancedDirect,
+                boolean advancedDirect
+        ) {
+            this.prefs = prefs;
+            this.hasEffort = hasEffort;
+            this.effort = effort;
+            this.hasUltraFast = hasUltraFast;
+            this.ultraFast = ultraFast;
+            this.hasAdvancedDirect = hasAdvancedDirect;
+            this.advancedDirect = advancedDirect;
+        }
+
+        @NonNull
+        static AgentSettingsSnapshot capture(@NonNull Context context) {
+            SharedPreferences prefs = context.getApplicationContext()
+                    .getSharedPreferences(AgentModelSettings.PREFS_NAME, Context.MODE_PRIVATE);
+            return new AgentSettingsSnapshot(
+                    prefs,
+                    prefs.contains(KEY_REASONING_EFFORT),
+                    prefs.getString(KEY_REASONING_EFFORT, null),
+                    prefs.contains(KEY_ULTRA_FAST),
+                    prefs.getBoolean(KEY_ULTRA_FAST, false),
+                    prefs.contains(KEY_ADVANCED_DIRECT),
+                    prefs.getBoolean(KEY_ADVANCED_DIRECT, false)
+            );
+        }
+
+        void restore() {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (hasEffort) {
+                editor.putString(KEY_REASONING_EFFORT, effort);
+            } else {
+                editor.remove(KEY_REASONING_EFFORT);
+            }
+            if (hasUltraFast) {
+                editor.putBoolean(KEY_ULTRA_FAST, ultraFast);
+            } else {
+                editor.remove(KEY_ULTRA_FAST);
+            }
+            if (hasAdvancedDirect) {
+                editor.putBoolean(KEY_ADVANCED_DIRECT, advancedDirect);
+            } else {
+                editor.remove(KEY_ADVANCED_DIRECT);
+            }
+            editor.commit();
+        }
+    }
+
+    private static final class PrefsSnapshot {
+        private final SharedPreferences prefs;
+        private final Map<String, Object> entries;
+
+        private PrefsSnapshot(@NonNull SharedPreferences prefs, @NonNull Map<String, Object> entries) {
+            this.prefs = prefs;
+            this.entries = entries;
+        }
+
+        @NonNull
+        static PrefsSnapshot capture(@NonNull Context context, @NonNull String prefsName) {
+            SharedPreferences prefs = context.getApplicationContext()
+                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE);
+            Map<String, Object> copy = new HashMap<>();
+            for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                Object val = entry.getValue();
+                if (val instanceof Set) {
+                    Set<String> setCopy = new HashSet<>();
+                    for (Object item : (Set<?>) val) {
+                        if (item instanceof String) {
+                            setCopy.add((String) item);
+                        }
+                    }
+                    copy.put(entry.getKey(), setCopy);
+                } else {
+                    copy.put(entry.getKey(), val);
+                }
+            }
+            return new PrefsSnapshot(prefs, copy);
+        }
+
+        @SuppressWarnings("unchecked")
+        void restore() {
+            SharedPreferences.Editor editor = prefs.edit().clear();
+            for (Map.Entry<String, Object> entry : entries.entrySet()) {
+                String key = entry.getKey();
+                Object val = entry.getValue();
+                if (val instanceof String) {
+                    editor.putString(key, (String) val);
+                } else if (val instanceof Boolean) {
+                    editor.putBoolean(key, (Boolean) val);
+                } else if (val instanceof Integer) {
+                    editor.putInt(key, (Integer) val);
+                } else if (val instanceof Long) {
+                    editor.putLong(key, (Long) val);
+                } else if (val instanceof Float) {
+                    editor.putFloat(key, (Float) val);
+                } else if (val instanceof Set) {
+                    editor.putStringSet(key, new HashSet<>((Set<String>) val));
+                }
+            }
+            editor.commit();
+        }
+    }
+
+    private static final class SessionSnapshot {
+        private final AgentSessionStore sessionStore;
+        private final String appUserId;
+        private final Set<String> originalIds;
+
+        private SessionSnapshot(
+                @NonNull AgentSessionStore sessionStore,
+                @NonNull String appUserId,
+                @NonNull Set<String> originalIds
+        ) {
+            this.sessionStore = sessionStore;
+            this.appUserId = appUserId;
+            this.originalIds = originalIds;
+        }
+
+        @NonNull
+        static SessionSnapshot capture(@NonNull Context context) {
+            AgentSessionStore store = new AgentSessionStore(context);
+            String userId = new TourAuthSession(context).getCurrentAppUserId();
+            Set<String> ids = new HashSet<>();
+            for (AgentSessionStore.SavedSession s : store.listSessions(userId)) {
+                ids.add(s.sessionId);
+            }
+            return new SessionSnapshot(store, userId, ids);
+        }
+
+        void deleteCreatedSessions() {
+            for (AgentSessionStore.SavedSession s : sessionStore.listSessions(appUserId)) {
+                if (!originalIds.contains(s.sessionId)) {
+                    sessionStore.deleteSession(appUserId, s.sessionId);
+                }
+            }
+        }
     }
 }

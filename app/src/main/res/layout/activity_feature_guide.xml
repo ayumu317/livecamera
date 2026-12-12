@@ -44,7 +44,7 @@
                 android:layout_height="wrap_content"
                 android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="24dp"
+                app:cardCornerRadius="20dp"
                 app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
@@ -69,7 +69,7 @@
                             android:paddingHorizontal="12dp"
                             android:paddingVertical="4dp"
                             android:tag="keep_style"
-                            android:text="✦ LIVECAMERA LBS"
+                            android:text="✦ 巡礼相机指南"
                             android:textColor="@android:color/white"
                             android:textSize="10.5sp"
                             android:textStyle="bold"
@@ -117,7 +117,7 @@
                 android:layout_marginTop="14dp"
                 android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="24dp"
+                app:cardCornerRadius="20dp"
                 app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
@@ -408,7 +408,7 @@
                 android:layout_marginTop="14dp"
                 android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="24dp"
+                app:cardCornerRadius="20dp"
                 app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">
@@ -633,7 +633,7 @@
                 android:layout_marginTop="14dp"
                 android:tag="grouped_card"
                 app:cardBackgroundColor="@color/surface_primary"
-                app:cardCornerRadius="24dp"
+                app:cardCornerRadius="20dp"
                 app:cardElevation="0dp"
                 app:strokeColor="@color/card_stroke"
                 app:strokeWidth="1dp">

@@ -6,8 +6,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -558,19 +560,42 @@ public final class AgentModelPickerSheet {
                 "兼容 OpenAI Chat / Responses 与 Anthropic Messages 协议，与本机 Agent 格式保持一致。"
         );
 
-        EditText etLabel = addFormInput(activity, root, "显示名称", editing == null ? "" : editing.label, false, palette);
-        EditText etBaseUrl = addFormInput(activity, root, "接口 Base URL（如 https://api.openai.com/v1）",
+        EditText etLabel = addLabeledFormInput(activity, root, "显示名称", "例如：DeepSeek / Claude Sonnet", editing == null ? "" : editing.label, false, palette);
+        EditText etBaseUrl = addLabeledFormInput(activity, root, "接口 Base URL", "如 https://api.openai.com/v1",
                 editing == null ? "" : editing.baseUrl, false, palette);
-        EditText etModelId = addFormInput(activity, root, "模型 ID（如 gpt-4o / deepseek-reasoner）",
+        EditText etModelId = addLabeledFormInput(activity, root, "模型 ID", "如 gpt-4o / deepseek-reasoner",
                 editing == null ? "" : editing.modelId, false, palette);
-        EditText etCred = addFormInput(activity, root,
-                editing == null ? "访问密钥" : "访问密钥（留空保持原密钥不变）",
+        EditText etCred = addLabeledFormInput(activity, root, "访问密钥",
+                editing == null ? "输入 API 密钥" : "留空保持原密钥不变",
                 "", true, palette);
+
+        TextView tvFormError = new TextView(activity);
+        tvFormError.setTextColor(palette.isDark ? 0xFFF87171 : 0xFFD92D20);
+        tvFormError.setTextSize(12.5f);
+        tvFormError.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = dp(activity, 8);
+        tvFormError.setLayoutParams(errLp);
+
+        TextWatcher clearErrorWatcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                if (tvFormError.getVisibility() == View.VISIBLE) {
+                    tvFormError.setVisibility(View.GONE);
+                }
+            }
+        };
+        etLabel.addTextChangedListener(clearErrorWatcher);
+        etBaseUrl.addTextChangedListener(clearErrorWatcher);
+        etModelId.addTextChangedListener(clearErrorWatcher);
+        etCred.addTextChangedListener(clearErrorWatcher);
 
         MaterialButton btnFetchChannelModels = createPillButton(activity, "↻ 从渠道拉取并自选模型", palette, false);
         LinearLayout.LayoutParams fetchLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fetchLp.topMargin = dp(activity, 8);
+        fetchLp.topMargin = dp(activity, 10);
         btnFetchChannelModels.setLayoutParams(fetchLp);
         btnFetchChannelModels.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
@@ -578,11 +603,15 @@ public final class AgentModelPickerSheet {
             String cred = etCred.getText() == null ? "" : etCred.getText().toString().trim();
             if (cred.isEmpty() && editing != null) cred = editing.credential;
             if (url.isEmpty() || (!url.startsWith("https://") && !url.startsWith("http://"))) {
-                Toast.makeText(activity, "请先填写有效的 Base URL", Toast.LENGTH_SHORT).show();
+                tvFormError.setText("请先填写有效的 Base URL（以 https:// 开头）");
+                tvFormError.setVisibility(View.VISIBLE);
+                UiMotionHelper.shakeError(etBaseUrl);
                 return;
             }
             if (cred.isEmpty()) {
-                Toast.makeText(activity, "请先填写访问密钥后再拉取渠道模型", Toast.LENGTH_SHORT).show();
+                tvFormError.setText("请先填写访问密钥后再拉取渠道模型");
+                tvFormError.setVisibility(View.VISIBLE);
+                UiMotionHelper.shakeError(etCred);
                 return;
             }
             String currentId = etModelId.getText() == null ? "" : etModelId.getText().toString().trim();
@@ -614,7 +643,7 @@ public final class AgentModelPickerSheet {
         tvProtoVal.setTextColor(palette.primary);
         tvProtoVal.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
         GradientDrawable protoBg = new GradientDrawable();
-        protoBg.setCornerRadius(dp(activity, 12));
+        protoBg.setCornerRadius(dp(activity, 16));
         protoBg.setColor(palette.softPrimaryBg);
         tvProtoVal.setBackground(protoBg);
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -641,15 +670,19 @@ public final class AgentModelPickerSheet {
         swReasoning.setLayoutParams(swLp);
         root.addView(swReasoning);
 
+        root.addView(tvFormError);
+
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        aLp.topMargin = dp(activity, 14);
+        aLp.topMargin = dp(activity, 12);
         actions.setLayoutParams(aLp);
 
         if (editing != null) {
             MaterialButton btnDel = createPillButton(activity, "删除", palette, false);
-            btnDel.setTextColor(Color.parseColor("#D92D20"));
+            btnDel.setMinHeight(dp(activity, 44));
+            btnDel.setCornerRadius(dp(activity, 16));
+            btnDel.setTextColor(palette.isDark ? 0xFFF87171 : Color.parseColor("#D92D20"));
             LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f);
             dLp.rightMargin = dp(activity, 8);
             btnDel.setLayoutParams(dLp);
@@ -663,6 +696,9 @@ public final class AgentModelPickerSheet {
         }
 
         MaterialButton btnSave = createPillButton(activity, "保存并立即启用", palette, true);
+        btnSave.setMinHeight(dp(activity, 44));
+        btnSave.setCornerRadius(dp(activity, 16));
+        AppThemeStyler.stylePrimaryFilledButton(btnSave, palette);
         btnSave.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
         btnSave.setOnClickListener(v -> {
             String label = etLabel.getText() == null ? "" : etLabel.getText().toString().trim();
@@ -672,11 +708,16 @@ public final class AgentModelPickerSheet {
             if (cred.isEmpty() && editing != null) cred = editing.credential;
 
             if (label.isEmpty() || url.isEmpty() || modelId.isEmpty() || cred.isEmpty()) {
-                Toast.makeText(activity, "请完整填写名称、Base URL、模型 ID 与密钥", Toast.LENGTH_SHORT).show();
+                tvFormError.setText("请完整填写显示名称、Base URL、模型 ID 与密钥");
+                tvFormError.setVisibility(View.VISIBLE);
+                EditText firstEmpty = label.isEmpty() ? etLabel : (url.isEmpty() ? etBaseUrl : (modelId.isEmpty() ? etModelId : etCred));
+                UiMotionHelper.shakeError(firstEmpty);
                 return;
             }
             if (!url.startsWith("https://") && !url.startsWith("http://")) {
-                Toast.makeText(activity, "Base URL 请以 https:// 开头", Toast.LENGTH_SHORT).show();
+                tvFormError.setText("Base URL 请以 https:// 或 http:// 开头");
+                tvFormError.setVisibility(View.VISIBLE);
+                UiMotionHelper.shakeError(etBaseUrl);
                 return;
             }
             AgentModelSettings.CustomModelProfile saved = new AgentModelSettings.CustomModelProfile(
@@ -831,29 +872,47 @@ public final class AgentModelPickerSheet {
     }
 
     @NonNull
-    private static EditText addFormInput(
+    private static EditText addLabeledFormInput(
             @NonNull AppCompatActivity activity,
             @NonNull LinearLayout parent,
+            @NonNull String label,
             @NonNull String hint,
             @NonNull String initial,
             boolean isPassword,
             @NonNull AppThemeStyler.Palette palette
     ) {
+        TextView tvLabel = new TextView(activity);
+        tvLabel.setText(label);
+        tvLabel.setTextSize(12f);
+        tvLabel.setTypeface(null, Typeface.BOLD);
+        tvLabel.setTextColor(palette.textSecondary);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lLp.topMargin = dp(activity, 10);
+        lLp.bottomMargin = dp(activity, 4);
+        tvLabel.setLayoutParams(lLp);
+        parent.addView(tvLabel);
+
         EditText et = new EditText(activity);
         et.setHint(hint);
         et.setText(initial);
         et.setSingleLine(true);
+        et.setMinHeight(dp(activity, 44));
         et.setTextSize(14f);
         et.setTextColor(palette.textPrimary);
         et.setHintTextColor(palette.textSecondary);
         et.setInputType(isPassword
                 ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
                 : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI));
-        et.setBackgroundResource(R.drawable.bg_account_field);
+        GradientDrawable fieldBg = new GradientDrawable();
+        fieldBg.setShape(GradientDrawable.RECTANGLE);
+        fieldBg.setCornerRadius(dp(activity, 16));
+        fieldBg.setColor(palette.surfaceElevated);
+        fieldBg.setStroke(Math.max(1, dp(activity, 1)), palette.stroke);
+        et.setBackground(fieldBg);
         et.setPadding(dp(activity, 14), dp(activity, 11), dp(activity, 14), dp(activity, 11));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(activity, 8);
-        et.setLayoutParams(lp);
+        et.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         parent.addView(et);
         return et;
     }
@@ -974,7 +1033,7 @@ public final class AgentModelPickerSheet {
         card.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.setTag(AppThemeStyler.TAG_GROUPED_CARD);
         card.setCardBackgroundColor(palette.surface);
-        card.setRadius(dp(activity, 18));
+        card.setRadius(dp(activity, 20));
         card.setCardElevation(0f);
         card.setStrokeColor(palette.stroke);
         card.setStrokeWidth(dp(activity, 1));
@@ -1337,11 +1396,11 @@ public final class AgentModelPickerSheet {
         btn.setMinWidth(0);
         btn.setMinHeight(dp(activity, 34));
         btn.setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6));
-        btn.setCornerRadius(dp(activity, 14));
+        btn.setCornerRadius(dp(activity, 12));
         btn.setElevation(0f);
         btn.setStateListAnimator(null);
-        btn.setBackgroundTintList(ColorStateList.valueOf(primary ? palette.primary : palette.softPrimaryBg));
-        btn.setTextColor(primary ? Color.WHITE : palette.primary);
+        btn.setBackgroundTintList(ColorStateList.valueOf(primary ? palette.primaryButtonBg : palette.softPrimaryBg));
+        btn.setTextColor(primary ? palette.primaryButtonFg : palette.primary);
         UiMotionHelper.attachSpringPress(btn);
         return btn;
     }

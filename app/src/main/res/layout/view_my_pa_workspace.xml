@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:tag="grouped_card"
             app:cardBackgroundColor="@color/surface_primary"
-            app:cardCornerRadius="22dp"
+            app:cardCornerRadius="20dp"
             app:cardElevation="0dp"
             app:strokeColor="@color/card_stroke"
             app:strokeWidth="1dp">
@@ -113,7 +113,7 @@
                         android:text="刷新状态"
                         android:textAllCaps="false"
                         android:textSize="12.5sp"
-                        app:cornerRadius="14dp"
+                        app:cornerRadius="12dp"
                         app:strokeColor="@color/card_stroke"
                         tools:ignore="HardcodedText" />
 
@@ -134,7 +134,7 @@
                         android:text="设备管理"
                         android:textAllCaps="false"
                         android:textSize="12.5sp"
-                        app:cornerRadius="14dp"
+                        app:cornerRadius="12dp"
                         app:strokeColor="@color/card_stroke"
                         tools:ignore="HardcodedText" />
 
@@ -160,7 +160,7 @@
                         android:textStyle="bold"
                         android:visibility="gone"
                         app:backgroundTint="@color/brand_primary"
-                        app:cornerRadius="14dp"
+                        app:cornerRadius="12dp"
                         tools:ignore="HardcodedText" />
                 </LinearLayout>
 
@@ -236,7 +236,7 @@
             android:tag="grouped_card"
             android:visibility="gone"
             app:cardBackgroundColor="@color/surface_primary"
-            app:cardCornerRadius="22dp"
+            app:cardCornerRadius="20dp"
             app:cardElevation="0dp"
             app:strokeColor="@color/card_stroke"
             app:strokeWidth="1dp">
@@ -291,7 +291,7 @@
             android:tag="grouped_card"
             android:visibility="gone"
             app:cardBackgroundColor="@color/surface_primary"
-            app:cardCornerRadius="22dp"
+            app:cardCornerRadius="20dp"
             app:cardElevation="0dp"
             app:strokeColor="@color/card_stroke"
             app:strokeWidth="1dp">
@@ -367,7 +367,7 @@
                             android:id="@+id/btnMyPaEnrollmentTicket"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
+                            android:layout_height="38dp"
                             android:layout_marginStart="8dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
@@ -411,7 +411,7 @@
                                 android:id="@+id/btnMyPaCopyTicket"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="wrap_content"
-                                android:layout_height="32dp"
+                                android:layout_height="34dp"
                                 android:layout_marginStart="8dp"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
@@ -420,7 +420,7 @@
                                 android:text="复制票据"
                                 android:textAllCaps="false"
                                 android:textSize="11.5sp"
-                                app:cornerRadius="10dp"
+                                app:cornerRadius="12dp"
                                 app:strokeColor="@color/card_stroke"
                                 tools:ignore="HardcodedText" />
                         </LinearLayout>
@@ -457,6 +457,7 @@
                     android:hint="例如：我的主力手机"
                     android:inputType="textCapSentences"
                     android:maxLines="1"
+                    android:minHeight="44dp"
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="11dp"
                     android:textColor="@color/text_primary"
@@ -505,6 +506,7 @@
                     android:hint="粘贴电脑端生成的配对码"
                     android:inputType="textNoSuggestions|textVisiblePassword"
                     android:maxLines="2"
+                    android:minHeight="44dp"
                     android:paddingHorizontal="14dp"
                     android:paddingVertical="11dp"
                     android:textColor="@color/text_primary"
@@ -651,6 +653,19 @@
                     android:gravity="center_horizontal"
                     android:orientation="vertical"
                     android:padding="22dp">
+
+                    <TextView
+                        android:id="@+id/tvMyPaEmptyBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="10dp"
+                        android:includeFontPadding="false"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="4dp"
+                        android:text="✦ 桌面协作"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
 
                     <TextView
                         android:id="@+id/tvMyPaEmptyTitle"

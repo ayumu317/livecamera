@@ -364,7 +364,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     updateHeaderBadge();
                     tvDiaryCount.setText("日记暂时未加载");
                     renderEmptyState(
-                            "✦ LOAD NOTICE",
+                            "✦ 读取提示",
                             getString(R.string.diary_load_failed),
                             "本地手帐暂时未能读取，可点击下方按钮重新加载。",
                             "重新加载"
@@ -466,8 +466,8 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             pillBg.setShape(GradientDrawable.RECTANGLE);
             pillBg.setCornerRadius(dp(999));
             if (selected) {
-                pillBg.setColor(palette.primary);
-                chip.setTextColor(Color.WHITE);
+                pillBg.setColor(palette.primaryButtonBg);
+                chip.setTextColor(palette.primaryButtonFg);
             } else {
                 pillBg.setColor(palette.isDark ? palette.surfaceElevated : palette.surface);
                 pillBg.setStroke(strokeWidth, palette.stroke);
@@ -588,7 +588,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         }
         if (!currentRecords.isEmpty() && records.isEmpty()) {
             renderEmptyState(
-                    "✦ NO MATCHES",
+                    "✦ 暂无匹配",
                     "没有找到匹配的日记",
                     "可以换个关键词试试，或一键清空当前搜索与筛选条件。",
                     "清空筛选并查看全部"
@@ -597,7 +597,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         }
         if (records.isEmpty()) {
             renderEmptyState(
-                    "✦ PILGRIMAGE ALBUM",
+                    "✦ 巡礼手帐",
                     "还没有巡礼记录",
                     "去首页拍摄或选择一张风景图，保存你的第一张圣地巡礼票根吧。",
                     "去首页识图"
