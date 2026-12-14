@@ -12,6 +12,8 @@ import static org.junit.Assert.*;
 
 public class TravelRouteComparisonTest {
     private int previews;
+    private String prompt = "比较路线";
+    private boolean wetSecond, wetThird, steepShortcut, missingForecast, variedTime;
     private final Set<String> field = new HashSet<>();
     private final List<String> answers = new ArrayList<>();
     private boolean rateLimited, broken, noWinner, missingHeight;
@@ -27,7 +29,7 @@ public class TravelRouteComparisonTest {
             JsonObject item = new JsonObject();
             item.addProperty("index", i);
             item.add("leg", leg);
-            item.addProperty("arrival_utc", "2026-12-15T0" + (i+1) + ":00:00.000Z");
+            item.addProperty("arrival_utc", "2026-12-15T0" + (i+1) + (variedTime ? ":0" + id + ":00.000Z" : ":00:00.000Z"));
             item.addProperty("hours", "全天");
             item.addProperty("risk", i == 0 && (id == 1 || noWinner) ? "unknown" : "");
             items.add(item);
@@ -50,7 +52,7 @@ public class TravelRouteComparisonTest {
             item.addProperty("map_ref", "{\"stay_minutes\":10,\"place_id\":\"ref_place0" + i + "\"}");
             stops.add(new Gson().fromJson(item, TourTravelAttractionResult.class));
         }
-        new TravelRouteComparison(stops, "2026-12-15T00:00:00Z", "2026-12-15T08:00:00Z", (req, callback) -> {
+        new TravelRouteComparison(stops, "2026-12-15T00:00:00Z", "2026-12-15T08:00:00Z", prompt, (req, callback) -> {
             assertFalse(req.toString().contains("私有站名"));
             if (!req.has("tool")) {
                 assertEquals("2026-12-15T08:00:00Z", req.get("return_by").getAsString());
@@ -67,18 +69,21 @@ public class TravelRouteComparisonTest {
             switch (req.get("tool").getAsString()) {
                 case "weather":
                     assertTrue(req.has("arrival_utc"));
-                    result.addProperty("rain", 75);
+                    if (missingForecast && req.toString().contains("ref_place02")) break;
+                    result.addProperty("rain", (wetThird && req.toString().contains("ref_place03"))
+                            || (wetSecond && req.toString().contains("ref_place02")) ? 95 : 75);
                     break;
                 case "climb":
                     if (missingHeight) result.addProperty("unknown", true);
-                    else result.addProperty("ascent", 10);
+                    else result.addProperty("ascent", steepShortcut && req.toString().contains("ref_place01")
+                            && req.toString().contains("ref_place03") ? 65 : 10);
                     break;
                 default: fail();
             }
             callback.accept(result);
         }, answers::add).start();
         assertEquals(5, previews);
-        assertTrue(field.size() <= 13);
+        assertTrue(field.size() <= 15);
         assertEquals(5, stops.size());
         assertEquals(1, answers.size());
         return answers.get(0);
@@ -91,7 +96,54 @@ public class TravelRouteComparisonTest {
         assertTrue(result.contains("50 米"));
         assertTrue(result.contains("40 米"));
         assertTrue(result.contains("75%"));
+        assertEquals(13, field.size());
+    }
+
+    @Test public void rainOutranksTimeEvenWithoutElevation() {
+        wetThird = missingHeight = true;
+        String result = runComparison();
+        assertTrue(result.contains("略过第4站"));
+        assertTrue(result.contains("晚约 20 分钟"));
+        assertTrue(result.contains("爬升数据不全"));
+    }
+
+    @Test public void conflictingPreferences() {
+        wetSecond = steepShortcut = true;
+        assertTrue(runComparison().contains("略过第3站"));
+        TravelRouteComparisonTest hills = new TravelRouteComparisonTest();
+        hills.wetSecond = hills.steepShortcut = true;
+        hills.prompt = "比较路线，尽量少爬坡";
+        String result = hills.runComparison();
+        assertTrue(result.contains("略过第4站"));
+        assertTrue(result.contains("75.0% → 95.0%"));
+    }
+
+    @Test public void prioritizesClimb() {
+        prompt = "比较路线，尽量少爬坡";
+        steepShortcut = true;
+        String result = runComparison();
+        assertTrue(result.contains("略过第4站"));
+        assertTrue(result.contains("爬升 95 → 40 米"));
+    }
+
+    @Test public void missingProbabilityDoesNotMeanDry() {
+        wetThird = missingForecast = true;
+        String result = runComparison();
+        assertTrue(result.contains("降水数据不全"));
+        assertTrue(result.contains("略过第3站"));
+    }
+
+    @Test public void deadlinePreferenceWins() {
+        wetThird = steepShortcut = true;
+        prompt = "比较路线，尽早返回";
+        assertTrue(runComparison().contains("略过第3站"));
         assertEquals(12, field.size());
+    }
+
+    @Test public void differentArrivalTimesStayWithinBudget() {
+        variedTime = true;
+        assertTrue(runComparison().contains("已达预算"));
+        assertEquals(15, field.size());
     }
 
     @Test public void fieldFailureStopsRequestsButKeepsComparison() {

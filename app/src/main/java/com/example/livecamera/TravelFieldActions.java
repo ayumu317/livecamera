@@ -89,7 +89,7 @@ final class TravelFieldActions {
                 route(stops, "", "");
                 times("按原顺序逐一试算少去一站，核对原路线和备选的天气与爬升。仅预览。"
                         + "\n起点及返程点为「" + stops.get(0).getAttractionName() + "」，请核对出发日期和返程时限。",
-                        true, true, (at, deadline, local) -> new TravelRouteComparison(stops, at, deadline,
+                        true, true, (at, deadline, local) -> new TravelRouteComparison(stops, at, deadline, prompt,
                                 (req, receive) -> post(req, receive, req.has("tool")), text -> reply.accept(title + local + "\n" + text)).start());
                 return;
             }
