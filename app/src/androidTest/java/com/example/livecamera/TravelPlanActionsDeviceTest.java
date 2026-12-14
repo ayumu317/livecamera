@@ -67,6 +67,45 @@ public class TravelPlanActionsDeviceTest {
         onView(withId(R.id.btnAgentSend)).perform(click());
     }
 
+    @Test public void assistantFieldQueriesAreReadOnly() throws Exception {
+        assumeTrue("true".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("fieldFixtures")));
+        registerLocalAccount();
+        String plans = "admin/travel-plans";
+        int id = call(plans, "{\"plan_name\":\"现场测试\",\"destination_name\":\"东京\"}").get("id").getAsInt();
+        String path = plans + "/" + id;
+        for (String title : new String[]{"车站", "展馆入口", "图书馆"}) {
+            call(path + "/attractions/from-place", "{\"title\":\"" + title + "\"}");
+        }
+        JsonObject before = call(path + "/overview", null);
+        assertTrue(before.getAsJsonArray("attractions").get(0).getAsJsonObject().get("map_ref").isJsonPrimitive());
+        try (ActivityScenario<AgentAssistantActivity> screen = ActivityScenario.launch(AgentAssistantActivity.class)) {
+            send("查询我的待出行计划");
+            waitFor("第3站 · 图书馆");
+            send("第一站到第二站走多久");
+            waitFor("确认步行时间");
+            onView(withText("查询")).perform(click());
+            waitFor("合计步行 10 分钟");
+            send("第二站天气");
+            waitFor("确认预报时刻");
+            onView(withText("查询")).perform(click());
+            waitFor("降水概率 75%");
+            send("第二站街景");
+            waitFor("入口街景");
+            onView(withText("取消")).perform(click());
+            send("哪里需要爬坡");
+            waitFor("估算爬升");
+            send("雨天备选");
+            tap("第3站 · 图书馆");
+            tap("试排备选");
+            waitFor("确认步行时间");
+            onView(withText("查询")).perform(click());
+            waitFor("室内备选，路段仍可能露天");
+            send("第九站天气");
+            waitFor("找不到该站");
+            assertEquals(before, call(path + "/overview", null));
+        }
+    }
+
     @Test public void createFromAssistantRequiresFormConfirmation() throws Exception {
         registerLocalAccount();
         try (ActivityScenario<AgentAssistantActivity> screen = ActivityScenario.launch(AgentAssistantActivity.class)) {

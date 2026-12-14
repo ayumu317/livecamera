@@ -47,6 +47,10 @@ final class TravelPlanConversation {
         return !displayed.isEmpty() || detail != null;
     }
 
+    TourTravelPlanResult currentDetail() {
+        return detail == null ? null : detail.getPlan();
+    }
+
     static boolean referencesPlan(String text) {
         return PLAN_INDEX.matcher(text).find() || THIS_PLAN.matcher(text).find();
     }

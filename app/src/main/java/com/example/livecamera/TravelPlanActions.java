@@ -82,7 +82,7 @@ final class TravelPlanActions {
         };
     }
 
-    void handle(TravelPlanCommand command, String prompt) {
+    void handle(TravelPlanCommand command, String prompt, int originPlan) {
         this.prompt = prompt;
         if (!auth.isLoggedIn()) {
             conversation.clear();
@@ -101,7 +101,7 @@ final class TravelPlanActions {
                     .setItems(new String[]{"查看行程详情", "新建计划", "修改行程信息", "新增站点", "移除站点",
                                     "替换站点", "移动到其他计划", "删除整份计划"},
                             (dialog, index) -> {
-                                if (active()) handle(commands[index], "");
+                                if (active()) handle(commands[index], "", 0);
                             })
                     .setNegativeButton("取消", null).show();
             return;
@@ -115,7 +115,17 @@ final class TravelPlanActions {
         }
         if (!prompt.isEmpty()) {
             try {
-                TourTravelPlanResult target = conversation.resolve(prompt, command);
+                TourTravelPlanResult target;
+                if (command == TravelPlanCommand.FIELD && !TravelFieldQuery.hasPlanIndex(prompt)) {
+                    target = conversation.currentDetail();
+                    if (TravelFieldQuery.hasNamedPlan(prompt)) target = null;
+                    else if (target == null && !conversation.hasContext() && originPlan > 0) {
+                        inspect(originPlan, command);
+                        return;
+                    }
+                } else {
+                    target = conversation.resolve(prompt, command);
+                }
                 if (target != null) {
                     inspect(target.getId(), command, target);
                     return;
@@ -134,7 +144,8 @@ final class TravelPlanActions {
             String name = TravelPlanCommand.quotedName(prompt);
             boolean namedEdit = command == TravelPlanCommand.EDIT && !name.isEmpty()
                     && TravelPlanCommand.masked(prompt).matches(".*(标题.*(修改|改名|重命名|改成|改为|改到)|(编辑|修改).*(行程|计划)标题).*");
-            if (!name.isEmpty() && (command == TravelPlanCommand.DELETE || command == TravelPlanCommand.LIST || namedEdit)) {
+            if (!name.isEmpty() && (command == TravelPlanCommand.DELETE || command == TravelPlanCommand.LIST || namedEdit
+                    || (command == TravelPlanCommand.FIELD && TravelFieldQuery.hasNamedPlan(prompt)))) {
                 plans.removeIf(plan -> !name.equals(plan.getPlanName()));
                 if (plans.isEmpty()) {
                     conversation.clear();
@@ -143,6 +154,10 @@ final class TravelPlanActions {
                 }
             }
             String[] labels = new String[plans.size()];
+            if (command == TravelPlanCommand.FIELD && plans.size() == 1) {
+                inspect(plans.get(0).getId(), command, plans.get(0));
+                return;
+            }
             for (int i = 0; i < plans.size(); i++) labels[i] = (i + 1) + ". " + label(plans.get(i));
             if (command == TravelPlanCommand.LIST) {
                 conversation.showList(plans);
@@ -178,6 +193,24 @@ final class TravelPlanActions {
                 return;
             }
             switch (command) {
+                case FIELD:
+                    TourTravelPlanResult previous = conversation.currentDetail();
+                    if (previous != null && previous.getId() == planId && !conversation.matchesDisplayedStops(data)) {
+                        stale();
+                        return;
+                    }
+                    if (previous == null || previous.getId() != planId) {
+                        StringBuilder scope = new StringBuilder(label(data.getPlan()));
+                        int order = 0;
+                        for (TourTravelAttractionResult stop : data.getAttractions()) {
+                            scope.append("\n第").append(++order).append("站 · ").append(stop.getAttractionName());
+                        }
+                        reply.accept(scope.toString());
+                        conversation.showDetail(data);
+                    }
+                    new TravelFieldActions(activity, client, sessionCredential, this::active, reply, data)
+                            .start(prompt);
+                    break;
                 case LIST:
                     conversation.showDetail(data);
                     StringBuilder detail = new StringBuilder(label(data.getPlan()));
@@ -190,6 +223,7 @@ final class TravelPlanActions {
                         detail.append("\n\n第").append(++n).append("站 · ").append(stop.getAttractionName());
                     }
                     detail.append("\n\n可以接着说「改成三天，周五出发」或「加一站秋叶原」。");
+                    if (n > 0) detail.append("\n查现场信息可说「第一站天气」或「哪些路段要爬坡」。");
                     reply.accept(detail.toString());
                     break;
                 case DELETE: confirmDelete(data, null); break;

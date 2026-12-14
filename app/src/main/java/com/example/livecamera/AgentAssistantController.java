@@ -1117,7 +1117,9 @@ public final class AgentAssistantController {
 
         int request = ++planActionId;
         planConversation.bind(sessionId, authSession.getToken());
-        TravelPlanCommand planCommand = TravelPlanCommand.parse(clean, planConversation.hasContext());
+        int originPlan = currentContext.travelPlanId;
+        TravelPlanCommand planCommand = TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
+                ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
         if (planCommand != null && (explicitIntent == null || explicitIntent.isEmpty())) {
             if (planClient == null) planClient = TourManagementBackendConfig.newClient(activity);
             String chat = sessionId;
@@ -1127,7 +1129,7 @@ public final class AgentAssistantController {
                         appendLocalAssistantBubble("待出行计划", message);
                         persistCurrentSessionIfNonEmpty();
                         scrollToBottomSmooth();
-                    }, () -> TravelPlanActivity.notifyPlansChanged(activity), planConversation).handle(planCommand, clean);
+                    }, () -> TravelPlanActivity.notifyPlansChanged(activity), planConversation).handle(planCommand, clean, originPlan);
             return;
         }
         planConversation.clear();

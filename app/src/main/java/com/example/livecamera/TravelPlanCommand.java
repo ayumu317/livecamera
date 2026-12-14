@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /** Explicit requests typed by the user. Model output is never an action source. */
 enum TravelPlanCommand {
-    LIST, CREATE, DELETE, ADD_STOP, REMOVE_STOP, REPLACE_STOP, MOVE_STOPS, EDIT, MANAGE, CLARIFY;
+    LIST, CREATE, DELETE, ADD_STOP, REMOVE_STOP, REPLACE_STOP, MOVE_STOPS, EDIT, MANAGE, CLARIFY, FIELD;
 
     private static final Pattern PLAN = Pattern.compile("待出行|行程|计划");
     private static final Pattern STOP = Pattern.compile("站点|景点|机位|地点|一站|第[一二两三四五六七八九十百零〇0-9]+站");

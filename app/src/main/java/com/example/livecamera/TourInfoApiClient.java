@@ -584,6 +584,16 @@ public class TourInfoApiClient {
 
     static final class PlanConflict extends IOException { }
 
+    static final class FieldRateLimit extends IOException { }
+
+    void queryTripField(JsonObject payload, String token, ApiCallback<JsonObject> callback) {
+        String operation = payload.has("tool") ? "field" : "preview";
+        HttpUrl url = requireBaseUrl().addPathSegments("api/app/agent/routes/" + operation).build();
+        Request request = addCommonHeaders(new Request.Builder().url(url)
+                .post(RequestBody.create(payload.toString(), JSON)));
+        enqueue(addAuthHeader(request.newBuilder(), token).build(), JsonObject.class, callback);
+    }
+
     void applyPlanChange(TourTravelPlanOverviewResult data, String action, Map<String, Object> fields,
                          String token, ApiCallback<Void> callback) {
         Map<String, Object> body = new LinkedHashMap<>(fields);
@@ -773,6 +783,10 @@ public class TourInfoApiClient {
                         String message = isCloudflareHtmlBlock(closeable)
                                 ? "服务连接被安全网关拦截，请稍后重试"
                                 : parseErrorMessage(body, closeable.code());
+                        if (closeable.code() == 429 && request.url().encodedPath().startsWith("/api/app/agent/routes/")) {
+                            notifyFailure(callback, new FieldRateLimit());
+                            return;
+                        }
                         if (closeable.code() == 409 && "/api/app/agent/plan-changes".equals(request.url().encodedPath())) {
                             notifyFailure(callback, new PlanConflict());
                             return;
