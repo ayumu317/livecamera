@@ -81,7 +81,10 @@ public class TravelRouteComparisonTest {
                 default: fail();
             }
             callback.accept(result);
-        }, answers::add).start();
+        }, (answer, skip) -> {
+            assertEquals(noWinner ? 0 : answer.contains("略过第4站") ? 3 : 2, skip.intValue());
+            answers.add(answer);
+        }).start();
         assertEquals(5, previews);
         assertTrue(field.size() <= 15);
         assertEquals(5, stops.size());

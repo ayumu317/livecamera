@@ -594,6 +594,15 @@ public class TourInfoApiClient {
         enqueue(addAuthHeader(request.newBuilder(), token).build(), JsonObject.class, callback);
     }
 
+    void routeCopyAction(String proposalId, JsonObject body, String token, ApiCallback<JsonObject> callback) {
+        HttpUrl.Builder url = requireBaseUrl().addPathSegments("api/app/agent/actions");
+        if (proposalId == null) url.addPathSegment("prepare");
+        else url.addPathSegment(proposalId).addPathSegment("confirm");
+        Request request = addCommonHeaders(new Request.Builder().url(url.build())
+                .post(RequestBody.create(body.toString(), JSON)));
+        enqueue(addAuthHeader(request.newBuilder(), token).build(), JsonObject.class, callback);
+    }
+
     void applyPlanChange(TourTravelPlanOverviewResult data, String action, Map<String, Object> fields,
                          String token, ApiCallback<Void> callback) {
         Map<String, Object> body = new LinkedHashMap<>(fields);

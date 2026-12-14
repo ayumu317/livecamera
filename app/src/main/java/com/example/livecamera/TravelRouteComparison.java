@@ -23,14 +23,14 @@ final class TravelRouteComparison {
     private final List<TourTravelAttractionResult> stops;
     private final String departure, deadline;
     private final BiConsumer<JsonObject, Consumer<JsonObject>> post;
-    private final Consumer<String> reply;
+    private final BiConsumer<String, Integer> reply;
     private final boolean hillsFirst, timeFirst;
     private String fieldError = "";
     private final Map<String, JsonObject> cache = new HashMap<>();
     private final List<Option> options = new ArrayList<>();
 
     TravelRouteComparison(List<TourTravelAttractionResult> stops, String departure, String deadline, String prompt,
-                          BiConsumer<JsonObject, Consumer<JsonObject>> post, Consumer<String> reply) {
+                          BiConsumer<JsonObject, Consumer<JsonObject>> post, BiConsumer<String, Integer> reply) {
         if (stops.size() < 3 || stops.size() > 5 || deadline.isEmpty()) throw new IllegalArgumentException();
         String intent = TravelPlanCommand.masked(prompt);
         hillsFirst = intent.matches(".*(少爬|少上坡|避开上坡|平缓|爬升优先|坡度优先).*");
@@ -127,7 +127,7 @@ final class TravelRouteComparison {
     private void present(Option original, List<Option> list, int total) {
         String header = "步行往返试算 · 原计划未改动\n";
         if (list.isEmpty()) {
-            reply.accept(header + "没有能同时核实开放时间和按时返回的单站取舍方案。\n原路线\n" + original.details());
+            reply.accept(header + "没有能同时核实开放时间和按时返回的单站取舍方案。\n原路线\n" + original.details(), 0);
             return;
         }
         Option fastest = list.get(0);
@@ -166,7 +166,7 @@ final class TravelRouteComparison {
                 + Math.abs(original.end - best.end) / 60000 + " 分钟返回（含停留和等待，取整）。";
         reply.accept(header + "备选 · 略过第" + (best.skip + 1) + "站「"
                 + stops.get(best.skip).getAttractionName() + "」\n" + delta + "\n" + reason
-                + "\n" + best.details() + "\n\n原路线\n" + original.details());
+                + "\n" + best.details() + "\n\n原路线\n" + original.details(), best.skip);
     }
 
     // Inspect each arrival and each directed leg, including the walk back to the start.

@@ -1,6 +1,7 @@
 package com.example.livecamera;
 
 import android.content.Intent;
+import com.google.gson.JsonObject;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -87,6 +88,10 @@ final class TravelPlanActions {
         if (!auth.isLoggedIn()) {
             conversation.clear();
             reply.accept("请先登录巡礼账号，再管理本人的待出行计划。");
+            return;
+        }
+        if (command == TravelPlanCommand.APPLY_ROUTE || command == TravelPlanCommand.UNDO_ROUTE) {
+            routeAction(command, originPlan);
             return;
         }
         if (command == TravelPlanCommand.CLARIFY) {
@@ -208,7 +213,9 @@ final class TravelPlanActions {
                         reply.accept(scope.toString());
                         conversation.showDetail(data);
                     }
-                    new TravelFieldActions(activity, client, sessionCredential, this::active, reply, data)
+                    conversation.alternative = null;
+                    new TravelFieldActions(activity, client, sessionCredential, this::active, reply, data,
+                            skip -> conversation.alternative = skip == 0 ? null : new TravelRouteCopy(data, skip))
                             .start(prompt);
                     break;
                 case LIST:
@@ -295,6 +302,79 @@ final class TravelPlanActions {
                     else confirmDelete(data, stops.get(index));
                 })
                 .setNegativeButton("取消", null).show();
+    }
+
+    private void routeAction(TravelPlanCommand command, int origin) {
+        TravelRouteCopy route = conversation.alternative;
+        if (route == null || (origin > 0 && origin != route.source.getPlan().getId())) {
+            reply.accept("当前对话没有可操作的备选。请回到原计划比较路线，已保存的副本可在待出行计划中查看。");
+            return;
+        }
+        TourTravelPlanOverviewResult copy = conversation.savedCopy;
+        if (command == TravelPlanCommand.UNDO_ROUTE) {
+            if (copy == null) {
+                reply.accept("当前没有可撤销的副本。原行程未改动。");
+                return;
+            }
+            recheck(copy, () -> new MaterialAlertDialogBuilder(activity).setTitle("撤销另存的备选？")
+                    .setMessage("仅删除副本" + label(copy.getPlan()) + "及其" + summary(copy)
+                            + "。此删除不可恢复。原计划" + label(route.source.getPlan()) + "不会被删除。")
+                    .setNegativeButton("保留副本", null)
+                    .setPositiveButton("确认删除副本", (d, w) -> {
+                        if (active() && conversation.savedCopy == copy)
+                            guarded(copy, "delete_plan", Collections.emptyMap(), "已删除备选副本，原行程保留。");
+                    }).show());
+            return;
+        }
+        if (copy != null) {
+            reply.accept("已另存" + label(copy.getPlan()) + "，不会重复创建。可回复「撤销备选」。");
+            return;
+        }
+        recheck(route.source, () -> client.routeCopyAction(null, route.prepare(), sessionCredential, callback(card -> {
+            if (!route.matches(card)) {
+                reply.accept("云端预览与备选不一致，可能存在同名站点。未创建计划。");
+                return;
+            }
+            new MaterialAlertDialogBuilder(activity).setTitle("另存为待出行计划？")
+                    .setMessage(route.preview() + (route.source.supportsGuardedChanges() ? ""
+                            : "\n当前服务不支持对话内安全撤销，保存后需在待出行计划中自行管理。"))
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认另存", (d, w) -> recheck(route.source, () -> saveCopy(route, card))).show();
+        })));
+    }
+
+    private void saveCopy(TravelRouteCopy route, JsonObject card) {
+        if (!active() || conversation.alternative != route || conversation.savedCopy != null) return;
+        String proposal = TravelFieldQuery.str(card, "proposal_id");
+        JsonObject body = new JsonObject();
+        body.addProperty("target_plan_id", 0);
+        body.add("proposal_hash", card.get("proposal_hash"));
+        conversation.alternative = null;
+        client.routeCopyAction(proposal, body, sessionCredential, callback(receipt -> {
+            changed.run();
+            int id;
+            try {
+                id = Integer.parseInt(TravelFieldQuery.str(receipt, "plan_id"));
+            } catch (NumberFormatException invalid) {
+                id = 0;
+            }
+            if (id <= 0 || id == route.source.getPlan().getId()
+                    || !proposal.equals(TravelFieldQuery.str(receipt, "proposal_id"))
+                    || !"confirmed".equals(TravelFieldQuery.str(receipt, "status"))) {
+                reply.accept("未能核实另存回执，请刷新待出行计划，勿重复提交。");
+                return;
+            }
+            int savedId = id;
+            client.getTravelPlanOverview(savedId, sessionCredential, true, callback(saved -> {
+                if (!valid(saved, savedId)) return;
+                String message = "已另存" + label(saved.getPlan()) + "，原行程保留。";
+                if (route.canUndo(receipt, saved)) {
+                    conversation.alternative = route;
+                    conversation.savedCopy = saved;
+                    reply.accept(message + "可立即回复「撤销备选」，确认后仅删除副本。");
+                } else reply.accept(message + "无法校验副本版本，请在待出行计划中核对。");
+            }));
+        }));
     }
 
     private void confirmDelete(TourTravelPlanOverviewResult data, TourTravelAttractionResult stop) {
