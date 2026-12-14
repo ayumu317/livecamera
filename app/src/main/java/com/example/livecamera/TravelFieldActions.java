@@ -61,8 +61,8 @@ final class TravelFieldActions {
         }
         TravelFieldQuery kind = match(prompt, true);
         if (kind == CHOOSE) {
-            TravelFieldQuery[] options = {WALK, CLIMB, WEATHER, STREET, INDOOR};
-            box("选择现场查询").setItems(new String[]{"步行与开放时间", "分段爬升", "天气", "入口街景", "雨天室内备选"},
+            TravelFieldQuery[] options = {WALK, CLIMB, WEATHER, STREET, INDOOR, COMPARE};
+            box("选择现场查询").setItems(new String[]{"步行与开放时间", "分段爬升", "天气", "入口街景", "雨天室内备选", "比较路线与返程"},
                     (d, i) -> run(options[i], prompt)).show();
         } else if (kind != null) run(kind, prompt);
     }
@@ -79,6 +79,18 @@ final class TravelFieldActions {
             }
             if (stops.size() < 2) {
                 reply.accept(title + "只有一站。请在步行规划中选定出发地，再核对路线和开放时间。");
+                return;
+            }
+            if (kind == COMPARE) {
+                if (!selected.isEmpty() || stops.size() < 3 || stops.size() > 5) {
+                    reply.accept("请用一个起点和 2–4 个目的站比较整条路线，不指定单站。");
+                    return;
+                }
+                route(stops, "", "");
+                times("按原顺序逐一试算少去一站，核对原路线和备选的天气与爬升。仅预览。"
+                        + "\n起点及返程点为「" + stops.get(0).getAttractionName() + "」，请核对出发日期和返程时限。",
+                        true, true, (at, deadline, local) -> new TravelRouteComparison(stops, at, deadline,
+                                (req, receive) -> post(req, receive, req.has("tool")), text -> reply.accept(title + local + "\n" + text)).start());
                 return;
             }
             if (kind == INDOOR) {
@@ -224,6 +236,10 @@ final class TravelFieldActions {
     }
 
     private void times(String description, boolean route, TimedQuery query) {
+        times(description, route, false, query);
+    }
+
+    private void times(String description, boolean route, boolean compare, TimedQuery query) {
         SimpleDateFormat local = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
         local.setLenient(false);
         SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
@@ -244,7 +260,7 @@ final class TravelFieldActions {
         EditText end = new EditText(host);
         if (route) {
             end.setSingleLine(true);
-            end.setHint("最晚返回起点时间（留空为单程）");
+            end.setHint(compare ? "请填写最晚返回起点时间" : "最晚返回起点时间（留空为单程）");
             form.addView(end);
         }
         AlertDialog dialog = box(route ? "确认步行时间" : "确认预报时刻").setView(form)
@@ -258,6 +274,10 @@ final class TravelFieldActions {
                 long delta = a.getTime() - System.currentTimeMillis();
                 if (!route && (delta < -3600000L || delta > 240L * 3600000L)) {
                     start.setError("请选当前时段至未来 10 天内的预报时刻。");
+                    return;
+                }
+                if (compare && to.isEmpty()) {
+                    end.setError("比较路线需要最晚返回起点时间。");
                     return;
                 }
                 Date b = to.isEmpty() ? null : local.parse(to);
@@ -275,6 +295,10 @@ final class TravelFieldActions {
     }
 
     private void post(JsonObject req, Consumer<JsonObject> result) {
+        post(req, result, false);
+    }
+
+    private void post(JsonObject req, Consumer<JsonObject> result, boolean optional) {
         if (!active.getAsBoolean()) return;
         client.queryTripField(req, token, new TourInfoApiClient.ApiCallback<JsonObject>() {
             @Override public void onSuccess(JsonObject data) {
@@ -290,6 +314,13 @@ final class TravelFieldActions {
             @Override public void onFailure(Exception error) {
                 host.runOnUiThread(() -> {
                     if (!active.getAsBoolean()) return;
+                    if (optional && !(error instanceof TourInfoApiClient.Unauthenticated)) {
+                        JsonObject unavailable = new JsonObject();
+                        unavailable.addProperty("field_error", error instanceof TourInfoApiClient.FieldRateLimit
+                                ? "现场查询已限流" : "现场查询暂时不可用");
+                        onSuccess(unavailable);
+                        return;
+                    }
                     reply.accept(error instanceof TourInfoApiClient.FieldRateLimit ? "现场查询过于频繁，请稍后再试。"
                             : error instanceof TourInfoApiClient.Unauthenticated ? "登录已失效，请重新登录。"
                             : "未能取得现场数据，请核对地点与时间后重试。原计划已保留。");

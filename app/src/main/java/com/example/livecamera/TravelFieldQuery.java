@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** Read-only requests against confirmed map references. Never sends the chat or a GPS fix. */
 enum TravelFieldQuery {
-    WALK, CLIMB, WEATHER, STREET, INDOOR, CHOOSE;
+    WALK, CLIMB, WEATHER, STREET, INDOOR, COMPARE, CHOOSE;
 
     private static final Pattern INDEX = Pattern.compile("第([一二两三四五六七八九十百零〇0-9]+)(站|段|个站点|个机位|个景点)");
     private static final Pattern PLAN_INDEX = Pattern.compile("第[一二两三四五六七八九十百零〇0-9]+(个|份|条)(?!站点|机位|景点|地点)");
@@ -27,6 +27,8 @@ enum TravelFieldQuery {
         String s = TravelPlanCommand.masked(prompt);
         if (!context && !s.matches(".*(行程|待出行|计划).*")) return null;
         if (s.matches(".*(不要|不用|不想|别查|取消|删|移除|新增|添加|加入|保存|替换|修改|新建|改名|移动到|附近机位|识图|解说|手帐|拍照|取景构图|当前位置|我的位置).*")) return null;
+        if (s.matches(".*(比较路线|对比路线|路线对比|路线比较|少去哪一站|舍弃哪一站|赶得上返程|赶不上返程|重新安排.*路线|重排.*路线).*")
+                && !s.matches(".*(街景|公交|驾车|骑行).*")) return COMPARE;
         if (s.matches(".*(室内备选|室内路线|雨天备选|下雨.*室内|室内优先).*")) return INDOOR;
         boolean weather = s.matches(".*(天气|下雨|降雨|降水|气温|带伞).*");
         boolean street = s.contains("街景");
