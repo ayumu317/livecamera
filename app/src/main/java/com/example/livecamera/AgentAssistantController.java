@@ -186,14 +186,14 @@ public final class AgentAssistantController {
     private boolean isCompacting = false;
     private TourInfoApiClient planClient;
     private final TravelPlanConversation planConversation = new TravelPlanConversation();
-    private int planActionId;
-    private String sessionId = "";
+    private volatile int planActionId;
+    private volatile String sessionId = "";
     private String currentSessionTitle = "";
     private String currentProjectId = "";
     private String currentSessionCreatedAt = "";
     private boolean currentSessionPinned = false;
-    private boolean isRequestRunning = false;
-    private boolean destroyed = false;
+    private volatile boolean isRequestRunning = false;
+    private volatile boolean destroyed = false;
 
     private final View layoutContextBar;
     private final TextView tvContextText;
@@ -1120,7 +1120,9 @@ public final class AgentAssistantController {
         int originPlan = currentContext.travelPlanId;
         TravelPlanCommand planCommand = TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
                 ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
-        if (planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean)
+        if (((planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
+                || (planCommand == TravelPlanCommand.FIELD && TripComparisonTool.duration(clean) > 0
+                    && (originPlan > 0 || !planConversation.hasContext())))
                 && authSession.isLoggedIn() && modelSettings.isAppTakeoverEnabled()) {
             AgentModelSettings.ResolvedEndpoint selected = modelSettings.resolveEffectiveDirectEndpoint();
             if (selected != null && selected.isReady() && AgentModelSettings.PROTOCOL_OPENAI_CHAT.equals(selected.protocol))
@@ -1176,6 +1178,14 @@ public final class AgentAssistantController {
                 directEndpoint,
                 fallbackDirectEndpoint,
                 new TourAgentApiClient.StreamCallback() {
+                    private volatile TravelRouteCopy suggested;
+                    private final String routeChat = sessionId;
+                    @Override public boolean routeActive() {
+                        return !destroyed && isRequestRunning && request == planActionId
+                                && java.util.Objects.equals(routeChat, sessionId) && modelSettings.isAppTakeoverEnabled();
+                    }
+                    @Override public void onRouteOption(TravelRouteCopy route) { suggested = route; }
+
                     final StringBuilder streamed = new StringBuilder();
                     final StringBuilder streamedReasoning = new StringBuilder();
                     final List<TourAgentModels.AgentCard> receivedCards = new ArrayList<>();
@@ -1266,6 +1276,8 @@ public final class AgentAssistantController {
                     public void onComplete(@NonNull TourAgentModels.AgentTurnResult result) {
                         mainHandler.post(() -> {
                             if (destroyed || !isRequestRunning) return;
+                            boolean ready = suggested != null && routeActive() && authCredential != null
+                                    && authCredential.equals(authSession.getToken());
                             isRequestRunning = false;
                             stopThinkingIndicator();
                             updateSendButtonState();
@@ -1289,6 +1301,12 @@ public final class AgentAssistantController {
                                 effectiveBadgeLabel = activeBadgeLabel[0];
                             }
                             String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
+                            if (ready) {
+                                planConversation.bind(sessionId, authCredential);
+                                planConversation.showDetail(suggested.source);
+                                planConversation.alternative = suggested;
+                                finalReply += "\n\n已试算，未写入。回复「应用备选」可预览并确认另存。\n" + suggested.preview();
+                            }
                             if (!finalReply.isEmpty()) {
                                 if (activeStreamingBubble == null) {
                                     activeStreamingBubble = ensureActiveStreamingBubble(effectiveBadgeLabel);

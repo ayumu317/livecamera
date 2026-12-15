@@ -94,6 +94,8 @@ public class TourAgentApiClient {
     }
 
     public interface StreamCallback {
+        default void onRouteOption(TravelRouteCopy route) {}
+        default boolean routeActive() { return true; }
         void onStage(@NonNull String stageLabel);
 
         default void onReasoningDelta(@NonNull String reasoningChunk) {
@@ -1275,12 +1277,13 @@ public class TourAgentApiClient {
                 ? history.subList(0, history.size() - 1)
                 : Collections.emptyList();
 
-        boolean reviewOnly = TripReviewTool.requested(message);
+        boolean comparing = TripComparisonTool.duration(message) > 0;
+        boolean reviewOnly = comparing || TripReviewTool.requested(message);
         JsonArray toolsSchema = (allowAppTakeover && appContext != null)
-                ? (reviewOnly ? TripReviewTool.tools() : AppAgentBridge.buildOpenAiToolsSchema())
+                ? (comparing ? AppAgentBridge.comparisonTools() : reviewOnly ? TripReviewTool.tools() : AppAgentBridge.buildOpenAiToolsSchema())
                 : null;
         OpenCodeDirectClient.ToolExecutor toolExecutor = (allowAppTakeover && appContext != null)
-                ? createAppToolExecutor(ctx, authCredential, stages, cards, callback, reviewOnly)
+                ? createAppToolExecutor(ctx, authCredential, stages, cards, callback, reviewOnly, comparing ? new TripComparisonTool(message) : null)
                 : null;
 
         directClient.streamChatWithTools(
@@ -1344,10 +1347,21 @@ public class TourAgentApiClient {
             @NonNull List<String> stages,
             @NonNull List<TourAgentModels.AgentCard> cards,
             @NonNull StreamCallback callback,
-            boolean reviewOnly
+            boolean reviewOnly, TripComparisonTool comparison
     ) {
         TripReviewTool review = new TripReviewTool(ctx.travelPlanId);
         return (toolName, args) -> {
+            if (comparison != null && TripComparisonTool.NAME.equals(toolName) && appContext != null) {
+                int id = review.resolve(args);
+                if (!comparison.accepts(id, ctx.travelPlanId)) return "请用户打开目标计划或指定唯一计划全名后再比较。";
+                TourAuthSession session = new TourAuthSession(appContext);
+                String stage = "正在比较步行返程、开放时间、降雨和爬升";
+                stages.add(stage);
+                callback.onStage(stage);
+                return comparison.run(id, TourManagementBackendConfig.newClient(appContext), authCredential,
+                        () -> callback.routeActive() && session.isLoggedIn() && authCredential != null
+                                && authCredential.equals(session.getToken()), session::ownsTravelPlan, callback::onRouteOption);
+            }
             if (reviewOnly && !TripReviewTool.permitted(toolName)) return "{\"ok\":false,\"error\":\"read_only\"}";
             if (appContext == null) {
                 return "{\"ok\":false,\"error\":\"app_context_unavailable\"}";
@@ -1394,6 +1408,7 @@ public class TourAgentApiClient {
                         if (!authCredential.equals(new TourAuthSession(appContext).getToken()))
                             return "{\"ok\":false,\"error\":\"login_changed\"}";
                         review.remember(plans);
+                        if (comparison != null) comparison.matchPlan(plans);
                         return gson.toJson(buildListTravelPlansToolOutput(plans));
                     }
                     case TripReviewTool.NAME: {

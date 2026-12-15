@@ -1034,6 +1034,16 @@ public final class AppAgentBridge {
         return null;
     }
 
+    static JsonArray comparisonTools() {
+        JsonArray tools = TripReviewTool.tools();
+        JsonObject fields = new JsonObject();
+        fields.add("plan_id", intProp("用户指定的当前计划或本轮列表中的待出行计划 ID，不得猜测"));
+        tools.add(makeTool(TripComparisonTool.NAME,
+                "按本次用户指定的返程时限比较步行备选，读取开放、降雨与爬升。先查列表定位目标，同名先询问。只读，不能声称已保存。仅调用一次。",
+                fields, new String[]{"plan_id"}));
+        return tools;
+    }
+
     private static JsonObject makeTool(
             @NonNull String name,
             @NonNull String description,
