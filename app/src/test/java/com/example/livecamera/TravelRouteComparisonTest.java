@@ -44,6 +44,14 @@ public class TravelRouteComparisonTest {
         return data;
     }
 
+    private JsonObject finish;
+    @Test public void customReturnIncludedInPreviewAndClimb() {
+        finish = new JsonObject();
+        finish.addProperty("place_id", "ref_final_101");
+        assertTrue(runComparison().contains("返回上野站"));
+        assertTrue(field.stream().anyMatch(key -> key.contains("ref_final_101") && key.contains("climb")));
+    }
+
     private String runComparison() {
         List<TourTravelAttractionResult> stops = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
@@ -56,6 +64,7 @@ public class TravelRouteComparisonTest {
             assertFalse(req.toString().contains("私有站名"));
             if (!req.has("tool")) {
                 assertEquals("2026-12-15T08:00:00Z", req.get("return_by").getAsString());
+                if (finish != null) assertEquals(finish,req.get("return_to"));
                 callback.accept(preview(req.getAsJsonArray("stops").size()));
                 return;
             }
@@ -84,7 +93,7 @@ public class TravelRouteComparisonTest {
         }, (answer, skip) -> {
             assertEquals(noWinner ? 0 : answer.contains("略过第4站") ? 3 : 2, skip.intValue());
             answers.add(answer);
-        }).start();
+        }).returnTo(finish,finish == null ? "起点" : "上野站").start();
         assertEquals(5, previews);
         assertTrue(field.size() <= 15);
         assertEquals(5, stops.size());

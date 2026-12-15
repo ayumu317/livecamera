@@ -70,7 +70,7 @@ final class TravelRouteComparison {
         Option(int skip, JsonObject response) {
             this.skip = skip;
             if (skip > 0) path.remove(skip);
-            summary = describe(response, path);
+            summary = describe(response, path).replace("返回起点", "返回" + finishName);
             JsonObject trip = response.getAsJsonObject("current");
             items = trip.getAsJsonArray("items");
             boolean complete = !str(trip, "end").isEmpty() && trip.has("back")
@@ -95,11 +95,22 @@ final class TravelRouteComparison {
         }
     }
 
+    private JsonObject finish;
+    private String finishName = "起点";
+
+    TravelRouteComparison returnTo(JsonObject point, String label) {
+        finish = point;
+        finishName = label;
+        return this;
+    }
+
     void start() {
         int skip = options.size();
         List<TourTravelAttractionResult> path = new ArrayList<>(stops);
         if (skip > 0) path.remove(skip);
-        post.accept(route(path, departure, deadline), data -> {
+        JsonObject request = route(path, departure, deadline);
+        if (finish != null) request.add("return_to", finish);
+        post.accept(request, data -> {
             options.add(new Option(skip, data));
             if (options.size() < stops.size()) start();
             else compare();
@@ -193,6 +204,7 @@ final class TravelRouteComparison {
             req.addProperty("arrival_utc", str(option.items.get(i).getAsJsonObject(), "arrival_utc"));
         } else {
             req = route(Arrays.asList(option.path.get(i), option.path.get((i + 1) % n)), "", "");
+            if (finish != null && i == n - 1) req.getAsJsonArray("stops").set(0, finish);
             req.remove("depart_at");
             req.addProperty("tool", "climb");
             req.addProperty("leg", 0);

@@ -40,6 +40,8 @@ final class TravelFieldActions {
     private final String title;
     private final RouteDialogue dialogue;
     private boolean continuing;
+    private JsonObject finish;
+    private String finishName = "起点";
     private final Consumer<Integer> selection;
 
     TravelFieldActions(AppCompatActivity host, TourInfoApiClient client, String token,
@@ -66,17 +68,15 @@ final class TravelFieldActions {
         }
         if (dialogue.accepts(prompt)) {
             continuing = true;
-            String question = dialogue.update(prompt, stops.get(0).getAttractionName(), stops.size(),
-                    java.util.Calendar.getInstance());
-            if (!question.isEmpty()) { reply.accept(title + question); return; }
-            if (dialogue.skip == 0 && !dialogue.deadline().isEmpty() && stops.size() >= 3 && stops.size() <= 5) {
-                run(COMPARE, dialogue.preference());
-            } else {
-                List<TourTravelAttractionResult> path = new ArrayList<>(stops);
-                if (dialogue.skip > 0) path.remove(dialogue.skip - 1);
-                try { preview(path, false); }
-                catch (IllegalArgumentException invalid) { reply.accept(invalid.getMessage()); }
+            AgentModelSettings settings = new AgentModelSettings(host);
+            if (RouteDialogue.complex(prompt) && settings.isAppTakeoverEnabled()) {
+                AgentModelSettings.ResolvedEndpoint ep = settings.resolveEffectiveDirectEndpoint();
+                if (ep != null && ep.isReady()) {
+                    interpret(prompt, ep);
+                    return;
+                }
             }
+            applyConstraints(prompt);
             return;
         }
         TravelFieldQuery kind = match(prompt, true);
@@ -85,6 +85,76 @@ final class TravelFieldActions {
             box("选择现场查询").setItems(new String[]{"步行与开放时间", "分段爬升", "天气", "入口街景", "雨天室内备选", "比较路线与返程"},
                     (d, i) -> run(options[i], prompt)).show();
         } else if (kind != null) run(kind, prompt);
+    }
+
+    private void interpret(String prompt, AgentModelSettings.ResolvedEndpoint ep) {
+        String input = "旧出发时间 " + dialogue.departure() + "，旧返程时间 " + dialogue.deadline() + "。本轮：" + prompt;
+        new OpenCodeDirectClient(host).completeSinglePrompt(ep, java.util.UUID.randomUUID().toString(),
+                RouteInterpretation.SYSTEM, input, new OpenCodeDirectClient.SingleCompletionCallback() {
+            public void onSuccess(String text) {
+                host.runOnUiThread(() -> {
+                    if (!active.getAsBoolean()) return;
+                    String parsed = RouteInterpretation.parse(text, prompt);
+                    if (parsed.isEmpty()) { clarify(); return; }
+                    box("核对本轮调整").setMessage(parsed + "。其余条件沿用，暂不写入。")
+                            .setPositiveButton("继续试算", (d,w) -> applyConstraints(parsed)).show();
+                });
+            }
+            public void onFailure(Exception error) {
+                host.runOnUiThread(() -> { if (active.getAsBoolean()) clarify(); });
+            }
+            private void clarify() { reply.accept("未能可靠理解本轮调整，原条件保留。请分开说明出发、返程时间和具体终点。"); }
+        });
+    }
+
+    private void applyConstraints(String prompt) {
+        if (!active.getAsBoolean()) return;
+        String question = dialogue.update(prompt, stops.get(0).getAttractionName(), stops.size(),
+                java.util.Calendar.getInstance());
+        if (!question.isEmpty()) { reply.accept(title + question); return; }
+        if (dialogue.destination.isEmpty()) { calculate(); return; }
+        new LocationSearchClient(host).search(dialogue.destination, false, new LocationSearchClient.Callback() {
+            public void onFailure(Exception e) { onNotFound(); }
+            public void onNotFound() { host.runOnUiThread(() -> {
+                if (active.getAsBoolean()) reply.accept("未核实返程点，请回复「终点改到」加城市和具体地名。");
+            }); }
+            public void onSuccess(LocationSearchClient.LocationResult data) {
+                host.runOnUiThread(() -> {
+                    if (!active.getAsBoolean()) return;
+                    List<LocationSearchClient.LocationResult> choices = data.getCandidates();
+                    if (choices.isEmpty()) choices.add(data);
+                    choices.removeIf(x -> x.getGooglePlaceId().isEmpty() && !x.hasNavigableCoordinates());
+                    if (choices.isEmpty()) { onNotFound(); return; }
+                    String[] labels = new String[choices.size()];
+                    for (int i=0; i<choices.size(); i++)
+                        labels[i] = choices.get(i).getName() + "\n" + choices.get(i).getAddress();
+                    box("选择返程点").setItems(labels, (d,i) -> {
+                        if (!active.getAsBoolean()) return;
+                        LocationSearchClient.LocationResult choice = choices.get(i);
+                        finishName = choice.getName();
+                        finish = new JsonObject();
+                        if (!choice.getGooglePlaceId().isEmpty()) finish.addProperty("place_id", choice.getGooglePlaceId());
+                        else {
+                            finish.addProperty("coordinate_type","WGS84");
+                            finish.addProperty("latitude",choice.getLatitude());
+                            finish.addProperty("longitude",choice.getLongitude());
+                        }
+                        calculate();
+                    }).show();
+                });
+            }
+        });
+    }
+
+    private void calculate() {
+        if (dialogue.skip == 0 && !dialogue.deadline().isEmpty() && stops.size() >= 3 && stops.size() <= 5) {
+            run(COMPARE, dialogue.preference());
+        } else {
+            List<TourTravelAttractionResult> path = new ArrayList<>(stops);
+            if (dialogue.skip > 0) path.remove(dialogue.skip - 1);
+            try { preview(path, false); }
+            catch (IllegalArgumentException invalid) { reply.accept(invalid.getMessage()); }
+        }
     }
 
     private void run(TravelFieldQuery kind, String prompt) {
@@ -108,13 +178,13 @@ final class TravelFieldActions {
                 }
                 route(stops, "", "");
                 times("按原顺序逐一试算少去一站，核对原路线和备选的天气与爬升。仅预览。"
-                        + "\n起点及返程点为「" + stops.get(0).getAttractionName() + "」，请核对出发日期和返程时限。",
+                        + "\n起点「" + stops.get(0).getAttractionName() + "」，终点「" + finishName + "」，请核对出发日期和返程时限。",
                         true, true, (at, deadline, local) -> new TravelRouteComparison(stops, at, deadline, prompt,
                                 (req, receive) -> post(req, receive, req.has("tool")), (text, skip) -> {
                                     selection.accept(skip);
                                     reply.accept(title + local + "\n" + text + (skip == 0 ? ""
                                             : "\n可回复「应用备选」预览新计划，确认后另存，原计划保留。"));
-                                }).start());
+                                }).returnTo(finish, finishName).start());
                 return;
             }
             if (kind == INDOOR) {
@@ -251,9 +321,10 @@ final class TravelFieldActions {
         if (skipped > 0) names.insert(0, "仅试算跳过原第" + skipped + "站，原计划保留。\n");
         times(names.toString(), true, (at, deadline, local) -> {
             req.addProperty("depart_at", at);
+            if (finish != null) req.add("return_to", finish);
             if (!deadline.isEmpty()) req.addProperty("return_by", deadline);
             post(req, data -> {
-                String result = describe(data, route);
+                String result = describe(data, route).replace("返回起点", "返回" + finishName);
                 boolean eligible = skipped > 0 && RouteDialogue.verified(data, !deadline.isEmpty());
                 if (eligible) selection.accept(skipped - 1);
                 reply.accept(title + (indoor ? "室内备选，路段仍可能露天" : "步行试算")
@@ -282,7 +353,7 @@ final class TravelFieldActions {
         form.setPadding(pad, pad / 2, pad, 0);
         String zone = local.getTimeZone().getID();
         TextView hint = new TextView(host);
-        hint.setText(description + "\n" + (route ? "从首个所列站点出发" : "预报时刻")
+        hint.setText(description + (finish == null ? "" : "\n返程点「" + finishName + "」仅用于本次试算，不另存") + "\n" + (route ? "从首个所列站点出发" : "预报时刻")
                 + " · 手机时区 " + zone + "\n格式 YYYY-MM-DD HH:mm");
         form.addView(hint);
         EditText start = new EditText(host);
@@ -293,7 +364,7 @@ final class TravelFieldActions {
         if (route) {
             end.setSingleLine(true);
             if (continuing) end.setText(dialogue.deadline());
-            end.setHint(compare ? "请填写最晚返回起点时间" : "最晚返回起点时间（留空为单程）");
+            end.setHint(compare ? "请填写最晚到达终点时间" : "最晚到达终点时间（留空为单程）");
             form.addView(end);
         }
         AlertDialog dialog = box(route ? "确认步行时间" : "确认预报时刻").setView(form)
@@ -314,7 +385,7 @@ final class TravelFieldActions {
                     return;
                 }
                 if ((compare || continuing && !dialogue.deadline().isEmpty()) && to.isEmpty()) {
-                    end.setError("比较路线需要最晚返回起点时间。");
+                    end.setError("比较路线需要最晚到达终点时间。");
                     return;
                 }
                 Date b = to.isEmpty() ? null : local.parse(to);
@@ -325,7 +396,7 @@ final class TravelFieldActions {
                 dialog.dismiss();
                 if (continuing) dialogue.confirm(from, to);
                 query.run(utc.format(a), b == null ? "" : utc.format(b),
-                        from + (to.isEmpty() ? "" : "，最晚 " + to + " 返回") + " · " + zone);
+                        from + (to.isEmpty() ? "" : "，最晚 " + to + " 返回" + finishName) + " · " + zone);
             } catch (ParseException bad) {
                 Toast.makeText(host, "请按示例核对日期与时间。", Toast.LENGTH_LONG).show();
             }

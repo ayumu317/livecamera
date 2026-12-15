@@ -16,22 +16,38 @@ final class RouteDialogue {
     private String date, period = "", start = "", end = "", preference = "";
     private boolean returning, station, oneWay, awaitingReturn;
     int skip;
+    String destination = "";
+    private int nights;
+
+    static boolean complex(String s) {
+        return s.matches(".*(出发|返程|回到|返回|赶到|落脚|动身|启程|终点|收尾|赶回|出门).*")
+                && s.matches(".*(次日|隔天|翌日|第二天|改到|改成|换到|推迟|延后|提前|动身|收尾|落脚|启程|赶到|出门).*")
+                && !s.matches(".*(删除|移除|新增|添加|保存|撤销|应用|取消).*");
+    }
 
     boolean accepts(String prompt) {
         String s = TravelPlanCommand.masked(prompt);
+        if (complex(s)) return true;
         if (s.matches(".*(删除|移除|新增|添加|保存|撤销|应用|不要|不想|别去|取消行程|改名|换成|移动到|怎么|为什么|如果|假如|是否).*")
                 || TripComparisonTool.duration(prompt) > 0) return false;
         return SKIP.matcher(s).find() || s.matches(".*(今天|明天|后天|上午|下午|晚上|点|[0-9]:[0-9]).*(出发|返回|回到|回车站|回起点|返程|赶回).*")
-                || date != null && (CLOCK.matcher(s).find() || BACK.matcher(s).find()
+                || date != null && (CLOCK.matcher(s).find() || BACK.matcher(s).find() || s.matches(".*(终点|次日|隔天|同日).*")
                 || s.matches("(今天|明天|后天|单程|不用返程|保留全部站点|取消试算|少爬坡|尽早返回|从头开始)[。！]?"));
     }
 
     String update(String prompt, String origin, int count, Calendar now) {
         String s = TravelPlanCommand.masked(prompt).replace(" ", "");
-        if (s.matches(".*(回到|返回|赶回)(?!车站|起点|首站|第一站|时间|[，。！]|$)[一-龥]+.*")
-                && !s.contains("尽早返回")) return "当前只支持返回首站。请明确返回起点，或在步行规划中另选终点。";
-        if (s.matches(".*(周[一二三四五六日天]|下周|大后天|昨天|[0-9]月|明早|明晚|后日起|跨天|次日).*"))
-            return "请用今天、明天或后天指定同一天的步行时间。";
+        Matcher place = Pattern.compile("(?:返程点改到|终点改到|终点为|回到|返回|赶回)([^，。；！？,!?]+)").matcher(s);
+        String target = destination;
+        if (place.find()) {
+            String name = place.group(1);
+            if (name.matches("起点|第一站|首站")) target = "";
+            else if (name.matches("酒店|车站|家|机场|宾馆") && !name.equals("车站"))
+                return "请提供具体地点全名和城市，或在步行规划中另选终点。";
+            else if (!name.matches("车站|时间.*|[0-9].*|.*点前")) target = name;
+        }
+        if (s.matches(".*(周[一二三四五六日天]|下周|大后天|昨天|[0-9]月|明早|明晚|后日起).*"))
+            return "请用今天、明天或后天指定出发日，跨日请用次日。";
         if (s.matches(".*(今天|明天|后天).*(今天|明天|后天).*")) return "请一次指定一个出行日期。";
         if (s.matches(".*第.+站.*第.+站.*") && SKIP.matcher(s).find())
             return "请一次选择一个要跳过的站点。";
@@ -49,23 +65,30 @@ final class RouteDialogue {
         if (date == null || s.matches(".*(今天|明天|后天).*"))
             date = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(day.getTime());
         skip = next;
+        destination = target;
+        if (s.matches(".*(次日|隔天|翌日|第二天).*")) nights = 1;
+        if (s.contains("同日") || s.contains("当天")) nights = 0;
         if (s.contains("少爬坡")) preference = "少爬坡";
         if (s.contains("尽早返回")) preference = "尽早返回";
         if (s.contains("单程") || s.contains("不用返程")) {
+            destination = "";
+            nights = 0;
             oneWay = true;
             returning = station = false;
             end = "";
-        } else if (BACK.matcher(s).find()) {
+        } else if (BACK.matcher(s).find() || s.contains("终点")) {
+            oneWay = false;
             returning = true;
-            if (s.contains("车站")) station = true;
-            if (s.matches(".*回到?(起点|首站|第一站).*")) station = false;
+            if (s.matches(".*(回|返回|回到)车站.*")) { station = true; destination = ""; }
+            if (!destination.isEmpty()) station = false;
+            if (s.matches(".*(返回|回到|回)(起点|首站|第一站).*")) { station = false; destination = ""; }
         }
         Matcher clock = CLOCK.matcher(s);
         boolean found = false;
         while (clock.find()) {
             found = true;
             String tail = s.substring(clock.end()).split("[，,。；]", 2)[0];
-            boolean back = !tail.startsWith("出发") && (BACK.matcher(tail).find()
+            boolean back = !tail.startsWith("出发") && (s.substring(0, clock.start()).matches(".*(次日|隔天|翌日|第二天).*") || BACK.matcher(tail).find()
                     || s.substring(0, clock.start()).matches(".*(返程|返回|回到起点)(时间)?(改到|改为)?$")
                     || !s.contains("出发") && (awaitingReturn || returning && end.isEmpty()) && !start.isEmpty());
             String part = clock.group(1) == null ? period : clock.group(1);
@@ -91,7 +114,7 @@ final class RouteDialogue {
         if (start.isEmpty()) return note + "。请补充" + period + "具体几点出发。";
         if (!returning && !oneWay) return note + "，" + start + " 出发。最晚几点返回起点？也可以回复「单程」。";
         if (returning && end.isEmpty()) return "请补充最晚返回起点时间。";
-        if (returning && end.compareTo(start) <= 0) {
+        if (returning && nights == 0 && end.compareTo(start) <= 0) {
             end = "";
             awaitingReturn = true;
             return "返程需要晚于出发时间，请重新指定当天的返程时间。";
@@ -106,6 +129,8 @@ final class RouteDialogue {
         returning = !to.isEmpty();
         oneWay = !returning;
         end = returning ? to.substring(11) : "";
+        nights = 0;
+        if (returning) while (nights < 2 && !deadline().startsWith(to.substring(0,10))) nights++;
     }
 
     static boolean verified(com.google.gson.JsonObject data, boolean returning) {
@@ -123,7 +148,14 @@ final class RouteDialogue {
         return true;
     }
 
-    String departure() { return date + " " + start; }
-    String deadline() { return returning ? date + " " + end : ""; }
+    String departure() { return date == null ? "未指定" : date + " " + start; }
+    String deadline() {
+        if (!returning) return "";
+        Calendar day = Calendar.getInstance();
+        day.set(Integer.parseInt(date.substring(0,4)), Integer.parseInt(date.substring(5,7))-1,
+                Integer.parseInt(date.substring(8)),12,0);
+        day.add(Calendar.DATE, nights);
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(day.getTime()) + " " + end;
+    }
     String preference() { return preference; }
 }
