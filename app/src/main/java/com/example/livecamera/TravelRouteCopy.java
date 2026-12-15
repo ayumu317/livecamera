@@ -9,13 +9,19 @@ import static com.example.livecamera.TravelFieldQuery.*;
 final class TravelRouteCopy {
     final TourTravelPlanOverviewResult source;
     final int skip;
+    final JsonObject schedule;
     final String title;
     final JsonArray items = new JsonArray();
 
     TravelRouteCopy(TourTravelPlanOverviewResult source, int skip) {
+        this(source, skip, null);
+    }
+
+    TravelRouteCopy(TourTravelPlanOverviewResult source, int skip, JsonObject schedule) {
+        this.schedule = schedule == null ? null : schedule.deepCopy();
         this.source = source;
         this.skip = skip;
-        if (skip < 1 || skip >= source.getAttractions().size()) throw new IllegalArgumentException();
+        if ((skip < 1 && !(skip == -1 && schedule != null)) || skip >= source.getAttractions().size()) throw new IllegalArgumentException();
         title = source.getPlan().getPlanName() + "（备选）";
         for (int i = 0; i < source.getAttractions().size(); i++) {
             if (i == skip) continue;
@@ -34,6 +40,7 @@ final class TravelRouteCopy {
         String destination = source.getPlan().getDestinationName();
         body.addProperty("destination_name", destination == null || destination.trim().isEmpty()
                 ? str(items.get(0).getAsJsonObject(), "name") : destination);
+        if (schedule != null) body.add("schedule", schedule.deepCopy());
         body.add("items", items.deepCopy());
         return body;
     }
@@ -46,6 +53,7 @@ final class TravelRouteCopy {
                 || !str(card, "proposal_id").matches("prop_[a-f0-9]{32}")
                 || !str(card, "proposal_hash").matches("[a-f0-9]{64}")
                 || !card.has("items") || !card.get("items").isJsonArray()) return false;
+        if (!java.util.Objects.equals(schedule, card.get("schedule"))) return false;
         JsonArray actual = card.getAsJsonArray("items");
         if (actual.size() != items.size()) return false;
         for (int i = 0; i < items.size(); i++) {
@@ -68,12 +76,15 @@ final class TravelRouteCopy {
             text.append("\n").append(i + 1).append(". ").append(str(row, "name"))
                     .append(" · ").append(str(row, "stay_minutes")).append(" 分钟");
         }
-        return text.append("\n\n略过原第").append(skip + 1).append("站「")
-                .append(source.getAttractions().get(skip).getAttractionName())
-                .append("」。原行程保留。仅复制站点、位置、顺序和停留设置，含首站。日期、酒店及路线试算不复制。").toString();
+        if (skip > 0) text.append("\n\n略过原第").append(skip + 1).append("站「")
+                .append(source.getAttractions().get(skip).getAttractionName()).append("」。");
+        text.append("\n原行程保留。复制站点、位置、顺序和停留设置，含首站。");
+        if (schedule == null) return text.append("日期、酒店及路线试算不复制。").toString();
+        return text.append("\n同时保存以下安排，不预订酒店。\n").append(TripSchedule.summary(schedule)).toString();
     }
 
     boolean canUndo(JsonObject receipt, TourTravelPlanOverviewResult copy) {
+        if (schedule != null && !TripSchedule.summary(schedule).equals(copy.getPlan().getRouteOverview())) return false;
         if (!copy.supportsGuardedChanges() || copy.getPlan().getId() == source.getPlan().getId()
                 || !title.equals(copy.getPlan().getPlanName()) || !copy.getRoutes().isEmpty()
                 || !copy.getHotels().isEmpty() || (copy.getWeatherRecords() != null && !copy.getWeatherRecords().isEmpty())

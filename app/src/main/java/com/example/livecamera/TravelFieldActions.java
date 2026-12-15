@@ -40,12 +40,14 @@ final class TravelFieldActions {
     private final String title;
     private final RouteDialogue dialogue;
     private boolean continuing;
-    private JsonObject finish;
+    private JsonObject finish, schedule;
+    private String finishLabel;
+    private boolean wantsNight;
     private String finishName = "起点";
-    private final Consumer<Integer> selection;
+    private final java.util.function.BiConsumer<Integer, JsonObject> selection;
 
     TravelFieldActions(AppCompatActivity host, TourInfoApiClient client, String token,
-                       BooleanSupplier active, Consumer<String> reply, TourTravelPlanOverviewResult data, RouteDialogue dialogue, Consumer<Integer> selection) {
+                       BooleanSupplier active, Consumer<String> reply, TourTravelPlanOverviewResult data, RouteDialogue dialogue, java.util.function.BiConsumer<Integer, JsonObject> selection) {
         this.dialogue = dialogue;
         this.selection = selection;
         this.host = host;
@@ -68,6 +70,7 @@ final class TravelFieldActions {
         }
         if (dialogue.accepts(prompt)) {
             continuing = true;
+            wantsNight = prompt.matches(".*(住宿|住一晚|分两天|分日|过夜).*");
             AgentModelSettings settings = new AgentModelSettings(host);
             if (RouteDialogue.complex(prompt) && settings.isAppTakeoverEnabled()) {
                 AgentModelSettings.ResolvedEndpoint ep = settings.resolveEffectiveDirectEndpoint();
@@ -112,11 +115,21 @@ final class TravelFieldActions {
         String question = dialogue.update(prompt, stops.get(0).getAttractionName(), stops.size(),
                 java.util.Calendar.getInstance());
         if (!question.isEmpty()) { reply.accept(title + question); return; }
+        wantsNight |= dialogue.wantsNight;
         if (dialogue.destination.isEmpty()) { calculate(); return; }
-        new LocationSearchClient(host).search(dialogue.destination, false, new LocationSearchClient.Callback() {
+        chooseLocation(dialogue.destination, "返程点", (point, label) -> {
+            finishName = label;
+            finishLabel = label;
+            finish = point;
+            calculate();
+        });
+    }
+
+    private void chooseLocation(String query, String purpose, java.util.function.BiConsumer<JsonObject,String> selected) {
+        new LocationSearchClient(host).search(query, false, new LocationSearchClient.Callback() {
             public void onFailure(Exception e) { onNotFound(); }
             public void onNotFound() { host.runOnUiThread(() -> {
-                if (active.getAsBoolean()) reply.accept("未核实返程点，请回复「终点改到」加城市和具体地名。");
+                if (active.getAsBoolean()) reply.accept("未核实" + purpose + "，请用城市和具体地名重新试算。");
             }); }
             public void onSuccess(LocationSearchClient.LocationResult data) {
                 host.runOnUiThread(() -> {
@@ -128,18 +141,17 @@ final class TravelFieldActions {
                     String[] labels = new String[choices.size()];
                     for (int i=0; i<choices.size(); i++)
                         labels[i] = choices.get(i).getName() + "\n" + choices.get(i).getAddress();
-                    box("选择返程点").setItems(labels, (d,i) -> {
+                    box("选择" + purpose).setItems(labels, (d,i) -> {
                         if (!active.getAsBoolean()) return;
                         LocationSearchClient.LocationResult choice = choices.get(i);
-                        finishName = choice.getName();
-                        finish = new JsonObject();
+                        JsonObject finish = new JsonObject();
                         if (!choice.getGooglePlaceId().isEmpty()) finish.addProperty("place_id", choice.getGooglePlaceId());
                         else {
                             finish.addProperty("coordinate_type","WGS84");
                             finish.addProperty("latitude",choice.getLatitude());
                             finish.addProperty("longitude",choice.getLongitude());
                         }
-                        calculate();
+                        selected.accept(finish, labels[i].replace("\n"," · ").trim());
                     }).show();
                 });
             }
@@ -181,7 +193,7 @@ final class TravelFieldActions {
                         + "\n起点「" + stops.get(0).getAttractionName() + "」，终点「" + finishName + "」，请核对出发日期和返程时限。",
                         true, true, (at, deadline, local) -> new TravelRouteComparison(stops, at, deadline, prompt,
                                 (req, receive) -> post(req, receive, req.has("tool")), (text, skip) -> {
-                                    selection.accept(skip);
+                                    selection.accept(skip, schedule);
                                     reply.accept(title + local + "\n" + text + (skip == 0 ? ""
                                             : "\n可回复「应用备选」预览新计划，确认后另存，原计划保留。"));
                                 }).returnTo(finish, finishName).start());
@@ -325,8 +337,8 @@ final class TravelFieldActions {
             if (!deadline.isEmpty()) req.addProperty("return_by", deadline);
             post(req, data -> {
                 String result = describe(data, route).replace("返回起点", "返回" + finishName);
-                boolean eligible = skipped > 0 && RouteDialogue.verified(data, !deadline.isEmpty());
-                if (eligible) selection.accept(skipped - 1);
+                boolean eligible = continuing && (skipped > 0 || schedule != null) && RouteDialogue.verified(data, !deadline.isEmpty());
+                if (eligible) selection.accept(skipped - 1, schedule);
                 reply.accept(title + (indoor ? "室内备选，路段仍可能露天" : "步行试算")
                         + " · 未修改计划\n" + local + "\n\n" + result
                         + (eligible ? "\n回复「应用备选」可预览并确认另存。" : ""));
@@ -353,7 +365,7 @@ final class TravelFieldActions {
         form.setPadding(pad, pad / 2, pad, 0);
         String zone = local.getTimeZone().getID();
         TextView hint = new TextView(host);
-        hint.setText(description + (finish == null ? "" : "\n返程点「" + finishName + "」仅用于本次试算，不另存") + "\n" + (route ? "从首个所列站点出发" : "预报时刻")
+        hint.setText(description + (finish == null ? "" : "\n返程点「" + finishName + "」，确认另存后保留地点名称与地址") + "\n" + (route ? "从首个所列站点出发" : "预报时刻")
                 + " · 手机时区 " + zone + "\n格式 YYYY-MM-DD HH:mm");
         form.addView(hint);
         EditText start = new EditText(host);
@@ -395,12 +407,92 @@ final class TravelFieldActions {
                 }
                 dialog.dismiss();
                 if (continuing) dialogue.confirm(from, to);
+                if (continuing && b != null) {
+                    schedule = TripSchedule.timing(from,to,zone,finishLabel == null ? stops.get(0).getAttractionName() : finishLabel);
+                    if (wantsNight && from.substring(0,10).equals(to.substring(0,10))) {
+                        reply.accept("住宿分日请指定次日返程时间。");
+                        return;
+                    }
+                    if (!from.substring(0,10).equals(to.substring(0,10))) {
+                        java.util.Calendar tomorrow = java.util.Calendar.getInstance();
+                        tomorrow.setTime(a);
+                        tomorrow.add(java.util.Calendar.DATE,1);
+                        boolean adjacent = local.format(tomorrow.getTime()).substring(0,10).equals(to.substring(0,10));
+                        if (adjacent && stops.size() - (dialogue.skip > 0 ? 1 : 0) >= 3) {
+                            box("跨天步行安排").setMessage("住宿分日按原顺序核对两天路线，不比较删站，不预订。连续步行不安排休息。")
+                                .setPositiveButton("住宿分日", (d,w) -> divide(utc.format(a),utc.format(b),local,utc))
+                                .setNeutralButton("连续步行", (d,w) -> query.run(utc.format(a),utc.format(b),TripSchedule.summary(schedule))).show();
+                            return;
+                        }
+                        if (wantsNight) {
+                            reply.accept("住宿分日需要相邻两天，除起点外每天至少一站。请调整后重试。");
+                            return;
+                        }
+                    }
+                }
                 query.run(utc.format(a), b == null ? "" : utc.format(b),
                         from + (to.isEmpty() ? "" : "，最晚 " + to + " 返回" + finishName) + " · " + zone);
             } catch (ParseException bad) {
                 Toast.makeText(host, "请按示例核对日期与时间。", Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    private void divide(String start, String by, SimpleDateFormat local, SimpleDateFormat utc) {
+        if (!active.getAsBoolean()) return;
+        int skip = dialogue.skip - 1;
+        List<TourTravelAttractionResult> path = new ArrayList<>(stops);
+        if (skip > 0) path.remove(skip);
+        String[] options = new String[path.size()-2];
+        for (int i=0;i<options.length;i++) options[i] = "首日到「"+path.get(i+1).getAttractionName()
+                +"」 · 次日从住宿点去「"+path.get(i+2).getAttractionName()+"」";
+        box("选择分日位置").setItems(options,(d,index) -> {
+            int after = index+2;
+            LinearLayout form = new LinearLayout(host);
+            form.setOrientation(LinearLayout.VERTICAL);
+            EditText hotel = new EditText(host), in = new EditText(host), out = new EditText(host);
+            hotel.setHint("住宿点名称和城市");
+            for (EditText field : new EditText[]{hotel,in,out}) {
+                field.setSingleLine(true);
+                form.addView(field);
+            }
+            in.setHint("首日最晚到店，如 21:00");
+            out.setHint("次日出发，如 08:30");
+            AlertDialog dialog = box("住宿安排").setMessage(options[index]+"\n手机时区 "+str(schedule,"zone"))
+                    .setView(form).setPositiveButton("查找住宿点",null).show();
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+                if (!active.getAsBoolean()) return;
+                String name = hotel.getText().toString().trim();
+                if (name.isEmpty()) { hotel.setError("请填写具体地点"); return; }
+                try {
+                    JsonObject n = TripSchedule.night(schedule,name,after,path.size(),
+                            in.getText().toString().trim(),out.getText().toString().trim());
+                    Date check = local.parse(str(n,"checkIn")), resume = local.parse(str(n,"resume"));
+                    if (check == null || resume == null || !resume.after(check)) throw new IllegalArgumentException();
+                    dialog.dismiss();
+                    chooseLocation(name,"住宿点",(point,label) -> {
+                        n.addProperty("hotel",label);
+                        schedule.add("night",n);
+                        JsonObject[] days;
+                        try { days = TripSchedule.days(path,after,point,finish,start,utc.format(check),utc.format(resume),by); }
+                        catch (IllegalArgumentException e) { reply.accept(e.getMessage()); return; }
+                        post(days[0], first -> {
+                            String one = describe(first,path.subList(0,after)).replace("返回起点","到住宿点");
+                            post(days[1], second -> {
+                                String two = describe(second,path.subList(after-1,path.size()),label).replace("返回起点","返回"+finishName);
+                                boolean ok = RouteDialogue.verified(first,true) && RouteDialogue.verified(second,true);
+                                if (ok) selection.accept(skip,schedule);
+                                reply.accept(title+TripSchedule.summary(schedule)+"\n住宿仅作路线衔接，入住条件请自行核实。"
+                                        +"\n第1天\n"+one+"\n第2天\n"+two+(ok ? "\n回复「应用备选」预览并确认另存。"
+                                        : "\n未核实两天全部路段、开放时间或到达时限，暂不另存。"));
+                            });
+                        });
+                    });
+                } catch (IllegalArgumentException | ParseException error) {
+                    in.setError("请按 HH:mm 填写，首日到店晚于出发，次日出发早于返程时限。");
+                }
+            });
+        }).show();
     }
 
     private void post(JsonObject req, Consumer<JsonObject> result) {

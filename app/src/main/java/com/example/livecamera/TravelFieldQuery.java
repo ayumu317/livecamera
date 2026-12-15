@@ -114,10 +114,14 @@ enum TravelFieldQuery {
     }
 
     static String describe(JsonObject data, List<TourTravelAttractionResult> stops) {
+        return describe(data, stops, stops.get(0).getAttractionName());
+    }
+
+    static String describe(JsonObject data, List<TourTravelAttractionResult> stops, String origin) {
         JsonObject trip = data.getAsJsonObject("current");
         JsonArray items = trip.getAsJsonArray("items");
         if (items.size() != stops.size() - 1) throw new IllegalArgumentException("路线数据不完整。");
-        StringBuilder answer = new StringBuilder("起点 ").append(stops.get(0).getAttractionName())
+        StringBuilder answer = new StringBuilder("起点 ").append(origin)
                 .append("（起点不计停留，未查起点开放时间）");
         boolean incomplete = false;
         boolean uncertain = false;

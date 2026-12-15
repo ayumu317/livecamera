@@ -220,7 +220,7 @@ final class TravelPlanActions {
                         return;
                     }
                     new TravelFieldActions(activity, client, sessionCredential, this::active, reply, data, conversation.route,
-                            skip -> conversation.alternative = skip == 0 ? null : new TravelRouteCopy(data, skip))
+                            (skip, timing) -> conversation.alternative = skip == 0 ? null : new TravelRouteCopy(data, skip, timing))
                             .start(prompt);
                     break;
                 case LIST:
@@ -229,6 +229,9 @@ final class TravelPlanActions {
                     if (data.getPlan().getStartDate() != null) detail.append("\n出发日期 ").append(data.getPlan().getStartDate());
                     if (data.getPlan().getEndDate() != null) detail.append("\n结束日期 ").append(data.getPlan().getEndDate());
                     if (data.getPlan().getTravelDays() > 0) detail.append("\n共 ").append(data.getPlan().getTravelDays()).append(" 天");
+                    String schedule = data.getPlan().getRouteOverview();
+                    if (schedule != null && schedule.startsWith("步行计划（"))
+                        detail.append("\n另存时的安排（如已改站或改期，请重新试算）\n").append(schedule);
                     detail.append("\n\n").append(summary(data));
                     int n = 0;
                     for (TourTravelAttractionResult stop : data.getAttractions()) {
@@ -373,6 +376,13 @@ final class TravelPlanActions {
             client.getTravelPlanOverview(savedId, sessionCredential, true, callback(saved -> {
                 if (!valid(saved, savedId)) return;
                 String message = "已另存" + label(saved.getPlan()) + "，原行程保留。";
+                if (route.schedule != null) {
+                    if (!TripSchedule.summary(route.schedule).equals(saved.getPlan().getRouteOverview())) {
+                        reply.accept(message + "返程安排回读不一致，请查看详情，勿重复提交。");
+                        return;
+                    }
+                    message += "返程安排已回读核对。";
+                }
                 if (route.canUndo(receipt, saved)) {
                     conversation.alternative = route;
                     conversation.savedCopy = saved;

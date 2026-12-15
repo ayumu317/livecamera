@@ -18,6 +18,7 @@ final class RouteDialogue {
     int skip;
     String destination = "";
     private int nights;
+    boolean wantsNight;
 
     static boolean complex(String s) {
         return s.matches(".*(出发|返程|回到|返回|赶到|落脚|动身|启程|终点|收尾|赶回|出门).*")
@@ -27,6 +28,7 @@ final class RouteDialogue {
 
     boolean accepts(String prompt) {
         String s = TravelPlanCommand.masked(prompt);
+        if (s.matches("(分日规划|安排住宿|分两天走|住一晚)[。！]?")) return true;
         if (complex(s)) return true;
         if (s.matches(".*(删除|移除|新增|添加|保存|撤销|应用|不要|不想|别去|取消行程|改名|换成|移动到|怎么|为什么|如果|假如|是否).*")
                 || TripComparisonTool.duration(prompt) > 0) return false;
@@ -67,12 +69,19 @@ final class RouteDialogue {
         skip = next;
         destination = target;
         if (s.matches(".*(次日|隔天|翌日|第二天).*")) nights = 1;
-        if (s.contains("同日") || s.contains("当天")) nights = 0;
+        if (s.matches(".*(分日规划|安排住宿|分两天走|住一晚).*")) {
+            wantsNight = true;
+            nights = 1;
+            oneWay = false;
+            returning = true;
+        }
+        if (s.contains("同日") || s.contains("当天")) { nights = 0; wantsNight = false; }
         if (s.contains("少爬坡")) preference = "少爬坡";
         if (s.contains("尽早返回")) preference = "尽早返回";
         if (s.contains("单程") || s.contains("不用返程")) {
             destination = "";
             nights = 0;
+            wantsNight = false;
             oneWay = true;
             returning = station = false;
             end = "";
@@ -113,7 +122,7 @@ final class RouteDialogue {
         if (station && !(origin.endsWith("站") || origin.endsWith("駅"))) return note + "。首站未确认是车站。请明确「返回起点」，或在步行规划中另选车站。";
         if (start.isEmpty()) return note + "。请补充" + period + "具体几点出发。";
         if (!returning && !oneWay) return note + "，" + start + " 出发。最晚几点返回起点？也可以回复「单程」。";
-        if (returning && end.isEmpty()) return "请补充最晚返回起点时间。";
+        if (returning && end.isEmpty()) return wantsNight ? "请补充次日最晚返程时间和地点。" : "请补充最晚返回起点时间。";
         if (returning && nights == 0 && end.compareTo(start) <= 0) {
             end = "";
             awaitingReturn = true;
