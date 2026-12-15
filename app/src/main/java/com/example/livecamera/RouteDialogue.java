@@ -28,6 +28,7 @@ final class RouteDialogue {
 
     boolean accepts(String prompt) {
         String s = TravelPlanCommand.masked(prompt);
+        if (TripSchedule.request(s)) return true;
         if (s.matches("(分日规划|安排住宿|分两天走|住一晚)[。！]?")) return true;
         if (complex(s)) return true;
         if (s.matches(".*(删除|移除|新增|添加|保存|撤销|应用|不要|不想|别去|取消行程|改名|换成|移动到|怎么|为什么|如果|假如|是否).*")
@@ -139,7 +140,7 @@ final class RouteDialogue {
         oneWay = !returning;
         end = returning ? to.substring(11) : "";
         nights = 0;
-        if (returning) while (nights < 2 && !deadline().startsWith(to.substring(0,10))) nights++;
+        if (returning) while (nights < 5 && !deadline().startsWith(to.substring(0,10))) nights++;
     }
 
     static boolean verified(com.google.gson.JsonObject data, boolean returning) {

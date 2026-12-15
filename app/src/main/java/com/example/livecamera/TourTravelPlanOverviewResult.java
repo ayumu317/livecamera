@@ -7,6 +7,11 @@ import java.util.Map;
 
 public class TourTravelPlanOverviewResult {
 
+    @SerializedName("saved_schedule")
+    private com.google.gson.JsonObject savedSchedule;
+
+    com.google.gson.JsonObject savedSchedule() { return savedSchedule; }
+
     @SerializedName("change_version")
     private String changeVersion;
 

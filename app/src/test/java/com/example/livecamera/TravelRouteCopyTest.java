@@ -44,7 +44,9 @@ public class TravelRouteCopyTest {
         s.add("night",TripSchedule.night(s,"酒店",2,3,"20:00","09:00"));
         JsonObject hotel = new JsonObject();
         hotel.addProperty("place_id","place_hotel");
-        JsonObject[] days = TripSchedule.days(source.getAttractions(),2,hotel,null,"start","in","out","by");
+        JsonObject[] days = {
+            TripSchedule.segment(source.getAttractions(),1,2,null,hotel,"start","in"),
+            TripSchedule.segment(source.getAttractions(),2,3,hotel,null,"out","by")};
         assertEquals(hotel,days[0].get("return_to"));
         assertEquals(hotel,days[1].get("start"));
         assertEquals(days[0].get("start"),days[1].get("return_to"));
@@ -68,6 +70,55 @@ public class TravelRouteCopyTest {
         assertEquals("",d.update("18:00前返回上野站","站1",3,now));
         assertEquals("2027-01-01 18:00",d.deadline());
         assertTrue(d.wantsNight);
+    }
+
+    @Test public void scheduleRoundTripAndBoundedLanguage() {
+        assertEquals("三天两晚",TripSchedule.command("请帮我规划三天两晚的行程，每晚预算8000日元"));
+        assertTrue(new RouteDialogue().accepts("按原安排重排"));
+        assertFalse(TripSchedule.request("不要按原安排重排"));
+        assertFalse(TripSchedule.request("三天两晚，直接删除行程"));
+        assertEquals(5,TripSchedule.span("2026-12-30 09:00","2027-01-04 18:00"));
+        assertEquals(-1,TripSchedule.span("2026-12-30 09:00","2027-01-05 18:00"));
+        RouteDialogue d=new RouteDialogue();
+        d.confirm("2026-12-30 09:00","2027-01-04 18:00");
+        assertEquals("2027-01-04 18:00",d.deadline());
+        JsonObject s=TripSchedule.timing("2026-12-31 09:00","2027-01-02 18:00","Asia/Tokyo","车站");
+        JsonArray rows=new JsonArray();
+        rows.add(TripSchedule.night(TripSchedule.timing("2026-12-31 09:00","2027-01-01 24:00","Asia/Tokyo","车站"),"甲",2,4,"20:00","08:30"));
+        rows.add(TripSchedule.night(TripSchedule.timing("2027-01-01 08:30","2027-01-02 18:00","Asia/Tokyo","车站"),"乙",3,4,"21:00","09:30"));
+        s.add("nights",rows);
+        JsonObject root=new JsonObject();
+        root.add("saved_schedule",s);
+        JsonObject copy=new Gson().fromJson(root,TourTravelPlanOverviewResult.class).savedSchedule();
+        assertEquals(s,copy);
+        assertEquals("步行计划（Asia/Tokyo） 2026-12-31 09:00 出发\n第1天至第2站，2026-12-31 20:00 前到住宿点 甲\n第2天 2027-01-01 08:30 从住宿点出发，继续第3站起的行程\n第2天至第3站，2027-01-01 21:00 前到住宿点 乙\n第3天 2027-01-02 09:30 从住宿点出发，继续第4站起的行程\n2027-01-02 18:00 前返回 车站",TripSchedule.summary(copy));
+    }
+
+    @Test public void threeDaysConnectBothHotelsWithoutRepeatingAttractions() {
+        java.util.List<TourTravelAttractionResult> path = new java.util.ArrayList<>(plan(1,true).getAttractions());
+        path.add(new Gson().fromJson("{\"attraction_name\":\"站4\",\"map_ref\":\"{\\\"stay_minutes\\\":15,\\\"place_id\\\":\\\"ref_place04\\\"}\"}",TourTravelAttractionResult.class));
+        JsonObject a=new JsonObject(),b=new JsonObject(),end=new JsonObject();
+        a.addProperty("place_id","hotel_alpha");
+        b.addProperty("place_id","hotel_bravo");
+        end.addProperty("place_id","return_home");
+        JsonObject[] requests={
+            TripSchedule.segment(path,1,2,null,a,"day1","in1"),
+            TripSchedule.segment(path,2,3,a,b,"out1","in2"),
+            TripSchedule.segment(path,3,4,b,end,"out2","home")};
+        for(int i=0;i<3;i++) {
+            JsonArray stops=requests[i].getAsJsonArray("stops");
+            assertEquals(1,stops.size());
+            assertEquals("ref_place0"+(i+2),stops.get(0).getAsJsonObject().get("place_id").getAsString());
+            if(i>0) assertEquals(requests[i-1].get("return_to"),requests[i].get("start"));
+        }
+        assertEquals(end,requests[2].get("return_to"));
+        assertEquals("out2",requests[2].get("depart_at").getAsString());
+    }
+
+    @Test public void adviceIsBoundedToProvidedAreas() {
+        assertTrue(LodgingAdvice.area("{\"side\":2,\"reason\":\"早出发\"}","甲","乙").contains("「乙」"));
+        assertEquals("",LodgingAdvice.area("{\"side\":2,\"reason\":\"已订房\"}","甲","乙"));
+        assertEquals("",LodgingAdvice.area("{\"side\":2,\"reason\":\"早出发\",\"price\":23}","甲","乙"));
     }
 
     @Test public void exactCommandsOnly() {

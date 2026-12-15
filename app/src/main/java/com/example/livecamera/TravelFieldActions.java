@@ -29,7 +29,7 @@ import java.util.function.Consumer;
 
 import static com.example.livecamera.TravelFieldQuery.*;
 
-/** The only network operations available here are route preview and field lookup. */
+/** Read-only planning. Model suggestions never authorize a plan write or select a hotel. */
 final class TravelFieldActions {
     private final AppCompatActivity host;
     private final TourInfoApiClient client;
@@ -43,12 +43,19 @@ final class TravelFieldActions {
     private JsonObject finish, schedule;
     private String finishLabel;
     private boolean wantsNight;
+    private final JsonObject saved;
+    private List<JsonObject> defaults = new ArrayList<>();
+    private String budget = "";
+    private boolean replan;
+    private int adviceVersion;
+    private final List<JsonObject> hotels = new ArrayList<>();
     private String finishName = "起点";
     private final java.util.function.BiConsumer<Integer, JsonObject> selection;
 
     TravelFieldActions(AppCompatActivity host, TourInfoApiClient client, String token,
                        BooleanSupplier active, Consumer<String> reply, TourTravelPlanOverviewResult data, RouteDialogue dialogue, java.util.function.BiConsumer<Integer, JsonObject> selection) {
         this.dialogue = dialogue;
+        this.saved = data.savedSchedule();
         this.selection = selection;
         this.host = host;
         this.client = client;
@@ -66,6 +73,10 @@ final class TravelFieldActions {
     void start(String prompt) {
         if (stops.isEmpty()) {
             reply.accept(title + "还没有站点，请先添加并确认地点。");
+            return;
+        }
+        if (TripSchedule.request(prompt)) {
+            setup(prompt);
             return;
         }
         if (dialogue.accepts(prompt)) {
@@ -110,12 +121,66 @@ final class TravelFieldActions {
         });
     }
 
+    private void setup(String prompt) {
+        java.util.regex.Matcher money=java.util.regex.Pattern.compile("[0-9]{1,7}(元|日元|人民币|美元|港元)").matcher(prompt.replace(" ",""));
+        prompt=TripSchedule.command(prompt);
+        replan = prompt.contains("重排");
+        if (replan && saved == null) {
+            reply.accept("没有与当前日期和站序一致的云端安排。请重新分日规划，原行程保留。");
+            return;
+        }
+        defaults = TripSchedule.nights(replan ? saved : null);
+        int nights = replan ? defaults.size() : prompt.contains("天")
+                ? TravelPlanConversation.number(prompt.substring(0,1))-1 : Math.min(2,stops.size()-2);
+        if (prompt.contains("天") && nights != TravelPlanConversation.number(prompt.substring(2,3))) {
+            reply.accept("请核对天数和晚数，每两天之间安排一晚。");
+            return;
+        }
+        if (nights<0 || stops.size()<nights+2 || stops.size()>7 || (!replan && nights==0)) {
+            reply.accept("请选首站和最多六个目的站，每天至少安排一个目的站。");
+            return;
+        }
+        LinearLayout form=new LinearLayout(host);
+        form.setOrientation(LinearLayout.VERTICAL);
+        EditText target=new EditText(host), limit=new EditText(host);
+        target.setHint("返程地点，留空返回首站");
+        limit.setHint("每晚预算和币种，如 8000 日元（可选）");
+        if (money.find()) limit.setText(money.group());
+        for (EditText field : new EditText[]{target,limit}) { field.setSingleLine(true); form.addView(field); }
+        if (replan && !str(saved,"finish").equals(stops.get(0).getAttractionName()))
+            target.setText(str(saved,"finish").split(" · ",2)[0]);
+        String today=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());
+        String from=replan ? str(saved,"from") : TripSchedule.date(today,1)+" 09:00";
+        String by=replan ? str(saved,"by") : TripSchedule.date(today,nights+1)+" 18:00";
+        android.widget.ScrollView scroll = new android.widget.ScrollView(host);
+        scroll.addView(form);
+        box(replan ? "重排已保存行程" : "分日住宿规划")
+                .setMessage((replan ? TripSchedule.summary(saved)+"\n沿用原钟点，请按手机时区核对日期和地点。\n" : "")
+                        +"下一步可修改日期。填预算后，启用的模型会根据预算、相邻站名和时间推荐区域，不查询房价。")
+                .setView(scroll).setPositiveButton("核对时间",(d,w)->{
+                    if (!active.getAsBoolean()) return;
+                    continuing=true;
+                    wantsNight=nights>0;
+                    budget=limit.getText().toString().trim();
+                    if (budget.length()>40) { reply.accept("请简短填写每晚金额和币种。"); return; }
+                    dialogue.skip=0;
+                    dialogue.wantsNight=wantsNight;
+                    dialogue.confirm(from,by);
+                    dialogue.destination=target.getText().toString().trim();
+                    resolveFinish();
+                }).show();
+    }
+
     private void applyConstraints(String prompt) {
         if (!active.getAsBoolean()) return;
         String question = dialogue.update(prompt, stops.get(0).getAttractionName(), stops.size(),
                 java.util.Calendar.getInstance());
         if (!question.isEmpty()) { reply.accept(title + question); return; }
         wantsNight |= dialogue.wantsNight;
+        resolveFinish();
+    }
+
+    private void resolveFinish() {
         if (dialogue.destination.isEmpty()) { calculate(); return; }
         chooseLocation(dialogue.destination, "返程点", (point, label) -> {
             finishName = label;
@@ -159,7 +224,7 @@ final class TravelFieldActions {
     }
 
     private void calculate() {
-        if (dialogue.skip == 0 && !dialogue.deadline().isEmpty() && stops.size() >= 3 && stops.size() <= 5) {
+        if (!replan && !wantsNight && dialogue.skip == 0 && !dialogue.deadline().isEmpty() && stops.size() >= 3 && stops.size() <= 5) {
             run(COMPARE, dialogue.preference());
         } else {
             List<TourTravelAttractionResult> path = new ArrayList<>(stops);
@@ -401,8 +466,8 @@ final class TravelFieldActions {
                     return;
                 }
                 Date b = to.isEmpty() ? null : local.parse(to);
-                if (b != null && (!to.equals(local.format(b)) || !b.after(a) || b.getTime() - a.getTime() > 172800000L)) {
-                    end.setError("请填写出发后 48 小时内的返程时限。");
+                if (b != null && (!to.equals(local.format(b)) || !b.after(a) || (continuing ? TripSchedule.span(from,to)<0 : b.getTime() - a.getTime() > 172800000L))) {
+                    end.setError(continuing ? "返程须晚于出发，最多六天五晚。" : "请填写出发后 48 小时内的返程时限。");
                     return;
                 }
                 dialog.dismiss();
@@ -414,20 +479,20 @@ final class TravelFieldActions {
                         return;
                     }
                     if (!from.substring(0,10).equals(to.substring(0,10))) {
-                        java.util.Calendar tomorrow = java.util.Calendar.getInstance();
-                        tomorrow.setTime(a);
-                        tomorrow.add(java.util.Calendar.DATE,1);
-                        boolean adjacent = local.format(tomorrow.getTime()).substring(0,10).equals(to.substring(0,10));
-                        if (adjacent && stops.size() - (dialogue.skip > 0 ? 1 : 0) >= 3) {
+                        int nights = TripSchedule.span(from,to);
+                        boolean enough = stops.size() - (dialogue.skip > 0 ? 1 : 0) >= nights+2;
+                        if (nights>=2) {
+                            if (!enough) { reply.accept("每天至少需要一个目的站，请缩短日期或增加站点。"); return; }
+                            divide(utc.format(a),utc.format(b),local,utc);
+                            return;
+                        }
+                        if (enough) {
                             box("跨天步行安排").setMessage("住宿分日按原顺序核对两天路线，不比较删站，不预订。连续步行不安排休息。")
                                 .setPositiveButton("住宿分日", (d,w) -> divide(utc.format(a),utc.format(b),local,utc))
                                 .setNeutralButton("连续步行", (d,w) -> query.run(utc.format(a),utc.format(b),TripSchedule.summary(schedule))).show();
                             return;
                         }
-                        if (wantsNight) {
-                            reply.accept("住宿分日需要相邻两天，除起点外每天至少一站。请调整后重试。");
-                            return;
-                        }
+                        if (wantsNight) { reply.accept("除起点外每天至少一站，请调整后重试。"); return; }
                     }
                 }
                 query.run(utc.format(a), b == null ? "" : utc.format(b),
@@ -443,11 +508,27 @@ final class TravelFieldActions {
         int skip = dialogue.skip - 1;
         List<TourTravelAttractionResult> path = new ArrayList<>(stops);
         if (skip > 0) path.remove(skip);
-        String[] options = new String[path.size()-2];
-        for (int i=0;i<options.length;i++) options[i] = "首日到「"+path.get(i+1).getAttractionName()
-                +"」 · 次日从住宿点去「"+path.get(i+2).getAttractionName()+"」";
-        box("选择分日位置").setItems(options,(d,index) -> {
-            int after = index+2;
+        List<JsonObject> rows = TripSchedule.nights(schedule);
+        int i=rows.size(), total=TripSchedule.span(str(schedule,"from"),str(schedule,"by"));
+        if (i==total) {
+            runDay(path,rows,0,start,by,local,utc,true,new StringBuilder(title+TripSchedule.summary(schedule)
+                    +"\n住宿仅作路线衔接，入住条件请自行核实。"),skip);
+            return;
+        }
+        int previous=i==0 ? 1 : rows.get(i-1).get("after").getAsInt();
+        String day=TripSchedule.date(str(schedule,"from"),i);
+        String tomorrow=TripSchedule.date(day,1);
+        JsonObject old=i<defaults.size()?defaults.get(i):null;
+        String[] options = new String[path.size()-previous-(total-i)];
+        for (int k=0;k<options.length;k++) {
+            int end=previous+k+1;
+            options[k]=(i==0?"首日":"第"+(i+1)+"天")+"到「"+path.get(end-1).getAttractionName()
+                    +"」 · 次日从住宿点去「"+path.get(end).getAttractionName()+"」"
+                    +(old!=null && old.get("after").getAsInt()==end ? "（原安排）":"");
+        }
+        box("选择分日位置 · "+day).setItems(options,(d,index) -> {
+            if (!active.getAsBoolean()) return;
+            int after = previous+index+1;
             LinearLayout form = new LinearLayout(host);
             form.setOrientation(LinearLayout.VERTICAL);
             EditText hotel = new EditText(host), in = new EditText(host), out = new EditText(host);
@@ -458,41 +539,122 @@ final class TravelFieldActions {
             }
             in.setHint("首日最晚到店，如 21:00");
             out.setHint("次日出发，如 08:30");
-            AlertDialog dialog = box("住宿安排").setMessage(options[index]+"\n手机时区 "+str(schedule,"zone"))
-                    .setView(form).setPositiveButton("查找住宿点",null).show();
+            if (old!=null) {
+                hotel.setText(str(old,"hotel").split(" · ",2)[0]);
+                in.setText(str(old,"checkIn").substring(11));
+                out.setText(str(old,"resume").substring(11));
+            }
+            if (i>0) in.setHint("当晚最晚到店，如 21:00");
+            if (old==null && !budget.isEmpty()) {
+                in.setText("21:00");
+                out.setText("08:30");
+            }
+            TextView advice=new TextView(host);
+            form.addView(advice,0);
+            android.widget.ScrollView scroll = new android.widget.ScrollView(host);
+            scroll.addView(form);
+            AlertDialog dialog = box("住宿安排 · 第"+(i+1)+"晚").setMessage(options[index]+"\n"+day+" → "+tomorrow+" · "+str(schedule,"zone"))
+                    .setView(scroll).setPositiveButton("查找住宿点",null).show();
+            if (!budget.isEmpty()) {
+                android.widget.Button again = new android.widget.Button(host);
+                again.setText("按当前时间重新推荐");
+                form.addView(again);
+                Runnable refresh = () -> recommend(dialog,advice,path.get(after-1).getAttractionName(),
+                        path.get(after).getAttractionName(),in.getText().toString(),out.getText().toString());
+                android.text.TextWatcher changed = new android.text.TextWatcher() {
+                    public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+                    public void onTextChanged(CharSequence s,int start,int before,int count) {}
+                    public void afterTextChanged(android.text.Editable s) {
+                        adviceVersion++;
+                        advice.setText("时间已调整，可重新推荐住宿区域。");
+                    }
+                };
+                in.addTextChangedListener(changed);
+                out.addTextChangedListener(changed);
+                again.setOnClickListener(v -> refresh.run());
+                refresh.run();
+            }
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
                 if (!active.getAsBoolean()) return;
                 String name = hotel.getText().toString().trim();
                 if (name.isEmpty()) { hotel.setError("请填写具体地点"); return; }
                 try {
-                    JsonObject n = TripSchedule.night(schedule,name,after,path.size(),
-                            in.getText().toString().trim(),out.getText().toString().trim());
+                    String from=i==0 ? str(schedule,"from") : str(rows.get(i-1),"resume");
+                    String limit=i==total-1 ? str(schedule,"by") : tomorrow+" 24:00";
+                    JsonObject n = TripSchedule.night(TripSchedule.timing(from,limit,str(schedule,"zone"),finishName),
+                            name,after,path.size(),in.getText().toString().trim(),out.getText().toString().trim());
                     Date check = local.parse(str(n,"checkIn")), resume = local.parse(str(n,"resume"));
                     if (check == null || resume == null || !resume.after(check)) throw new IllegalArgumentException();
                     dialog.dismiss();
                     chooseLocation(name,"住宿点",(point,label) -> {
                         n.addProperty("hotel",label);
-                        schedule.add("night",n);
-                        JsonObject[] days;
-                        try { days = TripSchedule.days(path,after,point,finish,start,utc.format(check),utc.format(resume),by); }
-                        catch (IllegalArgumentException e) { reply.accept(e.getMessage()); return; }
-                        post(days[0], first -> {
-                            String one = describe(first,path.subList(0,after)).replace("返回起点","到住宿点");
-                            post(days[1], second -> {
-                                String two = describe(second,path.subList(after-1,path.size()),label).replace("返回起点","返回"+finishName);
-                                boolean ok = RouteDialogue.verified(first,true) && RouteDialogue.verified(second,true);
-                                if (ok) selection.accept(skip,schedule);
-                                reply.accept(title+TripSchedule.summary(schedule)+"\n住宿仅作路线衔接，入住条件请自行核实。"
-                                        +"\n第1天\n"+one+"\n第2天\n"+two+(ok ? "\n回复「应用备选」预览并确认另存。"
-                                        : "\n未核实两天全部路段、开放时间或到达时限，暂不另存。"));
-                            });
-                        });
+                        if (total==1) schedule.add("night",n);
+                        else {
+                            if (!schedule.has("nights")) schedule.add("nights",new com.google.gson.JsonArray());
+                            schedule.getAsJsonArray("nights").add(n);
+                        }
+                        hotels.add(point);
+                        divide(start,by,local,utc);
                     });
                 } catch (IllegalArgumentException | ParseException error) {
-                    in.setError("请按 HH:mm 填写，首日到店晚于出发，次日出发早于返程时限。");
+                    in.setError("请按 HH:mm 填写，当晚到店晚于当天出发，最后一天出发早于返程时限。");
                 }
             });
         }).show();
+    }
+
+    private void recommend(AlertDialog dialog,TextView view,String first,String next,String in,String out) {
+        int version=++adviceVersion;
+        if (!in.matches("([01]\\d|2[0-3]):[0-5]\\d") || !out.matches("([01]\\d|2[0-3]):[0-5]\\d")) {
+            view.setText("请先按 HH:mm 填写到店和出发时间。");
+            return;
+        }
+        AgentModelSettings settings = new AgentModelSettings(host);
+        AgentModelSettings.ResolvedEndpoint ep = settings.resolveEffectiveDirectEndpoint();
+        String fallback="按每晚 "+budget+" 比较两站附近住宿，房价与空房待核实。";
+        if (!settings.isAppTakeoverEnabled() || ep==null || !ep.isReady()) {
+            view.setText("模型未启用。"+fallback);
+            return;
+        }
+        view.setText("正在按每晚 "+budget+" 比较住宿区域…");
+        new OpenCodeDirectClient(host).completeSinglePrompt(ep,java.util.UUID.randomUUID().toString(),
+                LodgingAdvice.SYSTEM,LodgingAdvice.input(first,next,budget,in,out),new OpenCodeDirectClient.SingleCompletionCallback(){
+            public void onSuccess(String text) {
+                host.runOnUiThread(()->{
+                    if (!active.getAsBoolean() || !dialog.isShowing() || version!=adviceVersion) return;
+                    String area=LodgingAdvice.area(text,first,next);
+                    view.setText(area.isEmpty()?fallback:"每晚 "+budget+" · "+area);
+                });
+            }
+            public void onFailure(Exception error) { onSuccess(""); }
+        });
+    }
+
+    private void runDay(List<TourTravelAttractionResult> path,List<JsonObject> rows,int i,String start,String by,
+                        SimpleDateFormat local,SimpleDateFormat utc,boolean valid,StringBuilder text,int skip) {
+        if (!active.getAsBoolean()) return;
+        JsonObject previous=i==0?null:rows.get(i-1), next=i==rows.size()?null:rows.get(i);
+        int begin=i==0?1:previous.get("after").getAsInt(), end=next==null?path.size():next.get("after").getAsInt();
+        String origin=i==0?path.get(0).getAttractionName():str(previous,"hotel");
+        try {
+            String at=i==0?start:utc.format(local.parse(str(previous,"resume")));
+            String deadline=next==null?by:utc.format(local.parse(str(next,"checkIn")));
+            JsonObject req=TripSchedule.segment(path,begin,end,i==0?null:hotels.get(i-1),
+                    next==null?finish:hotels.get(i),at,deadline);
+            post(req,data->{
+                String result=describe(data,path.subList(begin-1,end),origin)
+                        .replace("返回起点",next==null?"返回"+finishName:"到住宿点");
+                boolean ok=valid && RouteDialogue.verified(data,true);
+                text.append("\n第").append(i+1).append("天\n").append(result);
+                if (next!=null) runDay(path,rows,i+1,start,by,local,utc,ok,text,skip);
+                else {
+                    if (ok) selection.accept(skip,schedule);
+                    reply.accept(text+(ok?"\n回复「应用备选」预览并确认另存。":"\n未核实所有路段、开放时间或到达时限，暂不另存。"));
+                }
+            });
+        } catch (IllegalArgumentException | ParseException error) {
+            reply.accept("请重新核对第"+(i+1)+"天的时间和站点。原计划保留。");
+        }
     }
 
     private void post(JsonObject req, Consumer<JsonObject> result) {

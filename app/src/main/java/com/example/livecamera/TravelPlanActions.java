@@ -232,6 +232,8 @@ final class TravelPlanActions {
                     String schedule = data.getPlan().getRouteOverview();
                     if (schedule != null && schedule.startsWith("步行计划（"))
                         detail.append("\n另存时的安排（如已改站或改期，请重新试算）\n").append(schedule);
+                    if (data.savedSchedule() != null) detail.append("\n可说「按原安排重排」，重新核对时间和地点。");
+                    if (data.getAttractions().size()>=4) detail.append("\n可说「多晚规划」，按预算推荐住宿区域。");
                     detail.append("\n\n").append(summary(data));
                     int n = 0;
                     for (TourTravelAttractionResult stop : data.getAttractions()) {
