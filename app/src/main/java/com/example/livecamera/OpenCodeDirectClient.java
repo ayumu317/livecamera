@@ -477,6 +477,7 @@ public final class OpenCodeDirectClient {
                             tcObj.add("function", fnObj);
                             tcArr.add(tcObj);
                         }
+                        if (!parsed.reasoning.isEmpty()) assistantTurn.addProperty("reasoning_content", parsed.reasoning);
                         assistantTurn.add("tool_calls", tcArr);
                         nextMessages.add(assistantTurn);
 

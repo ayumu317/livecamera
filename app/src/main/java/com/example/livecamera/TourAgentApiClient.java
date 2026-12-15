@@ -1275,11 +1275,12 @@ public class TourAgentApiClient {
                 ? history.subList(0, history.size() - 1)
                 : Collections.emptyList();
 
+        boolean reviewOnly = TripReviewTool.requested(message);
         JsonArray toolsSchema = (allowAppTakeover && appContext != null)
-                ? AppAgentBridge.buildOpenAiToolsSchema()
+                ? (reviewOnly ? TripReviewTool.tools() : AppAgentBridge.buildOpenAiToolsSchema())
                 : null;
         OpenCodeDirectClient.ToolExecutor toolExecutor = (allowAppTakeover && appContext != null)
-                ? createAppToolExecutor(ctx, authCredential, stages, cards, callback)
+                ? createAppToolExecutor(ctx, authCredential, stages, cards, callback, reviewOnly)
                 : null;
 
         directClient.streamChatWithTools(
@@ -1342,9 +1343,12 @@ public class TourAgentApiClient {
             @Nullable String authCredential,
             @NonNull List<String> stages,
             @NonNull List<TourAgentModels.AgentCard> cards,
-            @NonNull StreamCallback callback
+            @NonNull StreamCallback callback,
+            boolean reviewOnly
     ) {
+        TripReviewTool review = new TripReviewTool(ctx.travelPlanId);
         return (toolName, args) -> {
+            if (reviewOnly && !TripReviewTool.permitted(toolName)) return "{\"ok\":false,\"error\":\"read_only\"}";
             if (appContext == null) {
                 return "{\"ok\":false,\"error\":\"app_context_unavailable\"}";
             }
@@ -1385,9 +1389,19 @@ public class TourAgentApiClient {
                         }
                         Integer planId = TourAgentModels.optInt(args, "plan_id");
                         List<AppAgentBridge.TravelPlanSummary> plans = AppAgentBridge.fetchCloudTravelPlansBlocking(
-                                appContext, authCredential, planId == null ? 0 : planId
+                                appContext, authCredential, planId == null ? 0 : planId, reviewOnly
                         );
+                        if (!authCredential.equals(new TourAuthSession(appContext).getToken()))
+                            return "{\"ok\":false,\"error\":\"login_changed\"}";
+                        review.remember(plans);
                         return gson.toJson(buildListTravelPlansToolOutput(plans));
+                    }
+                    case TripReviewTool.NAME: {
+                        String stage = "正在核对各站停留设置和步行规划条件";
+                        stages.add(stage);
+                        callback.onStage(stage);
+                        return TripReviewTool.read(TourManagementBackendConfig.newClient(appContext),
+                                new TourAuthSession(appContext), authCredential, review.resolve(args));
                     }
                     case "search_anime_spots": {
                         String animeName = TourAgentModels.optString(args, "anime_name");

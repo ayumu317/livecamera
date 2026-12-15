@@ -1120,6 +1120,12 @@ public final class AgentAssistantController {
         int originPlan = currentContext.travelPlanId;
         TravelPlanCommand planCommand = TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
                 ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
+        if (planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean)
+                && authSession.isLoggedIn() && modelSettings.isAppTakeoverEnabled()) {
+            AgentModelSettings.ResolvedEndpoint selected = modelSettings.resolveEffectiveDirectEndpoint();
+            if (selected != null && selected.isReady() && AgentModelSettings.PROTOCOL_OPENAI_CHAT.equals(selected.protocol))
+                planCommand = null;
+        }
         if (planCommand != null && (explicitIntent == null || explicitIntent.isEmpty())) {
             if (planClient == null) planClient = TourManagementBackendConfig.newClient(activity);
             String chat = sessionId;

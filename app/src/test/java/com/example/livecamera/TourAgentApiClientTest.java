@@ -325,7 +325,7 @@ public class TourAgentApiClientTest {
         assertNull(errRef.get());
         assertEquals("get_app_state", toolCalled.get());
         assertTrue(finalText.get().contains("3 篇"));
-        assertEquals(8, AppAgentBridge.buildOpenAiToolsSchema().size());
+        assertEquals(9, AppAgentBridge.buildOpenAiToolsSchema().size());
         assertEquals(AppThemeStyler.THEME_DARK, AppAgentBridge.normalizeThemeValue("暗夜模式"));
         assertEquals("ANIME", AppAgentBridge.normalizeIdentifyMode("动漫圣地"));
     }
