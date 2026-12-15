@@ -38,10 +38,13 @@ final class TravelFieldActions {
     private final Consumer<String> reply;
     private final List<TourTravelAttractionResult> stops;
     private final String title;
+    private final RouteDialogue dialogue;
+    private boolean continuing;
     private final Consumer<Integer> selection;
 
     TravelFieldActions(AppCompatActivity host, TourInfoApiClient client, String token,
-                       BooleanSupplier active, Consumer<String> reply, TourTravelPlanOverviewResult data, Consumer<Integer> selection) {
+                       BooleanSupplier active, Consumer<String> reply, TourTravelPlanOverviewResult data, RouteDialogue dialogue, Consumer<Integer> selection) {
+        this.dialogue = dialogue;
         this.selection = selection;
         this.host = host;
         this.client = client;
@@ -59,6 +62,21 @@ final class TravelFieldActions {
     void start(String prompt) {
         if (stops.isEmpty()) {
             reply.accept(title + "还没有站点，请先添加并确认地点。");
+            return;
+        }
+        if (dialogue.accepts(prompt)) {
+            continuing = true;
+            String question = dialogue.update(prompt, stops.get(0).getAttractionName(), stops.size(),
+                    java.util.Calendar.getInstance());
+            if (!question.isEmpty()) { reply.accept(title + question); return; }
+            if (dialogue.skip == 0 && !dialogue.deadline().isEmpty() && stops.size() >= 3 && stops.size() <= 5) {
+                run(COMPARE, dialogue.preference());
+            } else {
+                List<TourTravelAttractionResult> path = new ArrayList<>(stops);
+                if (dialogue.skip > 0) path.remove(dialogue.skip - 1);
+                try { preview(path, false); }
+                catch (IllegalArgumentException invalid) { reply.accept(invalid.getMessage()); }
+            }
             return;
         }
         TravelFieldQuery kind = match(prompt, true);
@@ -229,11 +247,19 @@ final class TravelFieldActions {
             if (names.length() > 0) names.append(" → ");
             names.append(stop.getAttractionName());
         }
+        int skipped = continuing ? dialogue.skip : 0;
+        if (skipped > 0) names.insert(0, "仅试算跳过原第" + skipped + "站，原计划保留。\n");
         times(names.toString(), true, (at, deadline, local) -> {
             req.addProperty("depart_at", at);
             if (!deadline.isEmpty()) req.addProperty("return_by", deadline);
-            post(req, data -> reply.accept(title + (indoor ? "室内备选，路段仍可能露天" : "步行试算")
-                    + " · 未修改计划\n" + local + "\n\n" + describe(data, route)));
+            post(req, data -> {
+                String result = describe(data, route);
+                boolean eligible = skipped > 0 && RouteDialogue.verified(data, !deadline.isEmpty());
+                if (eligible) selection.accept(skipped - 1);
+                reply.accept(title + (indoor ? "室内备选，路段仍可能露天" : "步行试算")
+                        + " · 未修改计划\n" + local + "\n\n" + result
+                        + (eligible ? "\n回复「应用备选」可预览并确认另存。" : ""));
+            });
         });
     }
 
@@ -261,11 +287,12 @@ final class TravelFieldActions {
         form.addView(hint);
         EditText start = new EditText(host);
         start.setSingleLine(true);
-        start.setText(local.format(new Date()));
+        start.setText(continuing ? dialogue.departure() : local.format(new Date()));
         form.addView(start);
         EditText end = new EditText(host);
         if (route) {
             end.setSingleLine(true);
+            if (continuing) end.setText(dialogue.deadline());
             end.setHint(compare ? "请填写最晚返回起点时间" : "最晚返回起点时间（留空为单程）");
             form.addView(end);
         }
@@ -282,7 +309,11 @@ final class TravelFieldActions {
                     start.setError("请选当前时段至未来 10 天内的预报时刻。");
                     return;
                 }
-                if (compare && to.isEmpty()) {
+                if (continuing && delta < -60000) {
+                    start.setError("出发时间已过，请调整。");
+                    return;
+                }
+                if ((compare || continuing && !dialogue.deadline().isEmpty()) && to.isEmpty()) {
                     end.setError("比较路线需要最晚返回起点时间。");
                     return;
                 }
@@ -292,6 +323,7 @@ final class TravelFieldActions {
                     return;
                 }
                 dialog.dismiss();
+                if (continuing) dialogue.confirm(from, to);
                 query.run(utc.format(a), b == null ? "" : utc.format(b),
                         from + (to.isEmpty() ? "" : "，最晚 " + to + " 返回") + " · " + zone);
             } catch (ParseException bad) {

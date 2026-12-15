@@ -19,6 +19,7 @@ final class TravelPlanConversation {
             "(?:加一站|加上|加个|追加|添加|新增|增加|加入)(?:一个|一处|一站)?(?:站点|机位|地点|景点)?[：: ]*([^，。！？,!?]+)$");
     private final List<TourTravelPlanResult> displayed = new ArrayList<>();
     private TourTravelPlanOverviewResult detail;
+    RouteDialogue route = new RouteDialogue();
     TravelRouteCopy alternative;
     TourTravelPlanOverviewResult savedCopy;
     private String chat;
@@ -31,6 +32,7 @@ final class TravelPlanConversation {
     }
 
     void clear() {
+        route = new RouteDialogue();
         alternative = null;
         savedCopy = null;
         displayed.clear();
@@ -38,6 +40,7 @@ final class TravelPlanConversation {
     }
 
     void showList(List<TourTravelPlanResult> plans) {
+        route = new RouteDialogue();
         alternative = null;
         savedCopy = null;
         displayed.clear();
@@ -46,6 +49,7 @@ final class TravelPlanConversation {
     }
 
     void showDetail(TourTravelPlanOverviewResult data) {
+        route = new RouteDialogue();
         alternative = null;
         savedCopy = null;
         detail = data;

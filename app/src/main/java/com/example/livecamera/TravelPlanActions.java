@@ -214,7 +214,12 @@ final class TravelPlanActions {
                         conversation.showDetail(data);
                     }
                     conversation.alternative = null;
-                    new TravelFieldActions(activity, client, sessionCredential, this::active, reply, data,
+                    if (prompt.matches("(取消试算|从头开始)[。！]?")) {
+                        conversation.route = new RouteDialogue();
+                        reply.accept("已清空试算条件，原行程未变。");
+                        return;
+                    }
+                    new TravelFieldActions(activity, client, sessionCredential, this::active, reply, data, conversation.route,
                             skip -> conversation.alternative = skip == 0 ? null : new TravelRouteCopy(data, skip))
                             .start(prompt);
                     break;

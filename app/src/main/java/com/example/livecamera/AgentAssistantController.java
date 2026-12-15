@@ -1118,7 +1118,9 @@ public final class AgentAssistantController {
         int request = ++planActionId;
         planConversation.bind(sessionId, authSession.getToken());
         int originPlan = currentContext.travelPlanId;
-        TravelPlanCommand planCommand = TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
+        boolean followRoute = planConversation.route.accepts(clean)
+                && (originPlan > 0 || planConversation.hasContext() || clean.matches(".*(计划|行程).*"));
+        TravelPlanCommand planCommand = followRoute || TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
                 ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
         if (((planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
                 || (planCommand == TravelPlanCommand.FIELD && TripComparisonTool.duration(clean) > 0
