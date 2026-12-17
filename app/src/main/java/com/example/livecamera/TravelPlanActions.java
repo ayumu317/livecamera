@@ -213,7 +213,15 @@ final class TravelPlanActions {
                         reply.accept(scope.toString());
                         conversation.showDetail(data);
                     }
-                    conversation.alternative = null;
+                    if (DayEdit.requested(prompt) && conversation.savedCopy != null) {
+                        reply.accept("请先打开已另存的计划并按原安排重排，再调整单日时间。");
+                        return;
+                    }
+                    if (!DayEdit.requested(prompt)) {
+                        conversation.alternative = null;
+                        conversation.savedCopy = null;
+                        conversation.route.draft = null;
+                    }
                     if (prompt.matches("(取消试算|从头开始)[。！]?")) {
                         conversation.route = new RouteDialogue();
                         reply.accept("已清空试算条件，原行程未变。");

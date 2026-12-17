@@ -76,7 +76,10 @@ public class TravelPlanActionsDeviceTest {
         create.addProperty("destination_name","东京");
         create.addProperty("target_plan_id",0);
         com.google.gson.JsonArray items = new com.google.gson.JsonArray();
-        for (String name : new String[]{"上野駅","東京国立博物館","国立科学博物館"}) {
+        boolean multi="true".equals(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("multi"));
+        String[] names=multi ? new String[]{"上野駅","東京国立博物館","国立科学博物館","上野動物園"}
+                : new String[]{"上野駅","東京国立博物館","国立科学博物館"};
+        for (String name : names) {
             JsonObject result = call("app/location/search?isDomestic=false&locationVersion=2&googlePlaceId=1&keyword="+name,null);
             JsonObject point = new JsonObject();
             point.addProperty("name",name);
@@ -95,13 +98,21 @@ public class TravelPlanActionsDeviceTest {
         try (ActivityScenario<AgentAssistantActivity> screen = ActivityScenario.launch(AgentAssistantActivity.class)) {
             send("查询我的待出行计划");
             waitFor("第3站 · 国立科学博物館");
+            if (multi) {
+                send("三天两晚");
+                waitFor("分日住宿规划");
+                onView(withText("核对时间")).perform(click());
+            } else {
             send("分日规划，明天09:00出发，18:00前返回秋葉原駅");
             waitFor("选择返程点");
             androidx.test.espresso.Espresso.onData(org.hamcrest.Matchers.anything()).atPosition(0).perform(click());
+            }
             waitFor("确认步行时间");
             onView(withText("查询")).perform(click());
+            if (!multi) {
             waitFor("跨天步行安排");
             onView(withText("住宿分日")).perform(click());
+            }
             tap("首日到「");
             onView(withHint("住宿点名称和城市")).perform(replaceText("三井ガーデンホテル上野"),closeSoftKeyboard());
             onView(withHint("首日最晚到店，如 21:00")).perform(replaceText("20:00"),closeSoftKeyboard());
@@ -109,11 +120,29 @@ public class TravelPlanActionsDeviceTest {
             tap("查找住宿点");
             waitFor("选择住宿点");
             androidx.test.espresso.Espresso.onData(org.hamcrest.Matchers.anything()).atPosition(0).perform(click());
+            if (multi) {
+                tap("第2天到「");
+                onView(withHint("住宿点名称和城市")).perform(replaceText("ホテルサンルートステラ上野"),closeSoftKeyboard());
+                onView(withHint("当晚最晚到店，如 21:00")).perform(replaceText("21:00"),closeSoftKeyboard());
+                onView(withHint("次日出发，如 08:30")).perform(replaceText("09:00"),closeSoftKeyboard());
+                tap("查找住宿点");
+                waitFor("选择住宿点");
+                androidx.test.espresso.Espresso.onData(org.hamcrest.Matchers.anything()).atPosition(0).perform(click());
+            }
             for (int i=0;i<4;i++) {
                 try { waitFor("住宿仅作路线衔接"); break; }
                 catch (AssertionError timeout) { if (i==3) throw timeout; }
             }
             waitFor("预览并确认另存");
+            if (multi) {
+                send("把第二天改成10:30出发");
+                waitFor("仅重算第2天");
+                send("第二天19:00前到店");
+                waitFor("19:00 前到住宿点").check(matches(withText(containsString("10:30 从住宿点出发"))))
+                    .check(matches(withText(containsString("09:00 从住宿点出发"))))
+                    .check(matches(withText(containsString("20:00 前到住宿点"))))
+                    .check(matches(withText(containsString("18:00 前返回"))));
+            }
             send("应用备选");
             waitFor("另存为待出行计划");
             assertEquals(original,call(path,null));
