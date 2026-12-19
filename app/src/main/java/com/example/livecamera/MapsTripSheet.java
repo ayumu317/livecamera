@@ -177,7 +177,7 @@ final class MapsTripSheet {
     private void invalidate() {
         generation++;
         if (active!=null) active.cancel();
-        reverseOnly=allOriginal(); result=null; undo=null; map=null; geometry=null; mapFailed=false;
+        reverseOnly=allOriginal(); result=null; inserted=false;undo=null; map=null; geometry=null; mapFailed=false;
         render();
     }
     private void render() {
@@ -197,7 +197,7 @@ final class MapsTripSheet {
             }
             if (stops.size()<6) action("按作品找站点",this::browseWorks);
             if (stops.size()<6) action("添加巡礼站点",()->search(false));
-            if(undo!=null)action(indoorDraft?"恢复全部站点":"撤销推荐顺序",()->{stops.clear();stops.addAll(undo);invalidate();});
+            if(undo!=null)action(inserted?"撤销插入":indoorDraft?"恢复全部站点":"撤销推荐顺序",()->{stops.clear();stops.addAll(undo);invalidate();});
             if(start!=null&&!stops.isEmpty()){
                 primary("查看开放时间与步行路线",()->preview(false));
                 if(stops.size()>1)row("比较推荐顺序","智能排序",()->preview(true));
@@ -214,13 +214,13 @@ final class MapsTripSheet {
             routeMap();
             if(result.has("field_tools"))row("现场工具","步行圈 · 天气 · 更多",this::tools);
             label("当前顺序\n"+summary(result.getAsJsonObject("current")));
-            if(undo!=null)action(indoorDraft?"恢复全部站点":"撤销推荐顺序",()->{stops.clear();stops.addAll(undo);invalidate();scroll.scrollTo(0,0);});
+            if(undo!=null)action(inserted?"撤销插入":indoorDraft?"恢复全部站点":"撤销推荐顺序",()->{stops.clear();stops.addAll(undo);invalidate();scroll.scrollTo(0,0);});
             if(stops.size()>1&&!result.has("compared"))action("比较推荐顺序",()->preview(true));
             if (result.get("suggested") instanceof JsonObject) {
                 JsonObject suggested=result.getAsJsonObject("suggested");
                 label("建议顺序\n"+summary(suggested));
                 action("采纳建议并重新核对",()->{
-                    indoorDraft=false;undo=new ArrayList<>(stops);
+                    inserted=false;indoorDraft=false;undo=new ArrayList<>(stops);
                     stops.clear();
                     for(JsonElement item:suggested.getAsJsonArray("items"))
                         stops.add(undo.get(item.getAsJsonObject().get("index").getAsInt()));
@@ -238,11 +238,16 @@ final class MapsTripSheet {
         List<String> choices=new ArrayList<>();
         List<Runnable> actions=new ArrayList<>();
         choices.add("新建行程并保存站点"); actions.add(this::create);
-        if(existing==null){choices.add("追加到已有行程");actions.add(this::choosePlan);}
+        if(existing==null){choices.add("追加至已有行程末尾");actions.add(this::choosePlan);}
         else if(reverseOnly && stops.size()>1){
             choices.add("只更新原计划顺序");actions.add(()->prepare(existing.getPlan().getId(),""));
         }else if(stops.stream().anyMatch(s->!s.has("id"))){
-            choices.add("追加新站到原计划");actions.add(()->prepare(existing.getPlan().getId(),""));
+            if(existing.getAttractions()!=null && !String.valueOf(existing.getPlan().getRouteOverview()).startsWith("步行计划（")
+                    && stops.stream().filter(s->s.has("id")).count()==existing.getAttractions().size()
+                    && stops.stream().anyMatch(s->s.has("id"))){
+                choices.add("按当前顺序插入原计划");actions.add(()->prepare(existing.getPlan().getId(),"",true));
+            }
+            choices.add("追加至原计划末尾");actions.add(()->prepare(existing.getPlan().getId(),""));
         }
         box("保存站点").setItems(choices.toArray(new String[0]),(d,i)->actions.get(i).run()).show();
     }
@@ -540,12 +545,151 @@ final class MapsTripSheet {
         req.add("stops",new Gson().toJsonTree(stops));
     }
 
+    private final List<RouteDiscovery.Pin> workPins=new ArrayList<>();
+    private JsonObject layerGeometry;
+    private boolean inserted;
+
+    private void pickLayer(){
+        LinearLayout panel=column();
+        EditText term=field(panel,"","作品或别名（选填）");
+        String[] regions={"东京","镰仓","滋贺","京都"};
+        box("沿途作品 · 选择地区").setView(panel).setItems(regions,(d,i)->{
+            JsonObject request=new JsonObject();
+            request.addProperty("area",regions[i]);
+            post("routes/works",request,data->displayLayer(data,regions[i],term.getText().toString()),
+                    ()->toast("作品图层暂不可用，原路线已保留"));
+        }).show();
+    }
+
+    private void displayLayer(JsonObject data,String area,String term){
+        List<List<double[]>> lines=new ArrayList<>();
+        for(JsonElement leg:geometry.getAsJsonArray("legs"))
+            lines.add(WalkingMap.decode(str(leg.getAsJsonObject().getAsJsonObject("polyline"),"encodedPolyline")));
+        try(java.io.Reader reader=new java.io.InputStreamReader(host.getAssets().open("work_places.json"),
+                java.nio.charset.StandardCharsets.UTF_8)){
+            WorkPlace[] entries=new Gson().fromJson(reader,WorkPlace[].class);
+            workPins.clear();
+            layerGeometry=geometry;
+            for(JsonElement e:data.getAsJsonArray("pins")){
+                JsonObject point=e.getAsJsonObject();
+                List<WorkPlace> works=new ArrayList<>();
+                for(WorkPlace entry:entries)
+                    if(entry.place.equals(str(point,"place")) && entry.matches(area,term))works.add(entry);
+                if(works.isEmpty())continue;
+                RouteDiscovery.Pin pin=new RouteDiscovery.Pin(point,works,lines);
+                if(pin.meters<=2000)workPins.add(pin);
+            }
+            workPins.sort(Comparator.comparingDouble(p->p.meters));
+            render();
+            if(workPins.isEmpty())toast("距路线 2 公里内暂无匹配的作品点");
+            if(data.get("missing").getAsInt()>0)toast(str(data,"missing")+" 处地点未能定位，已跳过");
+        }catch(IOException | JsonParseException e){toast("作品目录暂不可用");}
+    }
+
+    private boolean known(JsonObject pin){
+        String id=str(pin,"place_id");
+        if(id.equals(str(start,"place_id")))return true;
+        for(JsonObject stop:stops)if(id.equals(str(stop,"place_id")) ||
+                str(pin,"name").equalsIgnoreCase(str(stop,"name")))return true;
+        return false;
+    }
+
+    private void pinDetail(int index){
+        if(submitting || !valid() || index>=workPins.size())return;
+        RouteDiscovery.Pin pin=workPins.get(index);
+        String[] titles=new String[pin.works.size()];
+        for(int i=0;i<titles.length;i++){
+            WorkPlace work=pin.works.get(i);
+            titles[i]=work.title+" · "+work.evidence();
+        }
+        box(str(pin.location,"place")).setItems(titles,(d,i)->{
+            WorkPlace work=pin.works.get(i);
+            LinearLayout panel=column();
+            TextView info=new TextView(controls);
+            info.setText(work.evidence()+(work.scene==null?"":"\n"+work.scene)+"\n\nGoogle Maps · "+
+                    str(pin.location,"name")+"\n"+str(pin.location,"address"));
+            panel.addView(info);
+            MaterialAlertDialogBuilder detail=box(work.title).setView(panel)
+                .setNeutralButton("查看出处",(dialog,w)->{
+                    try{host.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(work.url)));}
+                    catch(android.content.ActivityNotFoundException ex){toast("未找到浏览器");}
+                });
+            if(known(pin.location))info.append("\n已在路线中");
+            else if(stops.size()>=6)info.append("\n路线已满 6 站");
+            else{
+                info.append("\n\n停留时间（分钟）");
+                EditText stay=field(panel,"15","1 至 180 分钟");
+                stay.setInputType(InputType.TYPE_CLASS_NUMBER);
+                detail.setPositiveButton("确认地点并试算",(dialog,w)->{
+                    int minutes;
+                    try{minutes=Integer.parseInt(stay.getText().toString());}
+                    catch(NumberFormatException ex){minutes=0;}
+                    if(minutes<1 || minutes>180){toast("请填写 1 至 180 分钟");return;}
+                    tryInsert(pin.location,minutes);
+                });
+            }
+            detail.show();
+        }).show();
+    }
+
+    private void tryInsert(JsonObject location,int minutes){
+        if(!valid() || submitting || known(location) || stops.size()>=6)return;
+        JsonObject point=new JsonObject();
+        point.addProperty("place_id",str(location,"place_id"));
+        point.addProperty("name",str(location,"name"));
+        point.addProperty("role",roles[0]);
+        point.addProperty("stay_minutes",minutes);
+        JsonObject req=new JsonObject();
+        addWaypoints(req);
+        req.getAsJsonArray("stops").add(point);
+        req.addProperty("maps_version",1);
+        req.addProperty("insert_last",true);
+        req.addProperty("depart_at",iso.format(read(depart)));
+        if(returnTrip)req.addProperty("return_by",iso.format(read(deadline)));
+        post("routes/preview",req,data->{
+            if(!data.has("options") || str(data.getAsJsonObject("baseline"),"end").isEmpty()){
+                toast("无法核对原路线，未插入");return;
+            }
+            JsonObject base=new JsonObject();
+            base.add("current",data.get("baseline"));
+            RouteDiscovery.Option original=new RouteDiscovery.Option(-1,base),best=null;
+            for(JsonElement e:data.getAsJsonArray("options")){
+                JsonObject option=e.getAsJsonObject();
+                if(!"scheduled".equals(str(option.getAsJsonObject("current"),"status")))continue;
+                RouteDiscovery.Option candidate=new RouteDiscovery.Option(option.get("slot").getAsInt(),option);
+                if(candidate.betterThan(best))best=candidate;
+            }
+            if(best==null){toast("没有合适的插入位置，请检查开放时间、返程限制或步行路线");return;}
+            RouteDiscovery.Option selected=best;
+            List<JsonObject> draft=new ArrayList<>(stops);
+            draft.add(selected.slot,point);
+            box("建议第 "+(selected.slot+1)+" 站 · "+str(point,"name"))
+                .setMessage(selected.delta(original,minutes)+"\n"+summary(selected.trip,draft))
+                .setPositiveButton("插入草稿",(dialog,w)->{
+                    if(!valid() || known(location))return;
+                    undo=new ArrayList<>(stops);
+                    stops.clear();stops.addAll(draft);
+                    reverseOnly=false;indoorDraft=false;inserted=true;
+                    result=new JsonObject();
+                    result.add("current",selected.trip);
+                    result.addProperty("maps_version",1);
+                    result.addProperty("field_tools",1);
+                    geometry=null;map=null;mapFailed=false;
+                    render();scroll.scrollTo(0,0);
+                }).show();
+        });
+    }
+
+
     private void routeMap() {
+        if(layerGeometry!=geometry){workPins.clear();layerGeometry=null;}
         if(geometry!=null){
             label(shownLeg<0?"全程步行图 · S 起点":segment(shownLeg));
             TextView credit=new TextView(host);
             credit.setTextSize(12);credit.setTextColor(colors.textPrimary);
             WalkingMap view=new WalkingMap(host,http,sites,credit,geometry,this::valid);
+            view.layer(workPins,this::pinDetail);
             body.addView(view,-1,dp(255));
             body.addView(credit);
             LinearLayout controls=new LinearLayout(host);
@@ -560,6 +704,17 @@ final class MapsTripSheet {
                 controls.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));
             }
             body.addView(controls);
+            action("沿途作品 · 加载图层",this::pickLayer);
+            if(!workPins.isEmpty()){
+                heading("沿途巡礼点 · Google Maps");
+                for(int i=0;i<workPins.size();i++){
+                    int index=i;
+                    RouteDiscovery.Pin p=workPins.get(i);
+                    row((char)('A'+i)+" · "+str(p.location,"place")+" · "+p.works.size()+" 部",
+                        known(p.location)?"已在路线":"距路线约 "+Math.round(p.meters)+" 米",()->pinDetail(index));
+                }
+                action("关闭作品图层",()->{workPins.clear();render();});
+            }
         }
         if (map!=null) {
             label(shownLeg<0 ? "全程步行图 · S 为起点，蓝色为去程，红色为返程" : segment(shownLeg));
@@ -666,6 +821,7 @@ final class MapsTripSheet {
                     .append(str(row,"arrive")).append(" 到达 · ").append(str(row,"leave")).append(" 离开\n")
                     .append(str(row,"hours")).append("\n");
             if(row.get("wait_minutes").getAsInt()>0)out.append("等待开放 ").append(str(row,"wait_minutes")).append(" 分钟\n");
+            if("unknown".equals(str(row,"risk")))out.append("开放时间待确认\n");
             if("closing_soon".equals(str(row,"risk")))out.append("临近闭馆，请留意时间\n");
         }
         if(trip.get("back") instanceof JsonObject)out.append("\n返回起点 · ").append(leg(trip.getAsJsonObject("back"))).append("\n");
@@ -804,7 +960,7 @@ final class MapsTripSheet {
                     JsonObject candidate=data.getAsJsonObject("current");
                     box("室内备选 · 未保存").setMessage(summary(candidate,draft))
                         .setPositiveButton("采用本次预览",(x,n)->{
-                            indoorDraft=true;undo=new ArrayList<>(stops);stops.clear();stops.addAll(draft);reverseOnly=false;
+                            inserted=false;indoorDraft=true;undo=new ArrayList<>(stops);stops.clear();stops.addAll(draft);reverseOnly=false;
                             geometry=null;map=null;mapFailed=false;result=data;render();scroll.scrollTo(0,0);
                         }).show();
                 });
@@ -841,7 +997,8 @@ final class MapsTripSheet {
             prepare(0,title);
         }).show();
     }
-    private void prepare(int planId,String title) {
+    private void prepare(int planId,String title) {prepare(planId,title,false);}
+    private void prepare(int planId,String title,boolean insert) {
         JsonObject req=new JsonObject();
         req.addProperty("target_plan_id",planId);
         boolean reorder=reverseOnly&&planId>0;
@@ -858,10 +1015,16 @@ final class MapsTripSheet {
                 JsonObject item=s.deepCopy();item.remove("id");items.add(item);
             }
             req.add("items",items);
+            if(insert){
+                JsonArray order=new JsonArray();
+                for(JsonObject stop:stops)order.add(stop.has("id")?stop.get("id").getAsInt():0);
+                req.add("insert_order",order);
+            }
         }
         post("actions/prepare",req,proposal->{
             StringBuilder preview=new StringBuilder("仅保存站点及顺序，开放情况与路线需重新查询。\n");
-            for(JsonElement s:proposal.getAsJsonArray(reorder?"proposed_order":"items"))
+            if(insert && !proposal.has("proposed_order")){toast("服务暂不支持插入，请另存行程");return;}
+            for(JsonElement s:proposal.getAsJsonArray(reorder||insert?"proposed_order":"items"))
                 preview.append("\n").append(str(s.getAsJsonObject(),"name"));
             preview.append("\n已跳过重复站点 ").append(str(proposal,"skipped_count"));
             if(!reorder && proposal.getAsJsonArray("items").size()==0){toast("所选站点已在行程内");return;}

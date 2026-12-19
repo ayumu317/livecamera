@@ -62,6 +62,16 @@ final class WalkingMap extends View {
                 }
                 return true;
             }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){
+                for(int i=pins.size()-1;i>=0;i--){
+                    RouteDiscovery.Pin p=pins.get(i);
+                    if(Math.hypot(px(p.x)-e.getX(),py(p.y)-18*density-e.getY())<22*density){
+                        if(isAttachedToWindow() && valid.getAsBoolean()) select.accept(i);
+                        return true;
+                    }
+                }
+                return false;
+            }
             @Override public boolean onDoubleTap(MotionEvent e){scale(e.getX(),e.getY(),2);return true;}
         });
     }
@@ -92,6 +102,16 @@ final class WalkingMap extends View {
     private double base(){return Math.max(256*density,Math.max(getWidth(),getHeight())/2.0);}
     private double world(){return base()*Math.pow(2,zoom);}
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){if(w>0&&h>0)fit();}
+    private List<RouteDiscovery.Pin> pins=new ArrayList<>();
+    private java.util.function.IntConsumer select;
+    void layer(List<RouteDiscovery.Pin> points,java.util.function.IntConsumer onSelect){
+        pins=new ArrayList<>(points);
+        select=onSelect;
+        for(RouteDiscovery.Pin p:pins){
+            left=Math.min(left,p.x);right=Math.max(right,p.x);
+            top=Math.min(top,p.y);bottom=Math.max(bottom,p.y);
+        }
+    }
     void fit(){
         cx=(left+right)/2;cy=(top+bottom)/2;
         zoom=Math.log(.74*Math.min(getWidth()/Math.max(right-left,1e-8),getHeight()/Math.max(bottom-top,1e-8))/base())/Math.log(2);
@@ -194,6 +214,15 @@ final class WalkingMap extends View {
             paint.setColor(Color.WHITE);c.drawCircle(x,y,13*density,paint);
             paint.setColor(num==0||num>count?0xff007659:0xff3647c5);c.drawCircle(x,y,11*density,paint);
             paint.setColor(Color.WHITE);c.drawText(num==0||num>count?"S":String.valueOf(num),x,y+4*density,paint);
+        }
+        for(int i=0;i<pins.size();i++){
+            RouteDiscovery.Pin p=pins.get(i);
+            float x=px(p.x),y=py(p.y);
+            paint.setColor(0xffa21b61);paint.setStrokeWidth(3*density);
+            c.drawLine(x,y,x,y-18*density,paint);
+            paint.setColor(Color.WHITE);c.drawCircle(x,y-18*density,14*density,paint);
+            paint.setColor(0xffa21b61);c.drawCircle(x,y-18*density,12*density,paint);
+            paint.setColor(Color.WHITE);c.drawText(String.valueOf((char)('A'+i)),x,y-14*density,paint);
         }
     }
 }
