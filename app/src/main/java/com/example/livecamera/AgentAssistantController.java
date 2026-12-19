@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Handler;
@@ -25,8 +26,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
+import android.view.animation.OvershootInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -41,9 +44,16 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.NestedScrollView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.load.resource.bitmap.CenterCrop;
+import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.imageview.ShapeableImageView;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -75,11 +85,18 @@ public final class AgentAssistantController {
         @NonNull final LinearLayout container;
         @NonNull final TextView tvBadge;
         @NonNull final LinearLayout traceBox;
+        @NonNull final LinearLayout traceHeaderRow;
+        @NonNull final View traceLiveDot;
+        @NonNull final TextView tvTraceStatusIcon;
         @NonNull final TextView tvTraceHeader;
+        @NonNull final TextView tvTraceCountBadge;
+        @NonNull final ImageView ivTraceChevron;
+        @NonNull final LinearLayout traceContentContainer;
         @NonNull final LinearLayout traceStepsContainer;
-        @NonNull final LinearLayout reasoningBox;
-        @NonNull final TextView tvReasonHeader;
-        @NonNull final TextView tvReasonBody;
+        @NonNull final LinearLayout traceThinkingContainer;
+        @NonNull final TextView tvTraceThinkingBody;
+        boolean traceExpanded = false;
+        boolean traceUserToggled = false;
         @NonNull final TextView tvBody;
         @NonNull final LinearLayout bodyBlocksContainer;
         @NonNull final LinearLayout footerActions;
@@ -88,11 +105,16 @@ public final class AgentAssistantController {
                 @NonNull LinearLayout container,
                 @NonNull TextView tvBadge,
                 @NonNull LinearLayout traceBox,
+                @NonNull LinearLayout traceHeaderRow,
+                @NonNull View traceLiveDot,
+                @NonNull TextView tvTraceStatusIcon,
                 @NonNull TextView tvTraceHeader,
+                @NonNull TextView tvTraceCountBadge,
+                @NonNull ImageView ivTraceChevron,
+                @NonNull LinearLayout traceContentContainer,
                 @NonNull LinearLayout traceStepsContainer,
-                @NonNull LinearLayout reasoningBox,
-                @NonNull TextView tvReasonHeader,
-                @NonNull TextView tvReasonBody,
+                @NonNull LinearLayout traceThinkingContainer,
+                @NonNull TextView tvTraceThinkingBody,
                 @NonNull TextView tvBody,
                 @NonNull LinearLayout bodyBlocksContainer,
                 @NonNull LinearLayout footerActions
@@ -100,11 +122,16 @@ public final class AgentAssistantController {
             this.container = container;
             this.tvBadge = tvBadge;
             this.traceBox = traceBox;
+            this.traceHeaderRow = traceHeaderRow;
+            this.traceLiveDot = traceLiveDot;
+            this.tvTraceStatusIcon = tvTraceStatusIcon;
             this.tvTraceHeader = tvTraceHeader;
+            this.tvTraceCountBadge = tvTraceCountBadge;
+            this.ivTraceChevron = ivTraceChevron;
+            this.traceContentContainer = traceContentContainer;
             this.traceStepsContainer = traceStepsContainer;
-            this.reasoningBox = reasoningBox;
-            this.tvReasonHeader = tvReasonHeader;
-            this.tvReasonBody = tvReasonBody;
+            this.traceThinkingContainer = traceThinkingContainer;
+            this.tvTraceThinkingBody = tvTraceThinkingBody;
             this.tvBody = tvBody;
             this.bodyBlocksContainer = bodyBlocksContainer;
             this.footerActions = footerActions;
@@ -196,8 +223,11 @@ public final class AgentAssistantController {
     private volatile boolean destroyed = false;
 
     private final View layoutContextBar;
+    @Nullable private final ImageView ivContextIcon;
+    @Nullable private final ShapeableImageView ivContextThumb;
     private final TextView tvContextText;
     private final View btnClearContext;
+    @NonNull private String carriedContextPhotoUri = "";
     @Nullable private final TextView tvPilgrimVisionFallbackBadge;
     @Nullable private Runnable onSidebarStateChanged;
     @Nullable private final TextView tvBridgeChip;
@@ -234,12 +264,13 @@ public final class AgentAssistantController {
 
     @Nullable private ObjectAnimator sparkleAnimator;
     @Nullable private AssistantBubbleViews activeStreamingBubble;
-    private final List<String> activeTraceStages = new ArrayList<>();
+    private final List<AgentTraceSummaryHelper.TraceStep> activeTraceSteps = new ArrayList<>();
+    private final StringBuilder activeTraceReasoning = new StringBuilder();
+    private boolean activeTraceThinkingLive = false;
+    private boolean activeTraceAutoCollapsed = false;
     @Nullable private ObjectAnimator tracePulseAnimator;
     @Nullable private View activeFollowUpStrip;
-    @Nullable private ObjectAnimator reasoningPulseAnimator;
     private long streamingReasoningStartMs = 0L;
-    private boolean streamingReasoningAutoCollapsed = false;
     private boolean userPausedAutoScroll = false;
     @NonNull private String activeRequestPrompt = "";
     @NonNull private String activeRequestIntent = "";
@@ -266,8 +297,18 @@ public final class AgentAssistantController {
         this.sessionStore = new AgentSessionStore(activity);
 
         this.layoutContextBar = workspaceRoot.findViewById(R.id.layoutAgentContextBar);
+        this.ivContextIcon = workspaceRoot.findViewById(R.id.ivAgentContextIcon);
+        this.ivContextThumb = workspaceRoot.findViewById(R.id.ivAgentContextThumb);
         this.tvContextText = workspaceRoot.findViewById(R.id.tvAgentContextText);
         this.btnClearContext = workspaceRoot.findViewById(R.id.btnAgentClearContext);
+        if (this.ivContextThumb != null) {
+            this.ivContextThumb.setShapeAppearanceModel(
+                    this.ivContextThumb.getShapeAppearanceModel().toBuilder()
+                            .setAllCornerSizes(dp(8))
+                            .build()
+            );
+        }
+        this.carriedContextPhotoUri = readCarriedPhotoUriFromIntent(activity.getIntent());
         this.tvPilgrimVisionFallbackBadge = workspaceRoot.findViewById(R.id.tvPilgrimVisionFallbackBadge);
         this.tvBridgeChip = workspaceRoot.findViewById(R.id.tvAgentBridgeChip);
         this.layoutContextStats = workspaceRoot.findViewById(R.id.layoutAgentContextStats);
@@ -360,9 +401,14 @@ public final class AgentAssistantController {
         destroyed = true;
         if (planClient != null) planClient.cancelAll();
         apiClient.cancelAll();
-        stopReasoningHeaderPulse();
         stopTraceHeaderPulse();
         stopThinkingIndicator();
+        if (ivContextThumb != null && !activity.isDestroyed()) {
+            try {
+                Glide.with(activity).clear(ivContextThumb);
+            } catch (Exception ignored) {
+            }
+        }
         mainHandler.removeCallbacksAndMessages(null);
     }
 
@@ -371,6 +417,7 @@ public final class AgentAssistantController {
             btnClearContext.setOnClickListener(v -> {
                 UiMotionHelper.tick(v);
                 currentContext = TourAgentModels.AgentContextSnapshot.empty();
+                carriedContextPhotoUri = "";
                 spotConfirmed = false;
                 anchorLocationKey = "";
                 refreshContextPill();
@@ -1045,13 +1092,116 @@ public final class AgentAssistantController {
 
     private void refreshContextPill() {
         if (layoutContextBar == null || tvContextText == null) return;
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        int readableAccent = palette.isDark ? palette.primary : palette.primaryButtonBg;
         if (currentContext.hasVisibleContext()) {
             layoutContextBar.setVisibility(View.VISIBLE);
             tvContextText.setText("已携带：" + currentContext.buildContextLabel());
+            tvContextText.setTextColor(readableAccent);
+            if (ivContextIcon != null) {
+                ivContextIcon.setImageTintList(ColorStateList.valueOf(readableAccent));
+            }
+            String thumbUri = AgentTraceSummaryHelper.resolveContextThumbnailUri(
+                    currentContext,
+                    carriedContextPhotoUri
+            );
+            bindContextThumbnail(thumbUri, palette);
         } else {
             layoutContextBar.setVisibility(View.GONE);
+            bindContextThumbnail("", palette);
         }
         refreshPilgrimV01Strip();
+    }
+
+    private void bindContextThumbnail(
+            @NonNull String thumbUri,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (ivContextThumb == null) {
+            if (ivContextIcon != null) {
+                ivContextIcon.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (thumbUri.isEmpty() || destroyed || activity.isFinishing() || activity.isDestroyed()) {
+            ivContextThumb.setVisibility(View.GONE);
+            if (!activity.isDestroyed()) {
+                try {
+                    Glide.with(activity).clear(ivContextThumb);
+                } catch (Exception ignored) {
+                }
+            }
+            if (ivContextIcon != null) {
+                ivContextIcon.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        ivContextThumb.setBackgroundColor(palette.placeholderBg);
+        ivContextThumb.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        ivContextThumb.setStrokeWidth(Math.max(1, dp(1)));
+        ivContextThumb.setVisibility(View.VISIBLE);
+        if (ivContextIcon != null) {
+            ivContextIcon.setVisibility(View.GONE);
+        }
+        try {
+            Glide.with(activity)
+                    .load(thumbUri)
+                    .transform(new CenterCrop(), new RoundedCorners(dp(8)))
+                    .listener(new RequestListener<Drawable>() {
+                        @Override
+                        public boolean onLoadFailed(
+                                @Nullable GlideException e,
+                                Object model,
+                                Target<Drawable> target,
+                                boolean isFirstResource
+                        ) {
+                            if (!destroyed && ivContextThumb != null) {
+                                ivContextThumb.setVisibility(View.GONE);
+                                if (ivContextIcon != null) {
+                                    ivContextIcon.setVisibility(View.VISIBLE);
+                                }
+                            }
+                            return false;
+                        }
+
+                        @Override
+                        public boolean onResourceReady(
+                                Drawable resource,
+                                Object model,
+                                Target<Drawable> target,
+                                DataSource dataSource,
+                                boolean isFirstResource
+                        ) {
+                            return false;
+                        }
+                    })
+                    .into(ivContextThumb);
+        } catch (Exception ignored) {
+            ivContextThumb.setVisibility(View.GONE);
+            if (ivContextIcon != null) {
+                ivContextIcon.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    @NonNull
+    private static String readCarriedPhotoUriFromIntent(@Nullable Intent intent) {
+        if (intent == null) {
+            return "";
+        }
+        String[] extraKeys = {
+                "extra_agent_context_photo_uri",
+                "extra_photo_uri",
+                "photo_uri"
+        };
+        for (String key : extraKeys) {
+            String candidate = AgentTraceSummaryHelper.normalizeThumbnailUri(intent.getStringExtra(key));
+            if (!candidate.isEmpty()) {
+                return candidate;
+            }
+        }
+        String rawCtxJson = intent.getStringExtra(AgentAssistantActivity.EXTRA_CONTEXT_JSON);
+        return AgentTraceSummaryHelper.extractThumbnailUriFromContextJson(rawCtxJson);
     }
 
     public void sendUserMessage(@NonNull String prompt, @Nullable String explicitIntent) {
@@ -1204,8 +1354,16 @@ public final class AgentAssistantController {
                                     activeStreamingBubble.tvBadge.setText(activeBadgeLabel[0]);
                                 }
                             }
+                            if (activeStreamingBubble == null) {
+                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
+                            }
                             recordStreamingTraceStage(stageLabel);
-                            startThinkingIndicator(stageLabel + "…");
+                            AgentTraceSummaryHelper.TraceSummary liveSummary = buildActiveTraceSummary(false);
+                            String pillStage = !liveSummary.headerText.isEmpty()
+                                    ? liveSummary.headerText
+                                    : (stageLabel + "…");
+                            startThinkingIndicator(pillStage);
+                            scrollToBottom(false);
                         });
                     }
 
@@ -1218,21 +1376,19 @@ public final class AgentAssistantController {
                             if (activeStreamingBubble == null) {
                                 activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
                             }
-                            if (modelSettings.isShowReasoningChainEnabled()) {
-                                boolean firstChunk = activeStreamingBubble.reasoningBox.getVisibility() != View.VISIBLE;
-                                if (firstChunk) {
-                                    streamingReasoningStartMs = SystemClock.uptimeMillis();
-                                    streamingReasoningAutoCollapsed = false;
-                                    activeStreamingBubble.reasoningBox.setVisibility(View.VISIBLE);
-                                    activeStreamingBubble.tvReasonBody.setVisibility(View.VISIBLE);
-                                    activeStreamingBubble.tvReasonBody.setMaxLines(Integer.MAX_VALUE);
-                                    activeStreamingBubble.tvReasonHeader.setText(
-                                            "✦ 正在深度思考（" + modelSettings.getReasoningEffortLabel() + "）… ▴"
-                                    );
-                                    startReasoningHeaderPulse(activeStreamingBubble.tvReasonHeader);
-                                    UiMotionHelper.springPopIn(activeStreamingBubble.reasoningBox, 0L);
-                                }
-                                activeStreamingBubble.tvReasonBody.setText(rSnapshot);
+                            boolean firstReasoningChunk = !activeTraceThinkingLive && activeTraceReasoning.length() == 0;
+                            if (firstReasoningChunk) {
+                                streamingReasoningStartMs = SystemClock.uptimeMillis();
+                                activeTraceAutoCollapsed = false;
+                            }
+                            activeTraceThinkingLive = true;
+                            activeTraceReasoning.setLength(0);
+                            activeTraceReasoning.append(rSnapshot);
+                            renderUnifiedTrace(activeStreamingBubble, buildActiveTraceSummary(false), false);
+                            if (firstReasoningChunk
+                                    && modelSettings.isShowReasoningChainEnabled()
+                                    && !activeStreamingBubble.traceUserToggled) {
+                                setTraceExpanded(activeStreamingBubble, true, true);
                             }
                             startThinkingIndicator("思考中（" + modelSettings.getReasoningEffortLabel() + "）…");
                             scrollToBottom(false);
@@ -1249,12 +1405,11 @@ public final class AgentAssistantController {
                             if (activeStreamingBubble == null) {
                                 activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
                             }
-                            if (!activeTraceStages.isEmpty() && tracePulseAnimator != null) {
-                                finalizeStreamingTrace(activeStreamingBubble);
-                            }
-                            if (!streamingReasoningAutoCollapsed && streamedReasoning.length() > 0) {
-                                streamingReasoningAutoCollapsed = true;
-                                collapseStreamingReasoningSilently();
+                            if (!snapshot.trim().isEmpty()
+                                    && !activeTraceAutoCollapsed
+                                    && hasAnyActiveTrace()) {
+                                activeTraceAutoCollapsed = true;
+                                finalizeStreamingTrace(activeStreamingBubble, false);
                             }
                             setAssistantBodyMarkdown(activeStreamingBubble, snapshot);
                             scrollToBottom(false);
@@ -1321,25 +1476,18 @@ public final class AgentAssistantController {
                             } else if ((isOfflineFallbackMode || isDirectFallbackMode) && activeStreamingBubble != null) {
                                 activeStreamingBubble.tvBadge.setText(effectiveBadgeLabel);
                             }
-                            if (activeStreamingBubble != null && !activeTraceStages.isEmpty()) {
-                                finalizeStreamingTrace(activeStreamingBubble);
+                            if (activeStreamingBubble != null && hasAnyActiveTrace()) {
+                                activeTraceAutoCollapsed = true;
+                                finalizeStreamingTrace(activeStreamingBubble, false);
                             } else {
                                 stopTraceHeaderPulse();
-                            }
-                            if (activeStreamingBubble != null
-                                    && streamedReasoning.length() > 0
-                                    && !streamingReasoningAutoCollapsed) {
-                                streamingReasoningAutoCollapsed = true;
-                                collapseStreamingReasoningSilently();
-                            } else {
-                                stopReasoningHeaderPulse();
                             }
 
                             // Store & surface SceneEvidence when returned by chat JSON or stream done
                             if (result.sceneEvidence != null) {
                                 currentContext = currentContext.withSceneEvidence(result.sceneEvidence);
                                 appendSceneEvidenceToFeed(result.sceneEvidence);
-                                refreshPilgrimV01Strip();
+                                refreshContextPill();
                             }
 
                             List<TourAgentModels.AgentCard> cardsToShow = new ArrayList<>(
@@ -1385,6 +1533,16 @@ public final class AgentAssistantController {
                             isRequestRunning = false;
                             stopThinkingIndicator();
                             updateSendButtonState();
+                            if (activeStreamingBubble != null) {
+                                if (activeStreamedContent.trim().isEmpty() && !hasAnyActiveTrace()) {
+                                    layoutFeed.removeView(activeStreamingBubble.container);
+                                } else if (hasAnyActiveTrace()) {
+                                    finalizeStreamingTrace(activeStreamingBubble, true);
+                                    if (activeStreamedContent.trim().isEmpty()) {
+                                        activeStreamingBubble.tvBody.setVisibility(View.GONE);
+                                    }
+                                }
+                            }
                             clearStreamingViewRefs();
                             activeStreamedContent = "";
                             String friendly = PilgrimAssistantStore.formatFriendlySitesError(
@@ -1409,8 +1567,8 @@ public final class AgentAssistantController {
         activeStreamedContent = "";
         if (!partial.isEmpty() && activeStreamingBubble != null) {
             activeStreamingBubble.tvBadge.setText("已停止");
-            if (!activeTraceStages.isEmpty()) {
-                finalizeStreamingTrace(activeStreamingBubble);
+            if (hasAnyActiveTrace()) {
+                finalizeStreamingTrace(activeStreamingBubble, false);
             } else {
                 stopTraceHeaderPulse();
             }
@@ -1420,6 +1578,9 @@ public final class AgentAssistantController {
             persistCurrentSessionIfNonEmpty();
             Toast.makeText(activity, "已停止生成，保留当前已输出内容", Toast.LENGTH_SHORT).show();
         } else {
+            if (activeStreamingBubble != null) {
+                layoutFeed.removeView(activeStreamingBubble.container);
+            }
             clearStreamingViewRefs();
             if (!retryPrompt.isEmpty()) {
                 appendRetryableErrorCard("已停止本次生成，你可以随时重新发送。", retryPrompt, retryIntent, false);
@@ -1430,11 +1591,12 @@ public final class AgentAssistantController {
     }
 
     private void clearStreamingViewRefs() {
-        stopReasoningHeaderPulse();
         stopTraceHeaderPulse();
         streamingReasoningStartMs = 0L;
-        streamingReasoningAutoCollapsed = false;
-        activeTraceStages.clear();
+        activeTraceThinkingLive = false;
+        activeTraceAutoCollapsed = false;
+        activeTraceReasoning.setLength(0);
+        activeTraceSteps.clear();
         activeStreamingBubble = null;
     }
 
@@ -1445,39 +1607,15 @@ public final class AgentAssistantController {
         }
     }
 
-    private void startReasoningHeaderPulse(@NonNull TextView headerView) {
-        stopReasoningHeaderPulse();
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
-                && !ValueAnimator.areAnimatorsEnabled()) {
-            headerView.setAlpha(1f);
-            return;
-        }
-        reasoningPulseAnimator = ObjectAnimator.ofFloat(headerView, View.ALPHA, 1f, 0.58f);
-        reasoningPulseAnimator.setDuration(850L);
-        reasoningPulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
-        reasoningPulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
-        reasoningPulseAnimator.start();
-    }
-
-    private void stopReasoningHeaderPulse() {
-        if (reasoningPulseAnimator != null) {
-            reasoningPulseAnimator.cancel();
-            reasoningPulseAnimator = null;
-        }
-        if (activeStreamingBubble != null) {
-            activeStreamingBubble.tvReasonHeader.setAlpha(1f);
-        }
-    }
-
-    private void startTraceHeaderPulse(@NonNull TextView headerView) {
+    private void startTraceLiveDotPulse(@NonNull View dotView) {
         stopTraceHeaderPulse();
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
                 && !ValueAnimator.areAnimatorsEnabled()) {
-            headerView.setAlpha(1f);
+            dotView.setAlpha(1f);
             return;
         }
-        tracePulseAnimator = ObjectAnimator.ofFloat(headerView, View.ALPHA, 1f, 0.56f);
-        tracePulseAnimator.setDuration(780L);
+        tracePulseAnimator = ObjectAnimator.ofFloat(dotView, View.ALPHA, 1f, 0.34f);
+        tracePulseAnimator.setDuration(720L);
         tracePulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
         tracePulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
         tracePulseAnimator.start();
@@ -1489,145 +1627,290 @@ public final class AgentAssistantController {
             tracePulseAnimator = null;
         }
         if (activeStreamingBubble != null) {
+            activeStreamingBubble.traceLiveDot.setAlpha(1f);
             activeStreamingBubble.tvTraceHeader.setAlpha(1f);
         }
     }
 
-    private void collapseStreamingReasoningSilently() {
-        stopReasoningHeaderPulse();
-        if (activeStreamingBubble == null) {
-            return;
+    private boolean hasAnyActiveTrace() {
+        return activeTraceThinkingLive
+                || activeTraceReasoning.length() > 0
+                || !activeTraceSteps.isEmpty();
+    }
+
+    private long resolveThinkingElapsedMs() {
+        if (streamingReasoningStartMs <= 0L) {
+            return 0L;
         }
-        String label = formatThinkingDurationLabel();
-        activeStreamingBubble.tvReasonHeader.setTag(label);
-        activeStreamingBubble.tvReasonHeader.setText("✦ " + label + " · 点击展开 ▾");
-        beginSmoothHeightTransition(activeStreamingBubble.reasoningBox);
-        activeStreamingBubble.tvReasonBody.setVisibility(View.GONE);
+        return Math.max(0L, SystemClock.uptimeMillis() - streamingReasoningStartMs);
+    }
+
+    @NonNull
+    private AgentTraceSummaryHelper.TraceSummary buildActiveTraceSummary(boolean turnCompleted) {
+        return AgentTraceSummaryHelper.summarize(
+                activeTraceReasoning.toString(),
+                activeTraceThinkingLive && !turnCompleted,
+                resolveThinkingElapsedMs(),
+                activeTraceSteps,
+                turnCompleted
+        );
     }
 
     @NonNull
     private AssistantBubbleViews ensureActiveStreamingBubble(@NonNull String stateLabel) {
         AssistantBubbleViews views = createAssistantBubbleShell(stateLabel);
-        if (!activeTraceStages.isEmpty()) {
-            renderBufferedTraceStages(views);
+        if (hasAnyActiveTrace()) {
+            renderUnifiedTrace(views, buildActiveTraceSummary(false), false);
         }
         return views;
     }
 
     private void recordStreamingTraceStage(@NonNull String rawStage) {
-        String cleanStage = sanitizeTraceStage(rawStage);
-        if (cleanStage.isEmpty()) {
+        boolean failed = AgentTraceSummaryHelper.looksLikeFailureStage(rawStage);
+        AgentTraceSummaryHelper.StepStatus nextStatus = failed
+                ? AgentTraceSummaryHelper.StepStatus.FAILED
+                : AgentTraceSummaryHelper.StepStatus.RUNNING;
+        AgentTraceSummaryHelper.TraceStep candidate = AgentTraceSummaryHelper.TraceStep.fromRaw(rawStage, nextStatus);
+        if (candidate.displayLabel.isEmpty()) {
             return;
         }
-        if (activeTraceStages.isEmpty()
-                || !cleanStage.equals(activeTraceStages.get(activeTraceStages.size() - 1))) {
-            activeTraceStages.add(cleanStage);
+        if (!activeTraceSteps.isEmpty()) {
+            int lastIdx = activeTraceSteps.size() - 1;
+            AgentTraceSummaryHelper.TraceStep prev = activeTraceSteps.get(lastIdx);
+            if (prev.rawLabel.equals(candidate.rawLabel) && prev.status == candidate.status) {
+                return;
+            }
+            if (prev.status == AgentTraceSummaryHelper.StepStatus.RUNNING) {
+                activeTraceSteps.set(lastIdx, prev.withStatus(AgentTraceSummaryHelper.StepStatus.COMPLETED));
+            }
         }
-        if (activeStreamingBubble == null) {
-            return;
+        activeTraceSteps.add(candidate);
+        if (activeStreamingBubble != null) {
+            renderUnifiedTrace(activeStreamingBubble, buildActiveTraceSummary(false), false);
         }
-        renderBufferedTraceStages(activeStreamingBubble);
     }
 
-    private void renderBufferedTraceStages(@NonNull AssistantBubbleViews bubble) {
-        if (activeTraceStages.isEmpty()) {
+    private void finalizeStreamingTrace(@NonNull AssistantBubbleViews bubble, boolean markRunningAsFailed) {
+        stopTraceHeaderPulse();
+        activeTraceThinkingLive = false;
+        for (int i = 0; i < activeTraceSteps.size(); i++) {
+            AgentTraceSummaryHelper.TraceStep step = activeTraceSteps.get(i);
+            if (step.status == AgentTraceSummaryHelper.StepStatus.RUNNING) {
+                activeTraceSteps.set(
+                        i,
+                        step.withStatus(markRunningAsFailed
+                                ? AgentTraceSummaryHelper.StepStatus.FAILED
+                                : AgentTraceSummaryHelper.StepStatus.COMPLETED)
+                );
+            }
+        }
+        AgentTraceSummaryHelper.TraceSummary summary = buildActiveTraceSummary(true);
+        renderUnifiedTrace(bubble, summary, true);
+    }
+
+    private void renderUnifiedTrace(
+            @NonNull AssistantBubbleViews bubble,
+            @NonNull AgentTraceSummaryHelper.TraceSummary summary,
+            boolean autoCollapseOnFinish
+    ) {
+        if (!summary.visible) {
             bubble.traceBox.setVisibility(View.GONE);
+            stopTraceHeaderPulse();
             return;
         }
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        int readableAccent = palette.isDark ? palette.primary : palette.primaryButtonBg;
+        int successFg = palette.isDark ? Color.parseColor("#34D399") : Color.parseColor("#0F7B58");
+        int successBg = palette.isDark ? Color.parseColor("#133A2E") : Color.parseColor("#E3F9F3");
+        int warnFg = palette.isDark ? Color.parseColor("#FBBF24") : Color.parseColor("#9A5400");
+        int warnBg = palette.isDark ? Color.parseColor("#3A2810") : Color.parseColor("#FFF7E6");
+
         boolean wasHidden = bubble.traceBox.getVisibility() != View.VISIBLE;
         bubble.traceBox.setVisibility(View.VISIBLE);
-        String latest = activeTraceStages.get(activeTraceStages.size() - 1);
-        bubble.tvTraceHeader.setTextColor(palette.primary);
-        String collapsedPrefix = "◎ " + latest + "…";
-        bubble.tvTraceHeader.setTag(collapsedPrefix);
-        bubble.traceStepsContainer.removeAllViews();
-        for (int i = 0; i < activeTraceStages.size(); i++) {
-            boolean isCurrent = (i == activeTraceStages.size() - 1);
-            String step = activeTraceStages.get(i);
-            String rowText = isCurrent ? ("◎ " + step + "…") : ("✓ " + formatCompletedTraceStep(step));
-            bubble.traceStepsContainer.addView(buildTraceStepTextView(rowText, isCurrent, palette));
+        bubble.tvTraceHeader.setText(summary.headerText);
+        bubble.ivTraceChevron.setImageTintList(ColorStateList.valueOf(palette.textSecondary));
+
+        if (summary.active) {
+            bubble.traceLiveDot.setVisibility(View.VISIBLE);
+            bubble.tvTraceStatusIcon.setVisibility(View.GONE);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(readableAccent);
+            bubble.traceLiveDot.setBackground(dotBg);
+            bubble.tvTraceHeader.setTextColor(readableAccent);
+            startTraceLiveDotPulse(bubble.traceLiveDot);
+        } else {
+            stopTraceHeaderPulse();
+            bubble.traceLiveDot.setVisibility(View.GONE);
+            bubble.tvTraceStatusIcon.setVisibility(View.VISIBLE);
+            GradientDrawable iconBg = new GradientDrawable();
+            iconBg.setShape(GradientDrawable.OVAL);
+            iconBg.setColor(summary.hasError ? warnBg : successBg);
+            bubble.tvTraceStatusIcon.setBackground(iconBg);
+            bubble.tvTraceStatusIcon.setText(summary.hasError ? "!" : "✓");
+            bubble.tvTraceStatusIcon.setTextColor(summary.hasError ? warnFg : successFg);
+            bubble.tvTraceHeader.setTextColor(summary.hasError ? warnFg : palette.textSecondary);
         }
-        boolean showList = bubble.traceStepsContainer.getVisibility() == View.VISIBLE;
-        bubble.tvTraceHeader.setText(collapsedPrefix + (showList ? " ▴" : " ▾"));
-        startTraceHeaderPulse(bubble.tvTraceHeader);
+
+        if (summary.countBadgeText.isEmpty()) {
+            bubble.tvTraceCountBadge.setVisibility(View.GONE);
+        } else {
+            bubble.tvTraceCountBadge.setVisibility(View.VISIBLE);
+            bubble.tvTraceCountBadge.setText(summary.countBadgeText);
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setCornerRadius(dp(6));
+            if (summary.hasError) {
+                badgeBg.setColor(warnBg);
+                bubble.tvTraceCountBadge.setTextColor(warnFg);
+            } else if (summary.active) {
+                badgeBg.setColor(palette.softPrimaryBg);
+                bubble.tvTraceCountBadge.setTextColor(readableAccent);
+            } else {
+                badgeBg.setColor(palette.surface);
+                badgeBg.setStroke(Math.max(1, dp(1)), palette.stroke);
+                bubble.tvTraceCountBadge.setTextColor(palette.textSecondary);
+            }
+            bubble.tvTraceCountBadge.setBackground(badgeBg);
+        }
+
+        bubble.traceStepsContainer.removeAllViews();
+        if (summary.steps.isEmpty()) {
+            bubble.traceStepsContainer.setVisibility(View.GONE);
+        } else {
+            bubble.traceStepsContainer.setVisibility(View.VISIBLE);
+            for (AgentTraceSummaryHelper.TraceStep step : summary.steps) {
+                bubble.traceStepsContainer.addView(
+                        buildTraceStepRowView(step, palette, readableAccent, successFg, warnFg, warnBg)
+                );
+            }
+        }
+
+        boolean showThinking = modelSettings.isShowReasoningChainEnabled() && summary.hasThinking;
+        if (showThinking) {
+            bubble.traceThinkingContainer.setVisibility(View.VISIBLE);
+            bubble.tvTraceThinkingBody.setText(summary.thinkingText);
+            bubble.tvTraceThinkingBody.setTextColor(palette.textSecondary);
+        } else {
+            bubble.traceThinkingContainer.setVisibility(View.GONE);
+        }
+
+        if (autoCollapseOnFinish) {
+            setTraceExpanded(bubble, false, true);
+        }
         if (wasHidden) {
             UiMotionHelper.springPopIn(bubble.traceBox, 0L);
         }
     }
 
-    private void finalizeStreamingTrace(@NonNull AssistantBubbleViews bubble) {
-        stopTraceHeaderPulse();
-        if (activeTraceStages.isEmpty()) {
-            bubble.traceBox.setVisibility(View.GONE);
+    private void setTraceExpanded(
+            @NonNull AssistantBubbleViews bubble,
+            boolean expanded,
+            boolean animate
+    ) {
+        boolean changed = bubble.traceExpanded != expanded;
+        bubble.traceExpanded = expanded;
+        if (animate && changed) {
+            beginSmoothHeightTransition(bubble.traceBox);
+        }
+        bubble.traceContentContainer.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        if (expanded && animate && changed) {
+            UiMotionHelper.softFadeSlideIn(bubble.traceContentContainer, dp(6));
+        }
+        animateChevronRotation(bubble.ivTraceChevron, expanded, animate);
+    }
+
+    private void animateChevronRotation(@NonNull ImageView chevron, boolean expanded, boolean animate) {
+        float targetRotation = expanded ? 180f : 0f;
+        chevron.animate().cancel();
+        boolean animatorsEnabled = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O
+                || ValueAnimator.areAnimatorsEnabled();
+        if (!animate || !animatorsEnabled) {
+            chevron.setRotation(targetRotation);
             return;
         }
-        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
-        bubble.traceBox.setVisibility(View.VISIBLE);
-        bubble.traceStepsContainer.removeAllViews();
-        for (String step : activeTraceStages) {
-            bubble.traceStepsContainer.addView(buildTraceStepTextView("✓ " + formatCompletedTraceStep(step), false, palette));
-        }
-        beginSmoothHeightTransition(bubble.traceBox);
-        bubble.traceStepsContainer.setVisibility(View.GONE);
-        String lastDone = formatCompletedTraceStep(activeTraceStages.get(activeTraceStages.size() - 1));
-        String headerBase = activeTraceStages.size() == 1
-                ? ("✓ " + lastDone + " · 详情")
-                : ("✓ 已完成 " + activeTraceStages.size() + " 步核对 · " + lastDone);
-        bubble.tvTraceHeader.setTag(headerBase);
-        bubble.tvTraceHeader.setTextColor(palette.textSecondary);
-        bubble.tvTraceHeader.setText(headerBase + " ▾");
+        chevron.animate()
+                .rotation(targetRotation)
+                .setDuration(220L)
+                .setInterpolator(new OvershootInterpolator(1.35f))
+                .start();
     }
 
     @NonNull
-    private TextView buildTraceStepTextView(
-            @NonNull String lineText,
-            boolean active,
-            @NonNull AppThemeStyler.Palette palette
+    private View buildTraceStepRowView(
+            @NonNull AgentTraceSummaryHelper.TraceStep step,
+            @NonNull AppThemeStyler.Palette palette,
+            int readableAccent,
+            int successFg,
+            int warnFg,
+            int warnBg
     ) {
-        TextView tv = new TextView(activity);
-        tv.setText(lineText);
-        tv.setTextSize(11.5f);
-        tv.setTextColor(active ? palette.primary : palette.textSecondary);
-        tv.setLineSpacing(dp(2), 1f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        tv.setLayoutParams(lp);
-        return tv;
-    }
+        rLp.topMargin = dp(5);
+        row.setLayoutParams(rLp);
 
-    @NonNull
-    private static String sanitizeTraceStage(@NonNull String rawStage) {
-        String s = rawStage.trim();
-        while (s.endsWith("…") || s.endsWith("...")) {
-            if (s.endsWith("…")) {
-                s = s.substring(0, s.length() - 1).trim();
-            } else {
-                s = s.substring(0, s.length() - 3).trim();
-            }
+        TextView tvGlyph = new TextView(activity);
+        tvGlyph.setIncludeFontPadding(false);
+        tvGlyph.setGravity(Gravity.CENTER);
+        tvGlyph.setTextSize(10.5f);
+        tvGlyph.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(dp(15), dp(15));
+        gLp.setMarginEnd(dp(6));
+        tvGlyph.setLayoutParams(gLp);
+        if (step.status == AgentTraceSummaryHelper.StepStatus.RUNNING) {
+            tvGlyph.setText("●");
+            tvGlyph.setTextColor(readableAccent);
+        } else if (step.status == AgentTraceSummaryHelper.StepStatus.FAILED) {
+            tvGlyph.setText("!");
+            tvGlyph.setTextColor(warnFg);
+        } else {
+            tvGlyph.setText("✓");
+            tvGlyph.setTextColor(successFg);
         }
-        return s;
-    }
+        row.addView(tvGlyph);
 
-    @NonNull
-    private static String formatCompletedTraceStep(@NonNull String cleanStage) {
-        if (cleanStage.startsWith("正在")) {
-            return "已" + cleanStage.substring(2);
+        TextView tvBadge = new TextView(activity);
+        tvBadge.setText(step.badgeLabel);
+        tvBadge.setTextSize(10.5f);
+        tvBadge.setTypeface(null, Typeface.BOLD);
+        tvBadge.setIncludeFontPadding(false);
+        tvBadge.setPadding(dp(6), dp(2), dp(6), dp(2));
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setCornerRadius(dp(6));
+        if (step.status == AgentTraceSummaryHelper.StepStatus.FAILED) {
+            badgeBg.setColor(warnBg);
+            tvBadge.setTextColor(warnFg);
+        } else if (step.status == AgentTraceSummaryHelper.StepStatus.RUNNING) {
+            badgeBg.setColor(palette.softPrimaryBg);
+            tvBadge.setTextColor(readableAccent);
+        } else {
+            badgeBg.setColor(palette.surface);
+            badgeBg.setStroke(Math.max(1, dp(1)), palette.stroke);
+            tvBadge.setTextColor(palette.textSecondary);
         }
-        return cleanStage;
-    }
+        tvBadge.setBackground(badgeBg);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bLp.setMarginEnd(dp(7));
+        tvBadge.setLayoutParams(bLp);
+        row.addView(tvBadge);
 
-    @NonNull
-    private String formatThinkingDurationLabel() {
-        if (streamingReasoningStartMs <= 0L) {
-            return "思考过程";
-        }
-        long elapsedMs = Math.max(0L, SystemClock.uptimeMillis() - streamingReasoningStartMs);
-        if (elapsedMs < 200L) {
-            return "思考过程";
-        }
-        return String.format(Locale.US, "已深度思考 %.1fs", elapsedMs / 1000.0);
+        TextView tvLabel = new TextView(activity);
+        tvLabel.setText(step.status == AgentTraceSummaryHelper.StepStatus.RUNNING
+                ? (step.displayLabel + "…")
+                : step.displayLabel);
+        tvLabel.setTextSize(12f);
+        tvLabel.setTextColor(step.status == AgentTraceSummaryHelper.StepStatus.RUNNING
+                ? palette.textPrimary
+                : (step.status == AgentTraceSummaryHelper.StepStatus.FAILED ? warnFg : palette.textSecondary));
+        tvLabel.setLineSpacing(dp(2), 1f);
+        tvLabel.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(tvLabel);
+
+        return row;
     }
 
     private void beginSmoothHeightTransition(@NonNull ViewGroup container) {
@@ -2316,14 +2599,22 @@ public final class AgentAssistantController {
 
         container.addView(head);
 
-        // Unified collapsible Trace activity box (search / verification / tool steps)
+        // Unified collapsible Trace accordion (thinking + multi-step tool execution, DESIGN.md TraceCollapsible)
+        int readableAccent = palette.isDark ? palette.primary : palette.primaryButtonBg;
+        int hairlineStroke = Color.argb(
+                palette.isDark ? 180 : 210,
+                Color.red(palette.stroke),
+                Color.green(palette.stroke),
+                Color.blue(palette.stroke)
+        );
         LinearLayout traceBox = new LinearLayout(activity);
+        traceBox.setTag(AppThemeStyler.TAG_SURFACE_INSET);
         traceBox.setOrientation(LinearLayout.VERTICAL);
-        traceBox.setPadding(dp(12), dp(8), dp(12), dp(8));
+        traceBox.setPadding(dp(12), dp(9), dp(12), dp(9));
         GradientDrawable traceBg = new GradientDrawable();
         traceBg.setCornerRadius(dp(16));
         traceBg.setColor(palette.surfaceElevated);
-        traceBg.setStroke(dp(1), palette.stroke);
+        traceBg.setStroke(Math.max(1, dp(1)), hairlineStroke);
         traceBox.setBackground(traceBg);
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2332,16 +2623,83 @@ public final class AgentAssistantController {
         traceBox.setVisibility(View.GONE);
         traceBox.setClickable(true);
         traceBox.setFocusable(true);
+        UiMotionHelper.attachSpringPress(traceBox);
+
+        LinearLayout traceHeaderRow = new LinearLayout(activity);
+        traceHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
+        traceHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
+        traceBox.addView(traceHeaderRow);
+
+        FrameLayout statusSlot = new FrameLayout(activity);
+        LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        statusSlot.setLayoutParams(slotLp);
+
+        View traceLiveDot = new View(activity);
+        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(8), dp(8), Gravity.CENTER);
+        traceLiveDot.setLayoutParams(dotLp);
+        GradientDrawable initialDotBg = new GradientDrawable();
+        initialDotBg.setShape(GradientDrawable.OVAL);
+        initialDotBg.setColor(readableAccent);
+        traceLiveDot.setBackground(initialDotBg);
+        statusSlot.addView(traceLiveDot);
+
+        TextView tvTraceStatusIcon = new TextView(activity);
+        tvTraceStatusIcon.setLayoutParams(new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        tvTraceStatusIcon.setGravity(Gravity.CENTER);
+        tvTraceStatusIcon.setIncludeFontPadding(false);
+        tvTraceStatusIcon.setTextSize(10.5f);
+        tvTraceStatusIcon.setTypeface(null, Typeface.BOLD);
+        tvTraceStatusIcon.setVisibility(View.GONE);
+        statusSlot.addView(tvTraceStatusIcon);
+        traceHeaderRow.addView(statusSlot);
 
         TextView tvTraceHeader = new TextView(activity);
-        tvTraceHeader.setText("◎ 检索与核对中… ▾");
-        tvTraceHeader.setTag("检索与核对");
-        tvTraceHeader.setTextSize(11.5f);
-        tvTraceHeader.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvTraceHeader.setTextColor(palette.primary);
+        tvTraceHeader.setText("思考中…");
+        tvTraceHeader.setTextSize(12f);
+        tvTraceHeader.setTypeface(null, Typeface.BOLD);
+        tvTraceHeader.setTextColor(readableAccent);
         tvTraceHeader.setSingleLine(true);
         tvTraceHeader.setEllipsize(TextUtils.TruncateAt.END);
-        traceBox.addView(tvTraceHeader);
+        tvTraceHeader.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        thLp.setMarginStart(dp(8));
+        thLp.setMarginEnd(dp(6));
+        tvTraceHeader.setLayoutParams(thLp);
+        traceHeaderRow.addView(tvTraceHeader);
+
+        TextView tvTraceCountBadge = new TextView(activity);
+        tvTraceCountBadge.setTextSize(10.5f);
+        tvTraceCountBadge.setTypeface(null, Typeface.BOLD);
+        tvTraceCountBadge.setIncludeFontPadding(false);
+        tvTraceCountBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        tvTraceCountBadge.setVisibility(View.GONE);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cbLp.setMarginEnd(dp(6));
+        tvTraceCountBadge.setLayoutParams(cbLp);
+        traceHeaderRow.addView(tvTraceCountBadge);
+
+        ImageView ivTraceChevron = new ImageView(activity);
+        ivTraceChevron.setLayoutParams(new LinearLayout.LayoutParams(dp(16), dp(16)));
+        ivTraceChevron.setImageResource(R.drawable.ic_chevron_down);
+        ivTraceChevron.setImageTintList(ColorStateList.valueOf(palette.textSecondary));
+        ivTraceChevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        traceHeaderRow.addView(ivTraceChevron);
+
+        LinearLayout traceContentContainer = new LinearLayout(activity);
+        traceContentContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tcLp.topMargin = dp(8);
+        traceContentContainer.setLayoutParams(tcLp);
+        traceContentContainer.setVisibility(View.GONE);
+
+        View traceDivider = new View(activity);
+        traceDivider.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        traceDivider.setBackgroundColor(hairlineStroke);
+        traceContentContainer.addView(traceDivider);
 
         LinearLayout traceStepsContainer = new LinearLayout(activity);
         traceStepsContainer.setOrientation(LinearLayout.VERTICAL);
@@ -2349,69 +2707,38 @@ public final class AgentAssistantController {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tsLp.topMargin = dp(4);
         traceStepsContainer.setLayoutParams(tsLp);
-        traceStepsContainer.setVisibility(View.GONE);
-        traceBox.addView(traceStepsContainer);
+        traceContentContainer.addView(traceStepsContainer);
 
-        traceBox.setOnClickListener(v -> {
-            UiMotionHelper.tick(v);
-            beginSmoothHeightTransition(traceBox);
-            boolean currentlyCollapsed = traceStepsContainer.getVisibility() != View.VISIBLE;
-            traceStepsContainer.setVisibility(currentlyCollapsed ? View.VISIBLE : View.GONE);
-            String baseLabel = tvTraceHeader.getTag() instanceof String
-                    ? (String) tvTraceHeader.getTag()
-                    : "检索与核对";
-            tvTraceHeader.setText(baseLabel + (currentlyCollapsed ? " ▴" : " ▾"));
-        });
+        LinearLayout traceThinkingContainer = new LinearLayout(activity);
+        traceThinkingContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tkLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tkLp.topMargin = dp(7);
+        traceThinkingContainer.setLayoutParams(tkLp);
+        traceThinkingContainer.setVisibility(View.GONE);
+
+        TextView tvThinkingLabel = new TextView(activity);
+        tvThinkingLabel.setText("深度思考");
+        tvThinkingLabel.setTextSize(10.5f);
+        tvThinkingLabel.setTypeface(null, Typeface.BOLD);
+        tvThinkingLabel.setTextColor(palette.textSecondary);
+        tvThinkingLabel.setIncludeFontPadding(false);
+        traceThinkingContainer.addView(tvThinkingLabel);
+
+        TextView tvTraceThinkingBody = new TextView(activity);
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.topMargin = dp(4);
+        tvTraceThinkingBody.setLayoutParams(tbLp);
+        tvTraceThinkingBody.setTextColor(palette.textSecondary);
+        tvTraceThinkingBody.setTextSize(12f);
+        tvTraceThinkingBody.setLineSpacing(dp(3), 1f);
+        tvTraceThinkingBody.setTextIsSelectable(true);
+        traceThinkingContainer.addView(tvTraceThinkingBody);
+        traceContentContainer.addView(traceThinkingContainer);
+
+        traceBox.addView(traceContentContainer);
         container.addView(traceBox);
-
-        // Smooth collapsible reasoning trace box (auto-folds to one crisp line when answer begins)
-        LinearLayout reasoningBox = new LinearLayout(activity);
-        reasoningBox.setOrientation(LinearLayout.VERTICAL);
-        reasoningBox.setPadding(dp(12), dp(8), dp(12), dp(8));
-        GradientDrawable rBg = new GradientDrawable();
-        rBg.setCornerRadius(dp(16));
-        rBg.setColor(palette.surfaceElevated);
-        rBg.setStroke(dp(1), palette.stroke);
-        reasoningBox.setBackground(rBg);
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rLp.topMargin = dp(8);
-        reasoningBox.setLayoutParams(rLp);
-        reasoningBox.setVisibility(View.GONE);
-        reasoningBox.setClickable(true);
-        reasoningBox.setFocusable(true);
-
-        TextView tvReasonHeader = new TextView(activity);
-        tvReasonHeader.setText("✦ 思考过程 · 点击收起 ▴");
-        tvReasonHeader.setTag("思考过程");
-        tvReasonHeader.setTextSize(11.5f);
-        tvReasonHeader.setTypeface(null, android.graphics.Typeface.BOLD);
-        tvReasonHeader.setTextColor(palette.primary);
-        reasoningBox.addView(tvReasonHeader);
-
-        TextView tvReasonBody = new TextView(activity);
-        LinearLayout.LayoutParams rbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rbLp.topMargin = dp(6);
-        tvReasonBody.setLayoutParams(rbLp);
-        tvReasonBody.setTextColor(palette.textSecondary);
-        tvReasonBody.setTextSize(12f);
-        tvReasonBody.setLineSpacing(dp(3), 1f);
-        reasoningBox.addView(tvReasonBody);
-
-        reasoningBox.setOnClickListener(v -> {
-            UiMotionHelper.tick(v);
-            beginSmoothHeightTransition(reasoningBox);
-            boolean currentlyCollapsed = tvReasonBody.getVisibility() != View.VISIBLE;
-            tvReasonBody.setVisibility(currentlyCollapsed ? View.VISIBLE : View.GONE);
-            String baseLabel = tvReasonHeader.getTag() instanceof String
-                    ? (String) tvReasonHeader.getTag()
-                    : "思考过程";
-            tvReasonHeader.setText(currentlyCollapsed
-                    ? ("✦ " + baseLabel + " · 点击收起 ▴")
-                    : ("✦ " + baseLabel + " · 点击展开 ▾"));
-        });
-        container.addView(reasoningBox);
 
         // Airy Markdown body directly on canvas
         TextView tvBody = new TextView(activity);
@@ -2515,19 +2842,30 @@ public final class AgentAssistantController {
 
         layoutFeed.addView(container);
         UiMotionHelper.springPopIn(container, 0L);
-        return new AssistantBubbleViews(
+        AssistantBubbleViews bubbleViews = new AssistantBubbleViews(
                 container,
                 tvBadge,
                 traceBox,
+                traceHeaderRow,
+                traceLiveDot,
+                tvTraceStatusIcon,
                 tvTraceHeader,
+                tvTraceCountBadge,
+                ivTraceChevron,
+                traceContentContainer,
                 traceStepsContainer,
-                reasoningBox,
-                tvReasonHeader,
-                tvReasonBody,
+                traceThinkingContainer,
+                tvTraceThinkingBody,
                 tvBody,
                 bodyBlocksContainer,
                 footerRow
         );
+        traceBox.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            bubbleViews.traceUserToggled = true;
+            setTraceExpanded(bubbleViews, !bubbleViews.traceExpanded, true);
+        });
+        return bubbleViews;
     }
 
     @NonNull
@@ -5071,6 +5409,7 @@ public final class AgentAssistantController {
         foldedTurnCount = target.foldedTurnCount;
         compressionCount = target.compressionCount;
         currentContext = stripInitialPromptFromSnapshot(target.contextSnapshot, target.contextSnapshot.spotConfirmed);
+        carriedContextPhotoUri = "";
         spotConfirmed = currentContext.spotConfirmed;
         anchorLocationKey = !currentContext.locationName.isEmpty()
                 ? currentContext.locationName

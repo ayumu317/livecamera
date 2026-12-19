@@ -63,11 +63,51 @@
             android:textSize="12.5sp"
             tools:text="桌面端正在持续处理此任务" />
 
-        <!-- 3-step visual progress bar: Queue -> Running -> Review & Release -->
+        <!-- Compact 4-stage visual progression strip: 已排队 -> 执行中 -> 待确认 -> 已完成 -->
+        <LinearLayout
+            android:id="@+id/layoutPaTaskStageStrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="7dp"
+            android:tag="keep_style">
+
+            <View
+                android:id="@+id/viewPaTaskStageDot"
+                android:layout_width="7dp"
+                android:layout_height="7dp" />
+
+            <TextView
+                android:id="@+id/tvPaTaskStagePill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:includeFontPadding="false"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                tools:text="执行中" />
+
+            <TextView
+                android:id="@+id/tvPaTaskStageProgression"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp"
+                tools:text="桌面助手正在处理" />
+        </LinearLayout>
+
+        <!-- 4-step visual progress bar: 已排队 -> 执行中 -> 待确认 -> 已完成 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
@@ -79,7 +119,7 @@
                 android:background="@color/brand_primary" />
 
             <View
-                android:layout_width="6dp"
+                android:layout_width="5dp"
                 android:layout_height="1dp" />
 
             <View
@@ -90,11 +130,22 @@
                 android:background="@color/card_stroke" />
 
             <View
-                android:layout_width="6dp"
+                android:layout_width="5dp"
                 android:layout_height="1dp" />
 
             <View
                 android:id="@+id/viewPaStep3"
+                android:layout_width="0dp"
+                android:layout_height="4dp"
+                android:layout_weight="1"
+                android:background="@color/card_stroke" />
+
+            <View
+                android:layout_width="5dp"
+                android:layout_height="1dp" />
+
+            <View
+                android:id="@+id/viewPaStep4"
                 android:layout_width="0dp"
                 android:layout_height="4dp"
                 android:layout_weight="1"
@@ -112,7 +163,8 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="已接单"
+                android:gravity="start"
+                android:text="已排队"
                 android:textColor="@color/text_secondary"
                 android:textSize="10.5sp"
                 tools:ignore="HardcodedText" />
@@ -123,7 +175,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:gravity="center"
-                android:text="桌面整理"
+                android:text="执行中"
                 android:textColor="@color/text_secondary"
                 android:textSize="10.5sp"
                 tools:ignore="HardcodedText" />
@@ -133,8 +185,19 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:gravity="center"
+                android:text="待确认"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp"
+                tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/tvPaStep4Label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:gravity="end"
-                android:text="验收交付"
+                android:text="已完成"
                 android:textColor="@color/text_secondary"
                 android:textSize="10.5sp"
                 tools:ignore="HardcodedText" />
@@ -194,15 +257,36 @@
                 android:padding="12dp"
                 android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/tvPaTaskQuestionLabel"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="电脑端正在等待你的回答"
-                    android:textColor="@color/brand_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    tools:ignore="HardcodedText" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvPaTaskQuestionLabel"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="电脑端正在等待你的回答"
+                        android:textColor="@color/brand_primary"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+
+                    <TextView
+                        android:id="@+id/tvPaTaskQuestionBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:includeFontPadding="false"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="3dp"
+                        android:text="待回答"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/tvPaTaskQuestionPrompt"

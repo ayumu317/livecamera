@@ -1,10 +1,16 @@
 package com.example.livecamera;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -16,6 +22,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -71,6 +78,7 @@ public class TravelPlanActivity extends AppCompatActivity {
 
     private TourAuthSession authSession;
     private TourInfoApiClient tourInfoApiClient;
+    private TravelDepartureHelper departureHelper;
 
     private View layoutTravelPlanHeader;
     private View scrollTravelPlanContent;
@@ -109,6 +117,13 @@ public class TravelPlanActivity extends AppCompatActivity {
     private LinearLayout layoutTimelineHeader;
     private TextView tvTimelineTitle;
     private TextView tvTimelineStopCount;
+    private LinearLayout layoutDepartureProgressBlock;
+    private TextView tvDepartureProgressLabel;
+    private TextView tvDepartureProgressPill;
+    private ProgressBar pbDepartureProgress;
+    private LinearLayout layoutDepartureRouteTools;
+    private MaterialButton btnSortByNearest;
+    private MaterialButton btnResetStopOrder;
     private LinearLayout layoutTravelTimeline;
     private LinearLayout layoutTravelTimelineEmpty;
     private ImageView ivTimelineEmptyPin;
@@ -124,6 +139,12 @@ public class TravelPlanActivity extends AppCompatActivity {
     private String lastThemeKey = "";
     @Nullable
     private TourTravelPlanOverviewResult currentOverview;
+    @NonNull
+    private List<TourTravelAttractionResult> currentServerStops = new ArrayList<>();
+    @NonNull
+    private List<TourTravelAttractionResult> currentDisplayedStops = new ArrayList<>();
+    @Nullable
+    private ObjectAnimator progressBarAnimator;
 
     private String currentPlaceName;
     private String currentPlaceAddress;
@@ -140,6 +161,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         setContentView(R.layout.activity_travel_plan);
         authSession = new TourAuthSession(this);
         tourInfoApiClient = TourManagementBackendConfig.newClient(this);
+        departureHelper = new TravelDepartureHelper(this);
         readCurrentPlaceExtras();
         bindViews();
         applyWindowInsets();
@@ -182,6 +204,10 @@ public class TravelPlanActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (progressBarAnimator != null) {
+            progressBarAnimator.cancel();
+            progressBarAnimator = null;
+        }
         if (tourInfoApiClient != null) {
             tourInfoApiClient.cancelAll();
         }
@@ -267,6 +293,13 @@ public class TravelPlanActivity extends AppCompatActivity {
         layoutTimelineHeader = findViewById(R.id.layoutTimelineHeader);
         tvTimelineTitle = findViewById(R.id.tvTimelineTitle);
         tvTimelineStopCount = findViewById(R.id.tvTimelineStopCount);
+        layoutDepartureProgressBlock = findViewById(R.id.layoutDepartureProgressBlock);
+        tvDepartureProgressLabel = findViewById(R.id.tvDepartureProgressLabel);
+        tvDepartureProgressPill = findViewById(R.id.tvDepartureProgressPill);
+        pbDepartureProgress = findViewById(R.id.pbDepartureProgress);
+        layoutDepartureRouteTools = findViewById(R.id.layoutDepartureRouteTools);
+        btnSortByNearest = findViewById(R.id.btnSortByNearest);
+        btnResetStopOrder = findViewById(R.id.btnResetStopOrder);
         layoutTravelTimeline = findViewById(R.id.layoutTravelTimeline);
         layoutTravelTimelineEmpty = findViewById(R.id.layoutTravelTimelineEmpty);
         ivTimelineEmptyPin = findViewById(R.id.ivTimelineEmptyPin);
@@ -279,6 +312,21 @@ public class TravelPlanActivity extends AppCompatActivity {
                     () -> request == managementRequestId && selectedPlanId == planId,
                     this::showToast, this::loadTravelPlans).inspect(planId, TravelPlanCommand.MANAGE);
         });
+        if (btnSortByNearest != null) {
+            UiMotionHelper.attachSpringPress(btnSortByNearest);
+            btnSortByNearest.setOnClickListener(view -> {
+                UiMotionHelper.confirm(view);
+                sortCurrentStopsByNearestDistance();
+            });
+        }
+        if (btnResetStopOrder != null) {
+            UiMotionHelper.attachSpringPress(btnResetStopOrder);
+            btnResetStopOrder.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                resetCurrentStopsOrder();
+            });
+        }
+
         btnTravelPlanAddPlace = findViewById(R.id.btnTravelPlanAddPlace);
         btnTravelPlanAddPlace.setOnClickListener(view -> {
             UiMotionHelper.tick(view);
@@ -301,33 +349,78 @@ public class TravelPlanActivity extends AppCompatActivity {
     }
 
     private void openAgentForCurrentPlan() {
+        AgentAssistantSheet.show(this, buildAgentContextSnapshot(null));
+    }
+
+    private void openAgentForStop(@NonNull TourTravelAttractionResult stop) {
+        AgentAssistantActivity.launch(this, buildAgentContextSnapshot(stop));
+    }
+
+    @NonNull
+    private TourAgentModels.AgentContextSnapshot buildAgentContextSnapshot(
+            @Nullable TourTravelAttractionResult focusedStop
+    ) {
         String planTitle = "";
         List<TourAgentModels.AgentStopItem> stops = new ArrayList<>();
-        if (currentOverview != null) {
-            if (currentOverview.getPlan() != null && currentOverview.getPlan().getPlanName() != null) {
-                planTitle = currentOverview.getPlan().getPlanName();
-            }
-            if (currentOverview.getAttractions() != null) {
-                for (TourTravelAttractionResult a : currentOverview.getAttractions()) {
-                    if (a == null || a.getAttractionName() == null || a.getAttractionName().trim().isEmpty()) {
-                        continue;
-                    }
-                    stops.add(new TourAgentModels.AgentStopItem(
-                            a.getAttractionName(),
-                            a.getAddress(),
-                            a.getDescription(),
-                            a.getLatitude(),
-                            a.getLongitude(),
-                            "",
-                            "",
-                            null,
-                            null,
-                            "existing"
-                    ));
+        if (currentOverview != null && currentOverview.getPlan() != null
+                && currentOverview.getPlan().getPlanName() != null) {
+            planTitle = currentOverview.getPlan().getPlanName();
+        }
+        List<TourTravelAttractionResult> sourceStops = !currentDisplayedStops.isEmpty()
+                ? currentDisplayedStops
+                : (currentOverview == null ? null : currentOverview.getAttractions());
+        if (sourceStops != null) {
+            for (TourTravelAttractionResult a : sourceStops) {
+                if (a == null || a.getAttractionName() == null || a.getAttractionName().trim().isEmpty()) {
+                    continue;
                 }
+                stops.add(new TourAgentModels.AgentStopItem(
+                        a.getAttractionName(),
+                        a.getAddress(),
+                        a.getDescription(),
+                        a.getLatitude(),
+                        a.getLongitude(),
+                        "",
+                        "",
+                        null,
+                        null,
+                        "existing"
+                ));
             }
         }
-        TourAgentModels.AgentContextSnapshot ctx = new TourAgentModels.AgentContextSnapshot(
+
+        if (focusedStop != null) {
+            String stopName = valueOrDefault(focusedStop.getAttractionName(), valueOrDefault(currentPlaceName, "当前站点"));
+            String stopAddress = !isBlank(focusedStop.getAddress())
+                    ? focusedStop.getAddress().trim()
+                    : currentPlaceAddress;
+            Double stopLat = TravelDepartureHelper.hasValidCoordinates(focusedStop)
+                    ? focusedStop.getLatitude()
+                    : (hasCurrentPlaceLatitude ? currentPlaceLatitude : null);
+            Double stopLng = TravelDepartureHelper.hasValidCoordinates(focusedStop)
+                    ? focusedStop.getLongitude()
+                    : (hasCurrentPlaceLongitude ? currentPlaceLongitude : null);
+            String prompt = isBlank(planTitle)
+                    ? String.format(Locale.CHINA, "我现在在「%s」，请介绍这里的巡礼机位、拍照角度建议和附近顺路打卡点", stopName)
+                    : String.format(Locale.CHINA, "我现在在「%s」（所属计划：%s），请介绍这里的巡礼机位、拍照角度建议和附近顺路打卡点", stopName, planTitle.trim());
+            return new TourAgentModels.AgentContextSnapshot(
+                    "travel_plan",
+                    "",
+                    0,
+                    stopName,
+                    stopAddress,
+                    stopLat,
+                    stopLng,
+                    selectedPlanId,
+                    planTitle,
+                    stops,
+                    null,
+                    prompt,
+                    "ask_scene"
+            );
+        }
+
+        return new TourAgentModels.AgentContextSnapshot(
                 "travel_plan",
                 "",
                 0,
@@ -342,7 +435,6 @@ public class TravelPlanActivity extends AppCompatActivity {
                 "帮我优化当前待出行计划的顺路顺序，并看看要不要补充周边机位",
                 "plan_route"
         );
-        AgentAssistantSheet.show(this, ctx);
     }
 
     private void applyThemeStyling() {
@@ -359,6 +451,18 @@ public class TravelPlanActivity extends AppCompatActivity {
         styleMetricPill(tvMetricHotels, palette);
         styleInsetContainer(layoutDetailSummaryBlock, palette);
         styleInsetContainer(layoutTravelTimelineEmpty, palette);
+        if (layoutDepartureProgressBlock != null) {
+            styleInsetContainer(layoutDepartureProgressBlock, palette);
+        }
+        if (tvDepartureProgressLabel != null) {
+            tvDepartureProgressLabel.setTextColor(palette.textPrimary);
+        }
+        if (btnSortByNearest != null) {
+            styleCreatePlanPillButton(btnSortByNearest, palette);
+        }
+        if (btnResetStopOrder != null) {
+            styleOutlinePillButton(btnResetStopOrder, palette);
+        }
 
         tvDetailSummaryLabel.setTextColor(palette.primary);
         ivDetailDestPin.setImageTintList(ColorStateList.valueOf(palette.primary));
@@ -649,9 +753,14 @@ public class TravelPlanActivity extends AppCompatActivity {
     }
 
     private void showDetailLoadingState() {
+        currentServerStops = new ArrayList<>();
+        currentDisplayedStops = new ArrayList<>();
         tvDetailPlanStatus.setVisibility(View.GONE);
         layoutDetailOverviewHeader.setVisibility(View.GONE);
         layoutTimelineHeader.setVisibility(View.GONE);
+        if (layoutDepartureProgressBlock != null) {
+            layoutDepartureProgressBlock.setVisibility(View.GONE);
+        }
         layoutTravelTimeline.setVisibility(View.GONE);
         layoutTravelTimelineEmpty.setVisibility(View.GONE);
         tvTravelPlanDetail.setVisibility(View.VISIBLE);
@@ -659,9 +768,14 @@ public class TravelPlanActivity extends AppCompatActivity {
     }
 
     private void showDetailFallbackText(@NonNull String message) {
+        currentServerStops = new ArrayList<>();
+        currentDisplayedStops = new ArrayList<>();
         tvDetailPlanStatus.setVisibility(View.GONE);
         layoutDetailOverviewHeader.setVisibility(View.GONE);
         layoutTimelineHeader.setVisibility(View.GONE);
+        if (layoutDepartureProgressBlock != null) {
+            layoutDepartureProgressBlock.setVisibility(View.GONE);
+        }
         layoutTravelTimeline.setVisibility(View.GONE);
         layoutTravelTimelineEmpty.setVisibility(View.GONE);
         tvTravelPlanDetail.setVisibility(View.VISIBLE);
@@ -702,7 +816,11 @@ public class TravelPlanActivity extends AppCompatActivity {
         ivDetailRouteIcon.setImageTintList(ColorStateList.valueOf(palette.textSecondary));
 
         List<TourTravelAttractionResult> attractions = filterNonNullAttractions(overview.getAttractions());
-        int attractionCount = attractions.size();
+        currentServerStops = new ArrayList<>(attractions);
+        currentDisplayedStops = departureHelper != null
+                ? departureHelper.applySavedOrder(selectedPlanId, currentServerStops)
+                : new ArrayList<>(currentServerStops);
+        int attractionCount = currentDisplayedStops.size();
         int routeCount = safeSize(overview.getRoutes());
         int hotelCount = safeSize(overview.getHotels());
 
@@ -723,7 +841,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             layoutDetailSummaryBlock.setVisibility(View.GONE);
         }
 
-        renderStopTimeline(attractions, palette);
+        renderStopTimeline(currentDisplayedStops, palette);
         UiMotionHelper.softFadeSlideIn(layoutDetailOverviewHeader, dp(8));
     }
 
@@ -736,6 +854,9 @@ public class TravelPlanActivity extends AppCompatActivity {
         tvTimelineStopCount.setTextColor(palette.textSecondary);
 
         if (attractions.isEmpty()) {
+            if (layoutDepartureProgressBlock != null) {
+                layoutDepartureProgressBlock.setVisibility(View.GONE);
+            }
             layoutTravelTimeline.setVisibility(View.GONE);
             layoutTravelTimelineEmpty.setVisibility(View.VISIBLE);
             styleInsetContainer(layoutTravelTimelineEmpty, palette);
@@ -746,6 +867,11 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         layoutTravelTimelineEmpty.setVisibility(View.GONE);
         layoutTravelTimeline.setVisibility(View.VISIBLE);
+        if (layoutDepartureProgressBlock != null) {
+            layoutDepartureProgressBlock.setVisibility(View.VISIBLE);
+            styleInsetContainer(layoutDepartureProgressBlock, palette);
+            updateDepartureProgressSection(attractions, palette, false);
+        }
 
         LayoutInflater inflater = LayoutInflater.from(this);
         int railColor = withAlpha(palette.primary, palette.isDark ? 96 : 68);
@@ -753,7 +879,10 @@ public class TravelPlanActivity extends AppCompatActivity {
         int count = attractions.size();
 
         for (int i = 0; i < count; i++) {
-            TourTravelAttractionResult attraction = attractions.get(i);
+            final int stopIndex = i;
+            final TourTravelAttractionResult attraction = attractions.get(i);
+            final boolean isChecked = departureHelper != null
+                    && departureHelper.isStopChecked(selectedPlanId, attraction);
             View nodeView = inflater.inflate(R.layout.item_travel_stop_node, layoutTravelTimeline, false);
 
             View topLine = nodeView.findViewById(R.id.viewStopLineTop);
@@ -766,22 +895,21 @@ public class TravelPlanActivity extends AppCompatActivity {
             ImageView ivStopPin = nodeView.findViewById(R.id.ivStopPin);
             TextView tvStopAddress = nodeView.findViewById(R.id.tvStopAddress);
             TextView tvStopDescription = nodeView.findViewById(R.id.tvStopDescription);
+            TextView tvStopCheckInPill = nodeView.findViewById(R.id.tvStopCheckInPill);
+            LinearLayout layoutStopReorderGroup = nodeView.findViewById(R.id.layoutStopReorderGroup);
+            TextView btnStopMoveUp = nodeView.findViewById(R.id.btnStopMoveUp);
+            TextView btnStopMoveDown = nodeView.findViewById(R.id.btnStopMoveDown);
+            View viewStopActionDivider = nodeView.findViewById(R.id.viewStopActionDivider);
+            TextView btnStopActionNavigate = nodeView.findViewById(R.id.btnStopActionNavigate);
+            TextView btnStopActionRecognize = nodeView.findViewById(R.id.btnStopActionRecognize);
+            TextView btnStopActionAskAgent = nodeView.findViewById(R.id.btnStopActionAskAgent);
 
             topLine.setBackgroundColor(railColor);
             bottomLine.setBackgroundColor(railColor);
             topLine.setVisibility(i == 0 ? View.INVISIBLE : View.VISIBLE);
             bottomLine.setVisibility(i == count - 1 ? View.INVISIBLE : View.VISIBLE);
 
-            tvStopNumber.setText(String.format(Locale.US, "%02d", i + 1));
-            GradientDrawable circleBg = new GradientDrawable();
-            circleBg.setShape(GradientDrawable.OVAL);
-            circleBg.setColor(palette.primaryButtonBg);
-            circleBg.setStroke(dp(2), palette.softPrimaryBg);
-            tvStopNumber.setBackground(circleBg);
-            tvStopNumber.setTextColor(palette.primaryButtonFg);
-
             cardStop.setCardBackgroundColor(palette.surfaceElevated);
-            cardStop.setStrokeColor(insetStrokeColor);
             cardStop.setStrokeWidth(Math.max(1, dp(1)));
             cardStop.setCardElevation(0f);
             if (i == count - 1 && cardStop.getLayoutParams() instanceof LinearLayout.LayoutParams) {
@@ -790,10 +918,20 @@ public class TravelPlanActivity extends AppCompatActivity {
                 cardStop.setLayoutParams(lp);
             }
 
+            applyStopCheckedVisuals(
+                    tvStopNumber,
+                    cardStop,
+                    tvStopCheckInPill,
+                    stopIndex,
+                    isChecked,
+                    insetStrokeColor,
+                    palette
+            );
+
             tvStopName.setText(valueOrDefault(attraction.getAttractionName(), "未命名地点"));
             tvStopName.setTextColor(palette.textPrimary);
 
-            boolean hasCoordinates = attraction.getLatitude() != null && attraction.getLongitude() != null;
+            boolean hasCoordinates = TravelDepartureHelper.hasValidCoordinates(attraction);
             tvStopBadge.setText(hasCoordinates ? "含坐标" : "待前往");
             styleStopBadge(tvStopBadge, hasCoordinates, palette);
 
@@ -814,8 +952,428 @@ public class TravelPlanActivity extends AppCompatActivity {
                 tvStopDescription.setVisibility(View.GONE);
             }
 
+            if (tvStopCheckInPill != null) {
+                UiMotionHelper.attachSpringPress(tvStopCheckInPill);
+                tvStopCheckInPill.setOnClickListener(view -> {
+                    if (departureHelper == null || selectedPlanId <= 0) {
+                        return;
+                    }
+                    boolean nowChecked = departureHelper.toggleStopChecked(selectedPlanId, attraction);
+                    AppThemeStyler.Palette activePalette = AppThemeStyler.resolvePalette(this);
+                    int activeInsetStroke = withAlpha(activePalette.stroke, activePalette.isDark ? 185 : 210);
+                    applyStopCheckedVisuals(
+                            tvStopNumber,
+                            cardStop,
+                            tvStopCheckInPill,
+                            stopIndex,
+                            nowChecked,
+                            activeInsetStroke,
+                            activePalette
+                    );
+                    if (nowChecked) {
+                        UiMotionHelper.confirm(tvStopCheckInPill);
+                        UiMotionHelper.pulseMorph(tvStopCheckInPill);
+                        UiMotionHelper.pulseMorph(tvStopNumber);
+                    } else {
+                        UiMotionHelper.tick(tvStopCheckInPill);
+                        UiMotionHelper.pulseMorph(tvStopCheckInPill);
+                    }
+                    TravelDepartureHelper.ProgressSummary summary =
+                            updateDepartureProgressSection(currentDisplayedStops, activePalette, true);
+                    if (nowChecked && summary != null && summary.isAllCompleted) {
+                        UiMotionHelper.pulseMorph(tvDepartureProgressPill);
+                        showToast("本路线全部站点已完成打卡");
+                    }
+                });
+            }
+
+            if (layoutStopReorderGroup != null) {
+                if (count > 1) {
+                    layoutStopReorderGroup.setVisibility(View.VISIBLE);
+                    boolean canMoveUp = stopIndex > 0;
+                    boolean canMoveDown = stopIndex < count - 1;
+                    if (btnStopMoveUp != null) {
+                        styleReorderControlPill(btnStopMoveUp, canMoveUp, palette);
+                        btnStopMoveUp.setEnabled(canMoveUp);
+                        if (canMoveUp) {
+                            UiMotionHelper.attachSpringPress(btnStopMoveUp);
+                            btnStopMoveUp.setOnClickListener(view -> {
+                                UiMotionHelper.tick(view);
+                                moveDisplayedStop(stopIndex, -1);
+                            });
+                        } else {
+                            btnStopMoveUp.setOnClickListener(null);
+                        }
+                    }
+                    if (btnStopMoveDown != null) {
+                        styleReorderControlPill(btnStopMoveDown, canMoveDown, palette);
+                        btnStopMoveDown.setEnabled(canMoveDown);
+                        if (canMoveDown) {
+                            UiMotionHelper.attachSpringPress(btnStopMoveDown);
+                            btnStopMoveDown.setOnClickListener(view -> {
+                                UiMotionHelper.tick(view);
+                                moveDisplayedStop(stopIndex, 1);
+                            });
+                        } else {
+                            btnStopMoveDown.setOnClickListener(null);
+                        }
+                    }
+                } else {
+                    layoutStopReorderGroup.setVisibility(View.GONE);
+                }
+            }
+
+            if (viewStopActionDivider != null) {
+                viewStopActionDivider.setBackgroundColor(withAlpha(palette.stroke, palette.isDark ? 115 : 145));
+            }
+
+            if (btnStopActionNavigate != null) {
+                styleStopQuickActionPill(btnStopActionNavigate, true, palette);
+                UiMotionHelper.attachSpringPress(btnStopActionNavigate);
+                btnStopActionNavigate.setOnClickListener(view -> {
+                    UiMotionHelper.tick(view);
+                    openStopMapNavigation(attraction);
+                });
+            }
+            if (btnStopActionRecognize != null) {
+                styleStopQuickActionPill(btnStopActionRecognize, false, palette);
+                UiMotionHelper.attachSpringPress(btnStopActionRecognize);
+                btnStopActionRecognize.setOnClickListener(view -> {
+                    UiMotionHelper.tick(view);
+                    openOnSiteRecognition();
+                });
+            }
+            if (btnStopActionAskAgent != null) {
+                styleStopQuickActionPill(btnStopActionAskAgent, false, palette);
+                UiMotionHelper.attachSpringPress(btnStopActionAskAgent);
+                btnStopActionAskAgent.setOnClickListener(view -> {
+                    UiMotionHelper.tick(view);
+                    openAgentForStop(attraction);
+                });
+            }
+
             layoutTravelTimeline.addView(nodeView);
         }
+    }
+
+    @Nullable
+    private TravelDepartureHelper.ProgressSummary updateDepartureProgressSection(
+            @NonNull List<TourTravelAttractionResult> stops,
+            @NonNull AppThemeStyler.Palette palette,
+            boolean animateProgress
+    ) {
+        if (departureHelper == null || layoutDepartureProgressBlock == null) {
+            return null;
+        }
+        TravelDepartureHelper.ProgressSummary summary =
+                departureHelper.calculateProgress(selectedPlanId, stops);
+
+        if (tvDepartureProgressLabel != null) {
+            tvDepartureProgressLabel.setText(summary.isAllCompleted ? "出发打卡进度 · 已全部完成" : "出发打卡进度");
+            tvDepartureProgressLabel.setTextColor(palette.textPrimary);
+        }
+
+        if (tvDepartureProgressPill != null) {
+            String pillText = summary.isAllCompleted
+                    ? String.format(Locale.CHINA, "✓ 已打卡 %d / %d 站", summary.completedCount, summary.totalCount)
+                    : String.format(Locale.CHINA, "已打卡 %d / %d 站", summary.completedCount, summary.totalCount);
+            tvDepartureProgressPill.setText(pillText);
+            styleDepartureProgressPill(tvDepartureProgressPill, summary.completedCount > 0, palette);
+        }
+
+        if (pbDepartureProgress != null) {
+            applyDepartureProgressBarDrawable(pbDepartureProgress, summary.completedCount > 0, palette);
+            if (animateProgress && ValueAnimator.areAnimatorsEnabled()) {
+                if (progressBarAnimator != null) {
+                    progressBarAnimator.cancel();
+                }
+                int fromProgress = pbDepartureProgress.getProgress();
+                progressBarAnimator = ObjectAnimator.ofInt(
+                        pbDepartureProgress,
+                        "progress",
+                        fromProgress,
+                        summary.progressPercent
+                );
+                progressBarAnimator.setDuration(220L);
+                progressBarAnimator.setInterpolator(new DecelerateInterpolator());
+                progressBarAnimator.start();
+            } else {
+                pbDepartureProgress.setProgress(summary.progressPercent);
+            }
+        }
+
+        boolean canSortByNearest = TravelDepartureHelper.countStopsWithCoordinates(stops) >= 2;
+        boolean hasCustomOrder = departureHelper.hasCustomOrder(selectedPlanId);
+
+        if (btnSortByNearest != null) {
+            btnSortByNearest.setVisibility(canSortByNearest ? View.VISIBLE : View.GONE);
+            if (canSortByNearest) {
+                styleCreatePlanPillButton(btnSortByNearest, palette);
+            }
+        }
+        if (btnResetStopOrder != null) {
+            btnResetStopOrder.setVisibility(hasCustomOrder ? View.VISIBLE : View.GONE);
+            if (hasCustomOrder) {
+                styleOutlinePillButton(btnResetStopOrder, palette);
+                if (btnResetStopOrder.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) btnResetStopOrder.getLayoutParams();
+                    lp.setMarginStart(canSortByNearest ? dp(8) : 0);
+                    btnResetStopOrder.setLayoutParams(lp);
+                }
+            }
+        }
+        if (layoutDepartureRouteTools != null) {
+            layoutDepartureRouteTools.setVisibility((canSortByNearest || hasCustomOrder) ? View.VISIBLE : View.GONE);
+        }
+        return summary;
+    }
+
+    private void moveDisplayedStop(int index, int delta) {
+        if (departureHelper == null || selectedPlanId <= 0 || currentDisplayedStops.size() <= 1) {
+            return;
+        }
+        List<TourTravelAttractionResult> updated = delta < 0
+                ? departureHelper.moveStopUp(selectedPlanId, currentDisplayedStops, index)
+                : departureHelper.moveStopDown(selectedPlanId, currentDisplayedStops, index);
+        currentDisplayedStops = updated;
+        renderStopTimeline(currentDisplayedStops, AppThemeStyler.resolvePalette(this));
+    }
+
+    private void sortCurrentStopsByNearestDistance() {
+        if (departureHelper == null || selectedPlanId <= 0
+                || TravelDepartureHelper.countStopsWithCoordinates(currentDisplayedStops) < 2) {
+            return;
+        }
+        currentDisplayedStops = departureHelper.sortAndSaveNearestOrder(selectedPlanId, currentDisplayedStops);
+        renderStopTimeline(currentDisplayedStops, AppThemeStyler.resolvePalette(this));
+        showToast("已按站点距离顺路排序");
+    }
+
+    private void resetCurrentStopsOrder() {
+        if (departureHelper == null || selectedPlanId <= 0) {
+            return;
+        }
+        departureHelper.resetStopOrder(selectedPlanId);
+        currentDisplayedStops = new ArrayList<>(currentServerStops);
+        renderStopTimeline(currentDisplayedStops, AppThemeStyler.resolvePalette(this));
+        showToast("已恢复原始站点顺序");
+    }
+
+    private void openStopMapNavigation(@NonNull TourTravelAttractionResult stop) {
+        String stopName = trimOrEmpty(stop.getAttractionName());
+        String stopAddress = trimOrEmpty(stop.getAddress());
+        boolean hasCoords = TravelDepartureHelper.hasValidCoordinates(stop);
+        String label = !stopName.isEmpty() ? stopName : (!stopAddress.isEmpty() ? stopAddress : "目的地");
+        String queryText = (stopName + (stopAddress.isEmpty() ? "" : " " + stopAddress)).trim();
+        if (!hasCoords && queryText.isEmpty() && currentOverview != null && currentOverview.getPlan() != null) {
+            queryText = trimOrEmpty(currentOverview.getPlan().getDestinationName());
+        }
+        if (!hasCoords && queryText.isEmpty()) {
+            showToast("该站点暂无可导航的位置信息");
+            return;
+        }
+
+        String geoUri = hasCoords
+                ? String.format(
+                Locale.US,
+                "geo:%.6f,%.6f?q=%.6f,%.6f(%s)",
+                stop.getLatitude(),
+                stop.getLongitude(),
+                stop.getLatitude(),
+                stop.getLongitude(),
+                Uri.encode(label)
+        )
+                : "geo:0,0?q=" + Uri.encode(queryText);
+
+        try {
+            Intent mapIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(geoUri));
+            startActivity(mapIntent);
+        } catch (Exception primaryError) {
+            try {
+                String webFallback = hasCoords
+                        ? String.format(
+                        Locale.US,
+                        "https://www.google.com/maps/search/?api=1&query=%.6f,%.6f",
+                        stop.getLatitude(),
+                        stop.getLongitude()
+                )
+                        : "https://www.google.com/maps/search/?api=1&query=" + Uri.encode(queryText);
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(webFallback)));
+            } catch (Exception fallbackError) {
+                showToast("未找到可用的地图导航应用");
+            }
+        }
+    }
+
+    private void openOnSiteRecognition() {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+    }
+
+    private void applyStopCheckedVisuals(
+            @NonNull TextView tvStopNumber,
+            @NonNull MaterialCardView cardStop,
+            @Nullable TextView tvStopCheckInPill,
+            int stopIndex,
+            boolean isChecked,
+            int defaultInsetStrokeColor,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        GradientDrawable circleBg = new GradientDrawable();
+        circleBg.setShape(GradientDrawable.OVAL);
+        if (isChecked) {
+            tvStopNumber.setText("✓");
+            circleBg.setColor(emeraldSolidColor(palette));
+            circleBg.setStroke(dp(2), emeraldSoftBgColor(palette));
+            tvStopNumber.setTextColor(emeraldSolidFgColor(palette));
+            cardStop.setStrokeColor(emeraldStrokeColor(palette));
+        } else {
+            tvStopNumber.setText(String.format(Locale.US, "%02d", stopIndex + 1));
+            circleBg.setColor(palette.primaryButtonBg);
+            circleBg.setStroke(dp(2), palette.softPrimaryBg);
+            tvStopNumber.setTextColor(palette.primaryButtonFg);
+            cardStop.setStrokeColor(defaultInsetStrokeColor);
+        }
+        tvStopNumber.setBackground(circleBg);
+
+        if (tvStopCheckInPill != null) {
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setShape(GradientDrawable.RECTANGLE);
+            pillBg.setCornerRadius(dp(999));
+            if (isChecked) {
+                tvStopCheckInPill.setText("✓ 已打卡");
+                pillBg.setColor(emeraldSoftBgColor(palette));
+                pillBg.setStroke(Math.max(1, dp(1)), emeraldStrokeColor(palette));
+                tvStopCheckInPill.setTextColor(emeraldTextColor(palette));
+            } else {
+                tvStopCheckInPill.setText("打卡");
+                pillBg.setColor(palette.softPrimaryBg);
+                pillBg.setStroke(Math.max(1, dp(1)), withAlpha(palette.primary, palette.isDark ? 96 : 64));
+                tvStopCheckInPill.setTextColor(softAccentTextColor(palette));
+            }
+            tvStopCheckInPill.setBackground(pillBg);
+        }
+    }
+
+    private void styleDepartureProgressPill(
+            @NonNull TextView pill,
+            boolean hasProgress,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        if (hasProgress) {
+            bg.setColor(emeraldSoftBgColor(palette));
+            bg.setStroke(Math.max(1, dp(1)), emeraldStrokeColor(palette));
+            pill.setTextColor(emeraldTextColor(palette));
+        } else {
+            bg.setColor(palette.softPrimaryBg);
+            bg.setStroke(Math.max(1, dp(1)), withAlpha(palette.primary, palette.isDark ? 96 : 64));
+            pill.setTextColor(softAccentTextColor(palette));
+        }
+        pill.setBackground(bg);
+    }
+
+    private void applyDepartureProgressBarDrawable(
+            @NonNull ProgressBar progressBar,
+            boolean hasProgress,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        int radius = dp(999);
+        GradientDrawable track = new GradientDrawable();
+        track.setShape(GradientDrawable.RECTANGLE);
+        track.setCornerRadius(radius);
+        track.setColor(palette.isDark ? withAlpha(palette.stroke, 150) : palette.disabledBg);
+
+        GradientDrawable fill = new GradientDrawable();
+        fill.setShape(GradientDrawable.RECTANGLE);
+        fill.setCornerRadius(radius);
+        fill.setColor(hasProgress ? emeraldSolidColor(palette) : palette.primary);
+
+        ClipDrawable progressClip = new ClipDrawable(fill, Gravity.START, ClipDrawable.HORIZONTAL);
+        LayerDrawable layerDrawable = new LayerDrawable(new Drawable[] {track, progressClip});
+        layerDrawable.setId(0, android.R.id.background);
+        layerDrawable.setId(1, android.R.id.progress);
+        int currentProgress = progressBar.getProgress();
+        progressBar.setProgressDrawable(layerDrawable);
+        progressBar.setProgress(0);
+        progressBar.setProgress(currentProgress);
+    }
+
+    private void styleOutlinePillButton(
+            @NonNull MaterialButton button,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        button.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
+        button.setTextColor(palette.textSecondary);
+        button.setIconTint(ColorStateList.valueOf(palette.textSecondary));
+        button.setStrokeWidth(Math.max(1, dp(1)));
+        button.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        button.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+    }
+
+    private void styleReorderControlPill(
+            @NonNull TextView button,
+            boolean enabled,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        if (enabled) {
+            bg.setColor(palette.surface);
+            bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+            button.setTextColor(palette.textPrimary);
+            button.setAlpha(1f);
+        } else {
+            bg.setColor(palette.disabledBg);
+            bg.setStroke(Math.max(1, dp(1)), withAlpha(palette.stroke, 110));
+            button.setTextColor(palette.disabledText);
+            button.setAlpha(0.6f);
+        }
+        button.setBackground(bg);
+    }
+
+    private void styleStopQuickActionPill(
+            @NonNull TextView button,
+            boolean emphasizedSecondary,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(12));
+        if (emphasizedSecondary) {
+            bg.setColor(palette.softPrimaryBg);
+            bg.setStroke(Math.max(1, dp(1)), withAlpha(palette.primary, palette.isDark ? 96 : 64));
+            button.setTextColor(softAccentTextColor(palette));
+        } else {
+            bg.setColor(palette.surface);
+            bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+            button.setTextColor(palette.textPrimary);
+        }
+        button.setBackground(bg);
+    }
+
+    private int emeraldTextColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#4ADE80") : Color.parseColor("#0F7B58");
+    }
+
+    private int emeraldSoftBgColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#143A30") : Color.parseColor("#E3F9F3");
+    }
+
+    private int emeraldStrokeColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#256B56") : Color.parseColor("#86EFAC");
+    }
+
+    private int emeraldSolidColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#34D399") : Color.parseColor("#0F7B58");
+    }
+
+    private int emeraldSolidFgColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#0B1024") : Color.WHITE;
     }
 
     private void addCurrentPlaceToSelectedPlan() {
@@ -872,8 +1430,13 @@ public class TravelPlanActivity extends AppCompatActivity {
     private void showEmptyState(@NonNull EmptyMode mode) {
         selectedPlanId = 0;
         currentOverview = null;
+        currentServerStops = new ArrayList<>();
+        currentDisplayedStops = new ArrayList<>();
         layoutTravelPlanList.removeAllViews();
         layoutTravelTimeline.removeAllViews();
+        if (layoutDepartureProgressBlock != null) {
+            layoutDepartureProgressBlock.setVisibility(View.GONE);
+        }
 
         pbTravelSync.setVisibility(View.GONE);
         cardTravelPlanStatus.setVisibility(View.GONE);

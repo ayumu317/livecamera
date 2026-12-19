@@ -255,6 +255,9 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> galleryLauncher;
     private ActivityResultLauncher<Uri> cameraLauncher;
     private ActivityResultLauncher<String[]> locationPermissionLauncher;
+    private ActivityResultLauncher<Intent> ghostCameraLauncher;
+    @Nullable
+    private java.util.function.Consumer<Uri> activeComparePhotoReloader;
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService pointMatchExecutor = Executors.newSingleThreadExecutor();
     private Future<?> pointMatchTask;
@@ -958,6 +961,11 @@ public class MainActivity extends AppCompatActivity {
         locationPermissionLauncher = registerForActivityResult(
                 new ActivityResultContracts.RequestMultiplePermissions(),
                 this::handleLocationPermissionResult
+        );
+
+        ghostCameraLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                this::handleGhostCameraResult
         );
     }
 
@@ -6849,6 +6857,28 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void handleGhostCameraResult(androidx.activity.result.ActivityResult result) {
+        if (result == null || result.getResultCode() != RESULT_OK || result.getData() == null) {
+            return;
+        }
+        String uriString = result.getData().getStringExtra(GhostOverlayCameraActivity.EXTRA_CAPTURED_URI);
+        if (isBlank(uriString)) {
+            return;
+        }
+        Uri capturedUri = Uri.parse(uriString);
+        pendingCameraImageUri = null;
+        pendingCameraFile = null;
+        selectedImageUri = capturedUri;
+        logUriInfo("Ghost overlay camera image captured", capturedUri);
+        renderSelectedImage(capturedUri);
+        if (activeComparePhotoReloader != null) {
+            activeComparePhotoReloader.accept(capturedUri);
+        } else if (currentSceneReference != null) {
+            openFullscreenSceneCompare();
+        }
+        showToast("已载入叠图实拍照片，可直接对照或导出");
+    }
+
     private void openFullscreenSceneCompare() {
         SceneReference scene = currentSceneReference;
         Uri photo = selectedImageUri;
@@ -6871,6 +6901,9 @@ public class MainActivity extends AppCompatActivity {
         MaterialButton btnClose = content.findViewById(R.id.btnCompareClose);
         MaterialButton btnCurtain = content.findViewById(R.id.btnCompareCurtain);
         MaterialButton btnOverlay = content.findViewById(R.id.btnCompareOverlay);
+        MaterialButton btnExport = content.findViewById(R.id.btnCompareExport);
+        MaterialButton btnGhostCamera = content.findViewById(R.id.btnCompareGhostCamera);
+        MaterialButton btnResetAlign = content.findViewById(R.id.btnCompareResetAlign);
         TextView tvSliderLabel = content.findViewById(R.id.tvCompareSliderLabel);
         TextView tvPercent = content.findViewById(R.id.tvComparePercent);
         TextView status = content.findViewById(R.id.tvCompareStatus);
@@ -6882,18 +6915,33 @@ public class MainActivity extends AppCompatActivity {
                 tvAnimeTitle != null ? tvAnimeTitle.getText().toString() : null,
                 "圣地同框对照台"
         );
+        String subtitleText = chooseFirstNonBlank(sceneDetails(scene), getString(sceneReferenceLabel(scene)));
         tvTitle.setText("✦ " + titleText);
-        tvSub.setText(chooseFirstNonBlank(sceneDetails(scene), getString(sceneReferenceLabel(scene))));
+        tvSub.setText(subtitleText);
         compareView.setReferenceLabel(getString(sceneReferenceLabel(scene)));
         bindSceneSource(content.findViewById(R.id.tvCompareSource), scene);
 
-        int primary = getThemePrimaryColor();
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        seekBar.setProgressTintList(ColorStateList.valueOf(palette.primary));
+        if (btnExport != null) {
+            AppThemeStyler.stylePrimaryFilledButton(btnExport, palette);
+        }
+        if (btnGhostCamera != null) {
+            btnGhostCamera.setStrokeColor(ColorStateList.valueOf(
+                    androidx.core.graphics.ColorUtils.setAlphaComponent(palette.primary, 140)));
+        }
+        if (btnResetAlign != null) {
+            btnResetAlign.setStrokeColor(ColorStateList.valueOf(
+                    androidx.core.graphics.ColorUtils.setAlphaComponent(palette.secondaryAccent, 180)));
+            btnResetAlign.setVisibility(View.GONE);
+        }
+
         Runnable syncModeButtons = () -> {
             boolean isCurtain = compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN;
-            btnCurtain.setBackgroundTintList(ColorStateList.valueOf(isCurtain ? primary : Color.parseColor("#26FFFFFF")));
-            btnCurtain.setTextColor(isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
-            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? primary : Color.parseColor("#26FFFFFF")));
-            btnOverlay.setTextColor(!isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
+            btnCurtain.setBackgroundTintList(ColorStateList.valueOf(isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
+            btnCurtain.setTextColor(isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
+            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
+            btnOverlay.setTextColor(!isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
             tvSliderLabel.setText(isCurtain ? "拉帘位置" : "参考图透明度");
             int pct = Math.round(compareView.getActiveProgress() * 100f);
             seekBar.setProgress(pct);
@@ -6916,6 +6964,18 @@ public class MainActivity extends AppCompatActivity {
             seekBar.setProgress(pct);
             tvPercent.setText(pct + "%");
         });
+        compareView.setOnAlignmentChangedListener((hasCustom, scale, ox, oy) -> {
+            if (btnResetAlign != null) {
+                btnResetAlign.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
+            }
+        });
+        if (btnResetAlign != null) {
+            btnResetAlign.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                compareView.resetAlignment();
+            });
+            UiMotionHelper.attachSpringPress(btnResetAlign);
+        }
         seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
@@ -6936,17 +6996,33 @@ public class MainActivity extends AppCompatActivity {
         UiMotionHelper.attachSpringPress(btnClose);
         UiMotionHelper.attachSpringPress(btnCurtain);
         UiMotionHelper.attachSpringPress(btnOverlay);
+        if (btnExport != null) {
+            UiMotionHelper.attachSpringPress(btnExport);
+        }
+        if (btnGhostCamera != null) {
+            UiMotionHelper.attachSpringPress(btnGhostCamera);
+        }
         dialog.show();
 
         Bitmap[] frames = new Bitmap[2];
+        Uri[] activePhotoHolder = {photo};
         boolean[] finished = {false, photo == null};
         boolean[] introDemoPlayed = {false};
+        @SuppressWarnings("unchecked")
+        CustomTarget<Bitmap>[] photoTargetHolder = new CustomTarget[1];
+
         Runnable refreshFrames = () -> {
             compareView.setBitmaps(frames[0], frames[1]);
             boolean ready = frames[0] != null && frames[1] != null;
             btnCurtain.setEnabled(ready);
             btnOverlay.setEnabled(ready);
             seekBar.setEnabled(ready);
+            if (btnExport != null) {
+                btnExport.setEnabled(ready);
+            }
+            if (btnGhostCamera != null) {
+                btnGhostCamera.setEnabled(frames[0] != null);
+            }
             status.setVisibility(ready ? View.GONE : View.VISIBLE);
             if (ready && !introDemoPlayed[0]) {
                 introDemoPlayed[0] = true;
@@ -6955,30 +7031,342 @@ public class MainActivity extends AppCompatActivity {
             if (!ready) {
                 if (!finished[0] || !finished[1]) {
                     status.setText(R.string.scene_compare_loading);
-                } else if (photo == null && frames[0] != null) {
+                } else if (activePhotoHolder[0] == null && frames[0] != null) {
                     status.setText(R.string.scene_compare_photo_missing);
                 } else {
                     status.setText(R.string.scene_compare_failed);
                 }
             }
         };
+
+        if (btnExport != null) {
+            btnExport.setOnClickListener(v -> {
+                if (frames[0] == null || frames[1] == null) {
+                    return;
+                }
+                UiMotionHelper.tick(v);
+                showSceneCompareExportSheet(
+                        frames[0],
+                        frames[1],
+                        compareView,
+                        titleText,
+                        subtitleText,
+                        scene.source
+                );
+            });
+        }
+
+        if (btnGhostCamera != null) {
+            btnGhostCamera.setOnClickListener(v -> {
+                if (frames[0] == null) {
+                    showToast("参考分镜尚未加载完成");
+                    return;
+                }
+                UiMotionHelper.tick(v);
+                launchGhostOverlayCamera(frames[0], scene.imageUrl, titleText, subtitleText);
+            });
+        }
+
         refreshFrames.run();
         CustomTarget<Bitmap> sceneTarget = loadCompareImage(scene.imageUrl, bitmap -> {
             frames[0] = bitmap;
             finished[0] = true;
             refreshFrames.run();
         });
-        CustomTarget<Bitmap> photoTarget = photo == null ? null : loadCompareImage(photo, bitmap -> {
-            frames[1] = bitmap;
-            finished[1] = true;
+        if (photo != null) {
+            photoTargetHolder[0] = loadCompareImage(photo, bitmap -> {
+                frames[1] = bitmap;
+                finished[1] = true;
+                refreshFrames.run();
+            });
+        }
+
+        activeComparePhotoReloader = newPhotoUri -> {
+            if (!dialog.isShowing() || newPhotoUri == null) {
+                return;
+            }
+            if (photoTargetHolder[0] != null) {
+                Glide.with(getApplicationContext()).clear(photoTargetHolder[0]);
+                photoTargetHolder[0] = null;
+            }
+            activePhotoHolder[0] = newPhotoUri;
+            frames[1] = null;
+            finished[1] = false;
+            compareView.resetAlignment();
             refreshFrames.run();
-        });
+            photoTargetHolder[0] = loadCompareImage(newPhotoUri, bitmap -> {
+                frames[1] = bitmap;
+                finished[1] = true;
+                refreshFrames.run();
+            });
+        };
+
         dialog.setOnDismissListener(closed -> {
+            activeComparePhotoReloader = null;
             Glide.with(getApplicationContext()).clear(sceneTarget);
-            if (photoTarget != null) {
-                Glide.with(getApplicationContext()).clear(photoTarget);
+            if (photoTargetHolder[0] != null) {
+                Glide.with(getApplicationContext()).clear(photoTargetHolder[0]);
+                photoTargetHolder[0] = null;
             }
         });
+    }
+
+    private void launchGhostOverlayCamera(
+            @NonNull Bitmap referenceBitmap,
+            @Nullable String referenceUrl,
+            @NonNull String spotTitle,
+            @NonNull String spotSubtitle
+    ) {
+        if (ghostCameraLauncher == null) {
+            showToast("当前相机入口尚未就绪");
+            return;
+        }
+        final Bitmap refCopy = referenceBitmap.isRecycled()
+                ? null
+                : referenceBitmap.copy(Bitmap.Config.ARGB_8888, false);
+        backgroundExecutor.execute(() -> {
+            String cachedPath = null;
+            if (refCopy != null) {
+                try {
+                    File imgDir = new File(getCacheDir(), CACHE_CAPTURE_DIR_NAME);
+                    if (imgDir.exists() || imgDir.mkdirs()) {
+                        File refFile = new File(imgDir, "ghost_overlay_ref.png");
+                        try (FileOutputStream fos = new FileOutputStream(refFile)) {
+                            refCopy.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                            fos.flush();
+                            cachedPath = refFile.getAbsolutePath();
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Unable to cache reference bitmap for ghost camera", e);
+                } finally {
+                    refCopy.recycle();
+                }
+            }
+            final String finalCachedPath = cachedPath;
+            runSafelyOnUiThread(() -> {
+                Intent intent = new Intent(MainActivity.this, GhostOverlayCameraActivity.class);
+                if (finalCachedPath != null) {
+                    intent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_PATH, finalCachedPath);
+                }
+                if (referenceUrl != null) {
+                    intent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_URL, referenceUrl);
+                }
+                intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_TITLE, spotTitle);
+                intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, spotSubtitle);
+                ghostCameraLauncher.launch(intent);
+            });
+        });
+    }
+
+    private void showSceneCompareExportSheet(
+            @NonNull Bitmap animeBitmap,
+            @NonNull Bitmap realBitmap,
+            @NonNull SceneCompareView compareView,
+            @NonNull String animeTitle,
+            @NonNull String spotSubtitle,
+            @Nullable String sourceAttribution
+    ) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+                new com.google.android.material.bottomsheet.BottomSheetDialog(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(14), dp(20), dp(26));
+        AppThemeStyler.applyToBottomSheet(this, root);
+
+        View handle = new View(this);
+        android.graphics.drawable.GradientDrawable handleBg = new android.graphics.drawable.GradientDrawable();
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(14);
+        root.addView(handle, handleLp);
+
+        TextView tvSheetTitle = new TextView(this);
+        tvSheetTitle.setText("导出高清巡礼对照图");
+        tvSheetTitle.setTextColor(palette.textPrimary);
+        tvSheetTitle.setTextSize(18f);
+        tvSheetTitle.setTypeface(tvSheetTitle.getTypeface(), android.graphics.Typeface.BOLD);
+        root.addView(tvSheetTitle);
+
+        TextView tvSheetSub = new TextView(this);
+        tvSheetSub.setText("生成 1440px 高清纪念图，保留你微调后的机位对齐比例");
+        tvSheetSub.setTextColor(palette.textSecondary);
+        tvSheetSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        subLp.bottomMargin = dp(16);
+        root.addView(tvSheetSub, subLp);
+
+        final int[] selectedLayout = {SceneCompareExportHelper.LAYOUT_CURTAIN};
+        String[] layoutNames = {"拉帘同框", "上下双联", "左右双联"};
+        int[] layoutValues = {
+                SceneCompareExportHelper.LAYOUT_CURTAIN,
+                SceneCompareExportHelper.LAYOUT_STACKED,
+                SceneCompareExportHelper.LAYOUT_SIDE_BY_SIDE
+        };
+
+        LinearLayout layoutRow = new LinearLayout(this);
+        layoutRow.setOrientation(LinearLayout.HORIZONTAL);
+        MaterialButton[] layoutButtons = new MaterialButton[layoutNames.length];
+        Runnable syncLayoutChoices = () -> {
+            for (int i = 0; i < layoutButtons.length; i++) {
+                boolean active = selectedLayout[0] == layoutValues[i];
+                MaterialButton btn = layoutButtons[i];
+                btn.setBackgroundTintList(ColorStateList.valueOf(
+                        active ? palette.primaryButtonBg : palette.surfaceElevated));
+                btn.setTextColor(active ? palette.primaryButtonFg : palette.textPrimary);
+                btn.setStrokeColor(ColorStateList.valueOf(active ? palette.primary : palette.stroke));
+                btn.setStrokeWidth(dp(1));
+            }
+        };
+
+        for (int i = 0; i < layoutNames.length; i++) {
+            final int modeVal = layoutValues[i];
+            MaterialButton btn = new MaterialButton(this);
+            btn.setText(layoutNames[i]);
+            btn.setAllCaps(false);
+            btn.setTextSize(13f);
+            btn.setTypeface(btn.getTypeface(), android.graphics.Typeface.BOLD);
+            btn.setCornerRadius(dp(14));
+            btn.setInsetTop(0);
+            btn.setInsetBottom(0);
+            btn.setMinimumHeight(dp(40));
+            btn.setMinHeight(dp(40));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            if (i > 0) {
+                lp.setMarginStart(dp(8));
+            }
+            btn.setLayoutParams(lp);
+            UiMotionHelper.attachSpringPress(btn);
+            btn.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                selectedLayout[0] = modeVal;
+                syncLayoutChoices.run();
+            });
+            layoutButtons[i] = btn;
+            layoutRow.addView(btn);
+        }
+        syncLayoutChoices.run();
+        root.addView(layoutRow);
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actionRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionRowLp.topMargin = dp(18);
+
+        MaterialButton btnSaveGallery = new MaterialButton(this);
+        btnSaveGallery.setText("保存到相册");
+        btnSaveGallery.setAllCaps(false);
+        btnSaveGallery.setTextSize(13.5f);
+        btnSaveGallery.setTypeface(btnSaveGallery.getTypeface(), android.graphics.Typeface.BOLD);
+        btnSaveGallery.setCornerRadius(dp(16));
+        btnSaveGallery.setInsetTop(0);
+        btnSaveGallery.setInsetBottom(0);
+        btnSaveGallery.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnSaveGallery.setTextColor(palette.primary);
+        btnSaveGallery.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnSaveGallery.setStrokeWidth(dp(1));
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        saveLp.setMarginEnd(dp(8));
+        btnSaveGallery.setLayoutParams(saveLp);
+
+        MaterialButton btnShareImage = new MaterialButton(this);
+        btnShareImage.setText("分享对照图");
+        btnShareImage.setAllCaps(false);
+        btnShareImage.setTextSize(13.5f);
+        btnShareImage.setTypeface(btnShareImage.getTypeface(), android.graphics.Typeface.BOLD);
+        btnShareImage.setCornerRadius(dp(16));
+        btnShareImage.setInsetTop(0);
+        btnShareImage.setInsetBottom(0);
+        AppThemeStyler.stylePrimaryFilledButton(btnShareImage, palette);
+        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        shareLp.setMarginStart(dp(8));
+        btnShareImage.setLayoutParams(shareLp);
+
+        UiMotionHelper.attachSpringPress(btnSaveGallery);
+        UiMotionHelper.attachSpringPress(btnShareImage);
+        actionRow.addView(btnSaveGallery);
+        actionRow.addView(btnShareImage);
+        root.addView(actionRow, actionRowLp);
+
+        java.util.function.Consumer<Boolean> runExport = saveToGalleryOnly -> {
+            if (animeBitmap.isRecycled() || realBitmap.isRecycled()) {
+                showToast("对照图片正在刷新，请稍后重试");
+                return;
+            }
+            Bitmap animeCopy = animeBitmap.copy(Bitmap.Config.ARGB_8888, false);
+            Bitmap realCopy = realBitmap.copy(Bitmap.Config.ARGB_8888, false);
+            if (animeCopy == null || realCopy == null) {
+                if (animeCopy != null) animeCopy.recycle();
+                if (realCopy != null) realCopy.recycle();
+                showToast("导出失败，请稍后重试");
+                return;
+            }
+            SceneCompareExportHelper.ExportRequest request = new SceneCompareExportHelper.ExportRequest(
+                    animeCopy,
+                    realCopy,
+                    selectedLayout[0],
+                    compareView.getCompareMode(),
+                    compareView.getSplitFraction(),
+                    compareView.getOverlayAlpha(),
+                    compareView.getRealScale(),
+                    compareView.getRealOffsetXFraction(),
+                    compareView.getRealOffsetYFraction(),
+                    animeTitle,
+                    spotSubtitle,
+                    sourceAttribution,
+                    System.currentTimeMillis()
+            );
+            sheet.dismiss();
+            showToast(saveToGalleryOnly ? "正在保存高清对照图到相册…" : "正在绘制 1440px 高清对照图…");
+            backgroundExecutor.execute(() -> {
+                Bitmap rendered = null;
+                try {
+                    rendered = SceneCompareExportHelper.renderSouvenirBitmap(MainActivity.this, request);
+                    if (saveToGalleryOnly) {
+                        SceneCompareExportHelper.saveBitmapToGallery(MainActivity.this, rendered, animeTitle);
+                        runSafelyOnUiThread(() -> showToast("已保存到系统相册（PilgrimCamera）"));
+                    } else {
+                        File outFile = SceneCompareExportHelper.saveBitmapToShareCache(MainActivity.this, rendered);
+                        Intent shareIntent = SceneCompareExportHelper.createShareIntent(
+                                MainActivity.this, outFile, animeTitle);
+                        runSafelyOnUiThread(() -> startActivity(shareIntent));
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "Scene comparison export failed", e);
+                    runSafelyOnUiThread(() -> showToast(
+                            saveToGalleryOnly ? "保存到相册失败，请稍后重试" : "对照图生成失败，请稍后重试"
+                    ));
+                } finally {
+                    if (rendered != null) {
+                        rendered.recycle();
+                    }
+                    animeCopy.recycle();
+                    realCopy.recycle();
+                }
+            });
+        };
+
+        btnSaveGallery.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            runExport.accept(true);
+        });
+        btnShareImage.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            runExport.accept(false);
+        });
+
+        AppThemeStyler.presentBottomSheet(sheet, root);
     }
 
     private CustomTarget<Bitmap> loadCompareImage(Object source, java.util.function.Consumer<Bitmap> receive) {
