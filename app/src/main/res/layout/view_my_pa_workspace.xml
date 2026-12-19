@@ -58,6 +58,8 @@
                             android:id="@+id/tvMyPaStatusTitle"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
                             android:text="未配对桌面 PA"
                             android:textColor="@color/text_primary"
                             android:textSize="16sp"
@@ -80,7 +82,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
+                        android:ellipsize="end"
                         android:includeFontPadding="false"
+                        android:maxLines="1"
                         android:paddingStart="10dp"
                         android:paddingTop="4dp"
                         android:paddingEnd="10dp"
@@ -90,6 +94,147 @@
                         android:textSize="11.5sp"
                         android:textStyle="bold"
                         tools:ignore="HardcodedText" />
+                </LinearLayout>
+
+                <!-- Cockpit KPI Summary Bar (visible only when connected/paired) -->
+                <LinearLayout
+                    android:id="@+id/layoutMyPaCockpitBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:id="@+id/tileMyPaKpiActive"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_account_field"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="9dp"
+                        android:tag="keep_style">
+
+                        <TextView
+                            android:id="@+id/tvMyPaKpiActiveCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="0"
+                            android:textColor="@color/text_primary"
+                            android:textSize="17sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/tvMyPaKpiActiveLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="进行中"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="8dp"
+                        android:layout_height="1dp" />
+
+                    <LinearLayout
+                        android:id="@+id/tileMyPaKpiAttention"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_account_field"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="9dp"
+                        android:tag="keep_style">
+
+                        <TextView
+                            android:id="@+id/tvMyPaKpiAttentionCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="0"
+                            android:textColor="@color/text_primary"
+                            android:textSize="17sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/tvMyPaKpiAttentionLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="待确认"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="8dp"
+                        android:layout_height="1dp" />
+
+                    <LinearLayout
+                        android:id="@+id/tileMyPaKpiQueued"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_account_field"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="9dp"
+                        android:tag="keep_style">
+
+                        <TextView
+                            android:id="@+id/tvMyPaKpiQueuedCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="0"
+                            android:textColor="@color/text_primary"
+                            android:textSize="17sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/tvMyPaKpiQueuedLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="派单中"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:textStyle="bold"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- Quick Actions Row: Refresh / Devices / Dispatch (when paired) -->
@@ -106,8 +251,11 @@
                         android:layout_width="0dp"
                         android:layout_height="38dp"
                         android:layout_weight="1"
+                        android:ellipsize="end"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
                         android:minHeight="0dp"
                         android:paddingHorizontal="6dp"
                         android:text="刷新状态"
@@ -127,8 +275,11 @@
                         android:layout_width="0dp"
                         android:layout_height="38dp"
                         android:layout_weight="1"
+                        android:ellipsize="end"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
                         android:minHeight="0dp"
                         android:paddingHorizontal="6dp"
                         android:text="设备管理"
@@ -149,8 +300,11 @@
                         android:layout_width="0dp"
                         android:layout_height="38dp"
                         android:layout_weight="1"
+                        android:ellipsize="end"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
                         android:minHeight="0dp"
                         android:paddingHorizontal="6dp"
                         android:text="远程派单"
@@ -196,6 +350,8 @@
                         <TextView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
                             android:text="模型与推理偏好设置"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp"
@@ -218,6 +374,8 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:maxLines="1"
                         android:text="配置 ›"
                         android:textColor="@color/brand_primary"
                         android:textSize="12sp"
@@ -369,10 +527,13 @@
                             android:layout_width="wrap_content"
                             android:layout_height="38dp"
                             android:layout_marginStart="8dp"
+                            android:ellipsize="end"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
+                            android:maxLines="1"
+                            android:minWidth="0dp"
                             android:minHeight="0dp"
-                            android:paddingHorizontal="12dp"
+                            android:paddingHorizontal="10dp"
                             android:text="获取登记票据"
                             android:textAllCaps="false"
                             android:textSize="12sp"
@@ -413,8 +574,11 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="34dp"
                                 android:layout_marginStart="8dp"
+                                android:ellipsize="end"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
+                                android:maxLines="1"
+                                android:minWidth="0dp"
                                 android:minHeight="0dp"
                                 android:paddingHorizontal="10dp"
                                 android:text="复制票据"
@@ -486,8 +650,10 @@
                         android:id="@+id/btnMyPaPasteCode"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
                         android:clickable="true"
                         android:focusable="true"
+                        android:maxLines="1"
                         android:paddingHorizontal="8dp"
                         android:paddingVertical="4dp"
                         android:text="粘贴配对码"
@@ -585,6 +751,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
                         android:text="控制与派单记录"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp"
@@ -595,6 +763,9 @@
                         android:id="@+id/tvMyPaActionsCount"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
                         android:textColor="@color/text_secondary"
                         android:textSize="11.5sp"
                         tools:text="1 项处理中" />
@@ -608,6 +779,7 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/layoutMyPaTasksHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
@@ -619,6 +791,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="桌面 PA 任务进度"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp"
@@ -629,6 +803,9 @@
                     android:id="@+id/tvMyPaSyncBanner"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="等待同步…"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp"

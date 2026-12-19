@@ -67,10 +67,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.imageview.ShapeableImageView;
 import com.google.android.material.navigation.NavigationView;
 import com.google.android.material.textfield.TextInputLayout;
@@ -155,7 +155,14 @@ public class MainActivity extends AppCompatActivity {
     private ShapeableImageView ivResultReference;
     private ShapeableImageView ivWorkCover;
     private TextView tvPreviewPlaceholderHint;
+    private TextView tvPreviewPlaceholderSub;
     private ImageView ivPreviewIllustration;
+    private MaterialCardView cardRecentRecognition;
+    private ShapeableImageView ivRecentThumb;
+    private TextView tvRecentSummary;
+    private TextView tvRecentTime;
+    private TextView tvRecentActionPill;
+    private RecentRecognitionHelper.Snapshot latestRecentRecognition;
     private LinearLayout layoutActionButtons;
     private MaterialButton btnOpenCamera;
     private MaterialButton btnOpenGallery;
@@ -255,6 +262,9 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> galleryLauncher;
     private ActivityResultLauncher<Uri> cameraLauncher;
     private ActivityResultLauncher<String[]> locationPermissionLauncher;
+    private ActivityResultLauncher<Intent> ghostCameraLauncher;
+    @Nullable
+    private java.util.function.Consumer<Uri> activeComparePhotoReloader;
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService pointMatchExecutor = Executors.newSingleThreadExecutor();
     private Future<?> pointMatchTask;
@@ -537,6 +547,7 @@ public class MainActivity extends AppCompatActivity {
             applyAppSettingsToUi();
         }
         syncAgentHomeRuntimeState();
+        refreshRecentRecognitionStrip();
     }
 
     private void handleAgentTakeoverIntent(@Nullable Intent intent) {
@@ -663,7 +674,27 @@ public class MainActivity extends AppCompatActivity {
         ivResultReference = findViewById(R.id.iv_result_reference);
         ivWorkCover = findOptionalViewByName("iv_work_cover");
         tvPreviewPlaceholderHint = findViewById(R.id.tvPreviewPlaceholderHint);
+        tvPreviewPlaceholderSub = findOptionalViewByName("tvPreviewPlaceholderSub");
         ivPreviewIllustration = findViewById(R.id.ivPreviewIllustration);
+        cardRecentRecognition = findOptionalViewByName("cardRecentRecognition");
+        ivRecentThumb = findOptionalViewByName("ivRecentThumb");
+        tvRecentSummary = findOptionalViewByName("tvRecentSummary");
+        tvRecentTime = findOptionalViewByName("tvRecentTime");
+        tvRecentActionPill = findOptionalViewByName("tvRecentActionPill");
+        if (ivRecentThumb != null) {
+            ivRecentThumb.setShapeAppearanceModel(
+                    ivRecentThumb.getShapeAppearanceModel().toBuilder()
+                            .setAllCornerSizes(dp(12))
+                            .build()
+            );
+        }
+        if (cardRecentRecognition != null) {
+            UiMotionHelper.attachSpringPress(cardRecentRecognition);
+            cardRecentRecognition.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                restoreRecentRecognitionSnapshot();
+            });
+        }
         layoutActionButtons = findViewById(R.id.layoutActionButtons);
         btnOpenCamera = findViewById(R.id.btn_camera);
         btnOpenGallery = findViewById(R.id.btn_gallery);
@@ -785,6 +816,7 @@ public class MainActivity extends AppCompatActivity {
         if (tvDesc != null) {
             tvDesc.setText(DEFAULT_DESC_HINT);
         }
+        refreshRecentRecognitionStrip();
     }
 
     private void restoreState(Bundle savedInstanceState) {
@@ -958,6 +990,11 @@ public class MainActivity extends AppCompatActivity {
                 new ActivityResultContracts.RequestMultiplePermissions(),
                 this::handleLocationPermissionResult
         );
+
+        ghostCameraLauncher = registerForActivityResult(
+                new ActivityResultContracts.StartActivityForResult(),
+                this::handleGhostCameraResult
+        );
     }
 
     private void setIdentifyMode(IdentifyMode identifyMode) {
@@ -1027,18 +1064,21 @@ public class MainActivity extends AppCompatActivity {
         int illustration = R.drawable.illustration_journey_auto;
         int background = palette.isDark ? R.drawable.bg_journey_dark : R.drawable.bg_journey_page;
         String subtitle = "拍下眼前街景与地标，自动识别作品与现实取景地";
+        String previewSub = "轻触下方拍照或相册，自动匹配作品与现实取景地";
         if (currentIdentifyMode == IdentifyMode.ANIME) {
             title = R.string.home_title_anime;
             hint = R.string.home_preview_anime;
             illustration = R.drawable.illustration_journey_anime;
             background = palette.isDark ? R.drawable.bg_journey_dark : R.drawable.bg_journey_anime;
             subtitle = "锁定番剧取景地 · 匹配作品线索与原片同框比对";
+            previewSub = "上传圣地实景照片，检索作品线索与原片分镜对照";
         } else if (currentIdentifyMode == IdentifyMode.DOMESTIC) {
             title = R.string.home_title_domestic;
             hint = R.string.home_preview_domestic;
             illustration = R.drawable.illustration_journey_domestic;
             background = palette.isDark ? R.drawable.bg_journey_dark : R.drawable.bg_journey_domestic;
             subtitle = "发现城市地标与人文风景 · 一键开启科普导览与寻路";
+            previewSub = "拍下眼前地标与风景，解锁导览介绍与路线寻路";
         }
         ((TextView) findViewById(R.id.tvHomeTitle)).setText(title);
         View subView = findOptionalViewByName("tvHomeSubtitle");
@@ -1047,6 +1087,9 @@ public class MainActivity extends AppCompatActivity {
         }
         findViewById(R.id.main).setBackgroundResource(background);
         tvPreviewPlaceholderHint.setText(hint);
+        if (tvPreviewPlaceholderSub != null) {
+            tvPreviewPlaceholderSub.setText(previewSub);
+        }
         ivPreviewIllustration.setImageResource(illustration);
         applyModeMoodVisuals(palette);
         if (navigationView != null && navigationView.getHeaderCount() > 0) {
@@ -1446,11 +1489,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openSettingsPanel() {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("设置")
-                .setMessage("这里会用于管理默认识别模式、API 配置提示、保存偏好和更多辅助功能。\n\n当前默认首页为智能识别，可从侧边栏切换动漫巡礼或国内旅行。")
-                .setPositiveButton("知道了", null)
-                .show();
+        showActionBottomSheet(
+                "快捷设置说明",
+                "这里用于管理默认识别模式、画面预览偏好、主题配色与辅助功能。\n\n当前默认首页为智能识别，也可在侧边栏或设置页随时切换动漫巡礼或国内旅行。",
+                "前往设置",
+                this::openSettingsPage,
+                "知道了"
+        );
     }
 
     private void openSettingsPage() {
@@ -1633,30 +1678,43 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openSettingsMenu() {
-        String[] items = new String[] {
-                "默认识别模式：" + getIdentifyModeLabel(currentIdentifyMode),
-                "图片预览方式：" + getPreviewModeLabel(previewMode),
-                "保存后动作：" + getSaveActionLabel(saveAction),
-                "颜色主题：" + getColorThemeLabel(colorTheme),
-                "识别调试信息：" + (showRecognitionDebugInfo ? "开启" : "关闭")
+        String[] labels = new String[] {
+                "默认识别模式",
+                "图片预览方式",
+                "保存后动作",
+                "颜色主题",
+                "识别调试信息"
         };
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("设置")
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) {
+        String[] descriptions = new String[] {
+                "当前：" + getIdentifyModeLabel(currentIdentifyMode),
+                "当前：" + getPreviewModeLabel(previewMode),
+                "当前：" + getSaveActionLabel(saveAction),
+                "当前：" + getColorThemeLabel(colorTheme),
+                "当前：" + (showRecognitionDebugInfo ? "开启" : "关闭")
+        };
+        String[] values = new String[] {"mode", "preview", "save", "theme", "debug"};
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "快捷设置",
+                "快速调整首页识别模式、预览与主题偏好",
+                labels,
+                descriptions,
+                values,
+                "",
+                selected -> {
+                    if ("mode".equals(selected)) {
                         openDefaultModeSetting();
-                    } else if (which == 1) {
+                    } else if ("preview".equals(selected)) {
                         openPreviewModeSetting();
-                    } else if (which == 2) {
+                    } else if ("save".equals(selected)) {
                         openSaveActionSetting();
-                    } else if (which == 3) {
+                    } else if ("theme".equals(selected)) {
                         openColorThemeSetting();
-                    } else if (which == 4) {
+                    } else if ("debug".equals(selected)) {
                         toggleRecognitionDebugInfo();
                     }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                }
+        );
     }
 
     private void resetResultsForModeSwitch() {
@@ -1704,80 +1762,94 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openDefaultModeSetting() {
-        IdentifyMode[] modes = new IdentifyMode[] {
-                IdentifyMode.AUTO,
-                IdentifyMode.ANIME,
-                IdentifyMode.DOMESTIC
-        };
         String[] labels = new String[] {"智能识别", "动漫巡礼", "国内旅行"};
-        int checked = currentIdentifyMode == IdentifyMode.ANIME ? 1
-                : currentIdentifyMode == IdentifyMode.DOMESTIC ? 2 : 0;
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("默认识别模式")
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    IdentifyMode selectedMode = modes[Math.max(0, Math.min(which, modes.length - 1))];
+        String[] descriptions = new String[] {
+                "自动识别动漫取景地与国内风景地标",
+                "优先匹配动画作品线索与原片分镜对照",
+                "优先解析国内景点介绍、地址与地图导览"
+        };
+        String[] values = new String[] {
+                IdentifyMode.AUTO.name(),
+                IdentifyMode.ANIME.name(),
+                IdentifyMode.DOMESTIC.name()
+        };
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "默认识别模式",
+                "决定打开首页时默认启用的识图策略",
+                labels,
+                descriptions,
+                values,
+                currentIdentifyMode.name(),
+                selectedValue -> {
+                    IdentifyMode selectedMode = readIdentifyModeSetting(selectedValue);
                     appSettings.edit().putString(PREF_DEFAULT_MODE, selectedMode.name()).apply();
                     setIdentifyMode(selectedMode);
-                    dialog.dismiss();
                     showToast("默认识别模式已更新");
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                }
+        );
     }
 
     private void openPreviewModeSetting() {
         String[] labels = new String[] {"完整显示", "填充裁剪"};
-        int checked = PREVIEW_FILL.equals(previewMode) ? 1 : 0;
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("图片预览方式")
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    previewMode = which == 1 ? PREVIEW_FILL : PREVIEW_FIT;
+        String[] descriptions = new String[] {
+                "完整保留照片原始构图，不裁切边缘",
+                "等比铺满取景框，沉浸展示实景画面"
+        };
+        String[] values = new String[] {PREVIEW_FIT, PREVIEW_FILL};
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "图片预览方式",
+                "切换首页取景框展示已选照片的缩放方式",
+                labels,
+                descriptions,
+                values,
+                previewMode,
+                selectedValue -> {
+                    previewMode = PREVIEW_FILL.equals(selectedValue) ? PREVIEW_FILL : PREVIEW_FIT;
                     appSettings.edit().putString(PREF_PREVIEW_MODE, previewMode).apply();
                     applyPreviewMode();
-                    dialog.dismiss();
                     showToast("图片预览方式已更新");
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                }
+        );
     }
 
     private void openSaveActionSetting() {
         String[] labels = new String[] {"停留当前页", "保存后打开巡礼日记"};
-        int checked = SAVE_ACTION_OPEN_DIARY.equals(saveAction) ? 1 : 0;
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("保存后动作")
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    saveAction = which == 1 ? SAVE_ACTION_OPEN_DIARY : SAVE_ACTION_STAY;
+        String[] descriptions = new String[] {
+                "记录打卡后留在首页，方便继续识别下一张",
+                "记录打卡后自动跳转至巡礼日记查看票根"
+        };
+        String[] values = new String[] {SAVE_ACTION_STAY, SAVE_ACTION_OPEN_DIARY};
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "保存后动作",
+                "决定完成巡礼打卡后的页面跳转行为",
+                labels,
+                descriptions,
+                values,
+                saveAction,
+                selectedValue -> {
+                    saveAction = SAVE_ACTION_OPEN_DIARY.equals(selectedValue)
+                            ? SAVE_ACTION_OPEN_DIARY
+                            : SAVE_ACTION_STAY;
                     appSettings.edit().putString(PREF_SAVE_ACTION, saveAction).apply();
-                    dialog.dismiss();
                     showToast("保存后动作已更新");
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                }
+        );
     }
 
     private void openColorThemeSetting() {
-        String[] labels = new String[] {"跟随系统", "默认蓝紫", "清爽青绿", "暖色旅行", "夜巡深色"};
-        String[] values = new String[] {AppThemeStyler.THEME_SYSTEM, THEME_DEFAULT, THEME_MINT, THEME_WARM, THEME_DARK};
-        int checked = 1;
-        for (int i = 0; i < values.length; i++) {
-            if (values[i].equals(colorTheme)) {
-                checked = i;
-                break;
-            }
-        }
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("颜色主题")
-                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
-                    int safeIndex = Math.max(0, Math.min(which, values.length - 1));
-                    colorTheme = values[safeIndex];
+        AppThemeStyler.showColorThemeBottomSheet(
+                this,
+                colorTheme,
+                selectedTheme -> {
+                    colorTheme = selectedTheme;
                     appSettings.edit().putString(PREF_COLOR_THEME, colorTheme).apply();
                     applyAppSettingsToUi();
-                    dialog.dismiss();
                     showToast("颜色主题已更新");
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                }
+        );
     }
 
     private void toggleRecognitionDebugInfo() {
@@ -1862,6 +1934,10 @@ public class MainActivity extends AppCompatActivity {
         if (tvPreviewPlaceholderHint != null) {
             tvPreviewPlaceholderHint.setTextColor(palette.textPrimary);
         }
+        if (tvPreviewPlaceholderSub != null) {
+            tvPreviewPlaceholderSub.setTextColor(palette.textSecondary);
+        }
+        applyRecentRecognitionTheme(palette);
         TextView pageIntro = findViewById(R.id.tvPageIntro);
         if (pageIntro != null) {
             pageIntro.setTextColor(palette.textPrimary);
@@ -2372,6 +2448,7 @@ public class MainActivity extends AppCompatActivity {
         if (tvDesc != null) {
             tvDesc.setText(DEFAULT_DESC_HINT);
         }
+        refreshRecentRecognitionStrip();
     }
 
     private void renderSelectedImage(Uri imageUri) {
@@ -6618,11 +6695,13 @@ public class MainActivity extends AppCompatActivity {
         updateSaveRecordButtonState();
         updateNavigateButtonState();
         updateNextStepHint();
+        refreshRecentRecognitionStrip();
     }
 
     private void showProcessingPlaceholder() {
         switchResultMode(ResultMode.NONE);
         cardResult.setVisibility(View.VISIBLE);
+        hideRecentRecognitionStrip();
         chipResultState.setText("识别中");
         chipConfidence.setText("请稍候");
         tvAnimeTitle.setText("正在分析图片");
@@ -6794,6 +6873,28 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void handleGhostCameraResult(androidx.activity.result.ActivityResult result) {
+        if (result == null || result.getResultCode() != RESULT_OK || result.getData() == null) {
+            return;
+        }
+        String uriString = result.getData().getStringExtra(GhostOverlayCameraActivity.EXTRA_CAPTURED_URI);
+        if (isBlank(uriString)) {
+            return;
+        }
+        Uri capturedUri = Uri.parse(uriString);
+        pendingCameraImageUri = null;
+        pendingCameraFile = null;
+        selectedImageUri = capturedUri;
+        logUriInfo("Ghost overlay camera image captured", capturedUri);
+        renderSelectedImage(capturedUri);
+        if (activeComparePhotoReloader != null) {
+            activeComparePhotoReloader.accept(capturedUri);
+        } else if (currentSceneReference != null) {
+            openFullscreenSceneCompare();
+        }
+        showToast("已载入叠图实拍照片，可直接对照或导出");
+    }
+
     private void openFullscreenSceneCompare() {
         SceneReference scene = currentSceneReference;
         Uri photo = selectedImageUri;
@@ -6816,6 +6917,9 @@ public class MainActivity extends AppCompatActivity {
         MaterialButton btnClose = content.findViewById(R.id.btnCompareClose);
         MaterialButton btnCurtain = content.findViewById(R.id.btnCompareCurtain);
         MaterialButton btnOverlay = content.findViewById(R.id.btnCompareOverlay);
+        MaterialButton btnExport = content.findViewById(R.id.btnCompareExport);
+        MaterialButton btnGhostCamera = content.findViewById(R.id.btnCompareGhostCamera);
+        MaterialButton btnResetAlign = content.findViewById(R.id.btnCompareResetAlign);
         TextView tvSliderLabel = content.findViewById(R.id.tvCompareSliderLabel);
         TextView tvPercent = content.findViewById(R.id.tvComparePercent);
         TextView status = content.findViewById(R.id.tvCompareStatus);
@@ -6827,18 +6931,33 @@ public class MainActivity extends AppCompatActivity {
                 tvAnimeTitle != null ? tvAnimeTitle.getText().toString() : null,
                 "圣地同框对照台"
         );
+        String subtitleText = chooseFirstNonBlank(sceneDetails(scene), getString(sceneReferenceLabel(scene)));
         tvTitle.setText("✦ " + titleText);
-        tvSub.setText(chooseFirstNonBlank(sceneDetails(scene), getString(sceneReferenceLabel(scene))));
+        tvSub.setText(subtitleText);
         compareView.setReferenceLabel(getString(sceneReferenceLabel(scene)));
         bindSceneSource(content.findViewById(R.id.tvCompareSource), scene);
 
-        int primary = getThemePrimaryColor();
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        seekBar.setProgressTintList(ColorStateList.valueOf(palette.primary));
+        if (btnExport != null) {
+            AppThemeStyler.stylePrimaryFilledButton(btnExport, palette);
+        }
+        if (btnGhostCamera != null) {
+            btnGhostCamera.setStrokeColor(ColorStateList.valueOf(
+                    androidx.core.graphics.ColorUtils.setAlphaComponent(palette.primary, 140)));
+        }
+        if (btnResetAlign != null) {
+            btnResetAlign.setStrokeColor(ColorStateList.valueOf(
+                    androidx.core.graphics.ColorUtils.setAlphaComponent(palette.secondaryAccent, 180)));
+            btnResetAlign.setVisibility(View.GONE);
+        }
+
         Runnable syncModeButtons = () -> {
             boolean isCurtain = compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN;
-            btnCurtain.setBackgroundTintList(ColorStateList.valueOf(isCurtain ? primary : Color.parseColor("#26FFFFFF")));
-            btnCurtain.setTextColor(isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
-            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? primary : Color.parseColor("#26FFFFFF")));
-            btnOverlay.setTextColor(!isCurtain ? Color.WHITE : Color.parseColor("#CBD5F5"));
+            btnCurtain.setBackgroundTintList(ColorStateList.valueOf(isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
+            btnCurtain.setTextColor(isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
+            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
+            btnOverlay.setTextColor(!isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
             tvSliderLabel.setText(isCurtain ? "拉帘位置" : "参考图透明度");
             int pct = Math.round(compareView.getActiveProgress() * 100f);
             seekBar.setProgress(pct);
@@ -6861,6 +6980,18 @@ public class MainActivity extends AppCompatActivity {
             seekBar.setProgress(pct);
             tvPercent.setText(pct + "%");
         });
+        compareView.setOnAlignmentChangedListener((hasCustom, scale, ox, oy) -> {
+            if (btnResetAlign != null) {
+                btnResetAlign.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
+            }
+        });
+        if (btnResetAlign != null) {
+            btnResetAlign.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                compareView.resetAlignment();
+            });
+            UiMotionHelper.attachSpringPress(btnResetAlign);
+        }
         seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
@@ -6881,17 +7012,33 @@ public class MainActivity extends AppCompatActivity {
         UiMotionHelper.attachSpringPress(btnClose);
         UiMotionHelper.attachSpringPress(btnCurtain);
         UiMotionHelper.attachSpringPress(btnOverlay);
+        if (btnExport != null) {
+            UiMotionHelper.attachSpringPress(btnExport);
+        }
+        if (btnGhostCamera != null) {
+            UiMotionHelper.attachSpringPress(btnGhostCamera);
+        }
         dialog.show();
 
         Bitmap[] frames = new Bitmap[2];
+        Uri[] activePhotoHolder = {photo};
         boolean[] finished = {false, photo == null};
         boolean[] introDemoPlayed = {false};
+        @SuppressWarnings("unchecked")
+        CustomTarget<Bitmap>[] photoTargetHolder = new CustomTarget[1];
+
         Runnable refreshFrames = () -> {
             compareView.setBitmaps(frames[0], frames[1]);
             boolean ready = frames[0] != null && frames[1] != null;
             btnCurtain.setEnabled(ready);
             btnOverlay.setEnabled(ready);
             seekBar.setEnabled(ready);
+            if (btnExport != null) {
+                btnExport.setEnabled(ready);
+            }
+            if (btnGhostCamera != null) {
+                btnGhostCamera.setEnabled(frames[0] != null);
+            }
             status.setVisibility(ready ? View.GONE : View.VISIBLE);
             if (ready && !introDemoPlayed[0]) {
                 introDemoPlayed[0] = true;
@@ -6900,30 +7047,342 @@ public class MainActivity extends AppCompatActivity {
             if (!ready) {
                 if (!finished[0] || !finished[1]) {
                     status.setText(R.string.scene_compare_loading);
-                } else if (photo == null && frames[0] != null) {
+                } else if (activePhotoHolder[0] == null && frames[0] != null) {
                     status.setText(R.string.scene_compare_photo_missing);
                 } else {
                     status.setText(R.string.scene_compare_failed);
                 }
             }
         };
+
+        if (btnExport != null) {
+            btnExport.setOnClickListener(v -> {
+                if (frames[0] == null || frames[1] == null) {
+                    return;
+                }
+                UiMotionHelper.tick(v);
+                showSceneCompareExportSheet(
+                        frames[0],
+                        frames[1],
+                        compareView,
+                        titleText,
+                        subtitleText,
+                        scene.source
+                );
+            });
+        }
+
+        if (btnGhostCamera != null) {
+            btnGhostCamera.setOnClickListener(v -> {
+                if (frames[0] == null) {
+                    showToast("参考分镜尚未加载完成");
+                    return;
+                }
+                UiMotionHelper.tick(v);
+                launchGhostOverlayCamera(frames[0], scene.imageUrl, titleText, subtitleText);
+            });
+        }
+
         refreshFrames.run();
         CustomTarget<Bitmap> sceneTarget = loadCompareImage(scene.imageUrl, bitmap -> {
             frames[0] = bitmap;
             finished[0] = true;
             refreshFrames.run();
         });
-        CustomTarget<Bitmap> photoTarget = photo == null ? null : loadCompareImage(photo, bitmap -> {
-            frames[1] = bitmap;
-            finished[1] = true;
+        if (photo != null) {
+            photoTargetHolder[0] = loadCompareImage(photo, bitmap -> {
+                frames[1] = bitmap;
+                finished[1] = true;
+                refreshFrames.run();
+            });
+        }
+
+        activeComparePhotoReloader = newPhotoUri -> {
+            if (!dialog.isShowing() || newPhotoUri == null) {
+                return;
+            }
+            if (photoTargetHolder[0] != null) {
+                Glide.with(getApplicationContext()).clear(photoTargetHolder[0]);
+                photoTargetHolder[0] = null;
+            }
+            activePhotoHolder[0] = newPhotoUri;
+            frames[1] = null;
+            finished[1] = false;
+            compareView.resetAlignment();
             refreshFrames.run();
-        });
+            photoTargetHolder[0] = loadCompareImage(newPhotoUri, bitmap -> {
+                frames[1] = bitmap;
+                finished[1] = true;
+                refreshFrames.run();
+            });
+        };
+
         dialog.setOnDismissListener(closed -> {
+            activeComparePhotoReloader = null;
             Glide.with(getApplicationContext()).clear(sceneTarget);
-            if (photoTarget != null) {
-                Glide.with(getApplicationContext()).clear(photoTarget);
+            if (photoTargetHolder[0] != null) {
+                Glide.with(getApplicationContext()).clear(photoTargetHolder[0]);
+                photoTargetHolder[0] = null;
             }
         });
+    }
+
+    private void launchGhostOverlayCamera(
+            @NonNull Bitmap referenceBitmap,
+            @Nullable String referenceUrl,
+            @NonNull String spotTitle,
+            @NonNull String spotSubtitle
+    ) {
+        if (ghostCameraLauncher == null) {
+            showToast("当前相机入口尚未就绪");
+            return;
+        }
+        final Bitmap refCopy = referenceBitmap.isRecycled()
+                ? null
+                : referenceBitmap.copy(Bitmap.Config.ARGB_8888, false);
+        backgroundExecutor.execute(() -> {
+            String cachedPath = null;
+            if (refCopy != null) {
+                try {
+                    File imgDir = new File(getCacheDir(), CACHE_CAPTURE_DIR_NAME);
+                    if (imgDir.exists() || imgDir.mkdirs()) {
+                        File refFile = new File(imgDir, "ghost_overlay_ref.png");
+                        try (FileOutputStream fos = new FileOutputStream(refFile)) {
+                            refCopy.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                            fos.flush();
+                            cachedPath = refFile.getAbsolutePath();
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Unable to cache reference bitmap for ghost camera", e);
+                } finally {
+                    refCopy.recycle();
+                }
+            }
+            final String finalCachedPath = cachedPath;
+            runSafelyOnUiThread(() -> {
+                Intent intent = new Intent(MainActivity.this, GhostOverlayCameraActivity.class);
+                if (finalCachedPath != null) {
+                    intent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_PATH, finalCachedPath);
+                }
+                if (referenceUrl != null) {
+                    intent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_URL, referenceUrl);
+                }
+                intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_TITLE, spotTitle);
+                intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, spotSubtitle);
+                ghostCameraLauncher.launch(intent);
+            });
+        });
+    }
+
+    private void showSceneCompareExportSheet(
+            @NonNull Bitmap animeBitmap,
+            @NonNull Bitmap realBitmap,
+            @NonNull SceneCompareView compareView,
+            @NonNull String animeTitle,
+            @NonNull String spotSubtitle,
+            @Nullable String sourceAttribution
+    ) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
+                new com.google.android.material.bottomsheet.BottomSheetDialog(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(14), dp(20), dp(26));
+        AppThemeStyler.applyToBottomSheet(this, root);
+
+        View handle = new View(this);
+        android.graphics.drawable.GradientDrawable handleBg = new android.graphics.drawable.GradientDrawable();
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(14);
+        root.addView(handle, handleLp);
+
+        TextView tvSheetTitle = new TextView(this);
+        tvSheetTitle.setText("导出高清巡礼对照图");
+        tvSheetTitle.setTextColor(palette.textPrimary);
+        tvSheetTitle.setTextSize(18f);
+        tvSheetTitle.setTypeface(tvSheetTitle.getTypeface(), android.graphics.Typeface.BOLD);
+        root.addView(tvSheetTitle);
+
+        TextView tvSheetSub = new TextView(this);
+        tvSheetSub.setText("生成 1440px 高清纪念图，保留你微调后的机位对齐比例");
+        tvSheetSub.setTextColor(palette.textSecondary);
+        tvSheetSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        subLp.bottomMargin = dp(16);
+        root.addView(tvSheetSub, subLp);
+
+        final int[] selectedLayout = {SceneCompareExportHelper.LAYOUT_CURTAIN};
+        String[] layoutNames = {"拉帘同框", "上下双联", "左右双联"};
+        int[] layoutValues = {
+                SceneCompareExportHelper.LAYOUT_CURTAIN,
+                SceneCompareExportHelper.LAYOUT_STACKED,
+                SceneCompareExportHelper.LAYOUT_SIDE_BY_SIDE
+        };
+
+        LinearLayout layoutRow = new LinearLayout(this);
+        layoutRow.setOrientation(LinearLayout.HORIZONTAL);
+        MaterialButton[] layoutButtons = new MaterialButton[layoutNames.length];
+        Runnable syncLayoutChoices = () -> {
+            for (int i = 0; i < layoutButtons.length; i++) {
+                boolean active = selectedLayout[0] == layoutValues[i];
+                MaterialButton btn = layoutButtons[i];
+                btn.setBackgroundTintList(ColorStateList.valueOf(
+                        active ? palette.primaryButtonBg : palette.surfaceElevated));
+                btn.setTextColor(active ? palette.primaryButtonFg : palette.textPrimary);
+                btn.setStrokeColor(ColorStateList.valueOf(active ? palette.primary : palette.stroke));
+                btn.setStrokeWidth(dp(1));
+            }
+        };
+
+        for (int i = 0; i < layoutNames.length; i++) {
+            final int modeVal = layoutValues[i];
+            MaterialButton btn = new MaterialButton(this);
+            btn.setText(layoutNames[i]);
+            btn.setAllCaps(false);
+            btn.setTextSize(13f);
+            btn.setTypeface(btn.getTypeface(), android.graphics.Typeface.BOLD);
+            btn.setCornerRadius(dp(14));
+            btn.setInsetTop(0);
+            btn.setInsetBottom(0);
+            btn.setMinimumHeight(dp(40));
+            btn.setMinHeight(dp(40));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            if (i > 0) {
+                lp.setMarginStart(dp(8));
+            }
+            btn.setLayoutParams(lp);
+            UiMotionHelper.attachSpringPress(btn);
+            btn.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                selectedLayout[0] = modeVal;
+                syncLayoutChoices.run();
+            });
+            layoutButtons[i] = btn;
+            layoutRow.addView(btn);
+        }
+        syncLayoutChoices.run();
+        root.addView(layoutRow);
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams actionRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionRowLp.topMargin = dp(18);
+
+        MaterialButton btnSaveGallery = new MaterialButton(this);
+        btnSaveGallery.setText("保存到相册");
+        btnSaveGallery.setAllCaps(false);
+        btnSaveGallery.setTextSize(13.5f);
+        btnSaveGallery.setTypeface(btnSaveGallery.getTypeface(), android.graphics.Typeface.BOLD);
+        btnSaveGallery.setCornerRadius(dp(16));
+        btnSaveGallery.setInsetTop(0);
+        btnSaveGallery.setInsetBottom(0);
+        btnSaveGallery.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnSaveGallery.setTextColor(palette.primary);
+        btnSaveGallery.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnSaveGallery.setStrokeWidth(dp(1));
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        saveLp.setMarginEnd(dp(8));
+        btnSaveGallery.setLayoutParams(saveLp);
+
+        MaterialButton btnShareImage = new MaterialButton(this);
+        btnShareImage.setText("分享对照图");
+        btnShareImage.setAllCaps(false);
+        btnShareImage.setTextSize(13.5f);
+        btnShareImage.setTypeface(btnShareImage.getTypeface(), android.graphics.Typeface.BOLD);
+        btnShareImage.setCornerRadius(dp(16));
+        btnShareImage.setInsetTop(0);
+        btnShareImage.setInsetBottom(0);
+        AppThemeStyler.stylePrimaryFilledButton(btnShareImage, palette);
+        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        shareLp.setMarginStart(dp(8));
+        btnShareImage.setLayoutParams(shareLp);
+
+        UiMotionHelper.attachSpringPress(btnSaveGallery);
+        UiMotionHelper.attachSpringPress(btnShareImage);
+        actionRow.addView(btnSaveGallery);
+        actionRow.addView(btnShareImage);
+        root.addView(actionRow, actionRowLp);
+
+        java.util.function.Consumer<Boolean> runExport = saveToGalleryOnly -> {
+            if (animeBitmap.isRecycled() || realBitmap.isRecycled()) {
+                showToast("对照图片正在刷新，请稍后重试");
+                return;
+            }
+            Bitmap animeCopy = animeBitmap.copy(Bitmap.Config.ARGB_8888, false);
+            Bitmap realCopy = realBitmap.copy(Bitmap.Config.ARGB_8888, false);
+            if (animeCopy == null || realCopy == null) {
+                if (animeCopy != null) animeCopy.recycle();
+                if (realCopy != null) realCopy.recycle();
+                showToast("导出失败，请稍后重试");
+                return;
+            }
+            SceneCompareExportHelper.ExportRequest request = new SceneCompareExportHelper.ExportRequest(
+                    animeCopy,
+                    realCopy,
+                    selectedLayout[0],
+                    compareView.getCompareMode(),
+                    compareView.getSplitFraction(),
+                    compareView.getOverlayAlpha(),
+                    compareView.getRealScale(),
+                    compareView.getRealOffsetXFraction(),
+                    compareView.getRealOffsetYFraction(),
+                    animeTitle,
+                    spotSubtitle,
+                    sourceAttribution,
+                    System.currentTimeMillis()
+            );
+            sheet.dismiss();
+            showToast(saveToGalleryOnly ? "正在保存高清对照图到相册…" : "正在绘制 1440px 高清对照图…");
+            backgroundExecutor.execute(() -> {
+                Bitmap rendered = null;
+                try {
+                    rendered = SceneCompareExportHelper.renderSouvenirBitmap(MainActivity.this, request);
+                    if (saveToGalleryOnly) {
+                        SceneCompareExportHelper.saveBitmapToGallery(MainActivity.this, rendered, animeTitle);
+                        runSafelyOnUiThread(() -> showToast("已保存到系统相册（PilgrimCamera）"));
+                    } else {
+                        File outFile = SceneCompareExportHelper.saveBitmapToShareCache(MainActivity.this, rendered);
+                        Intent shareIntent = SceneCompareExportHelper.createShareIntent(
+                                MainActivity.this, outFile, animeTitle);
+                        runSafelyOnUiThread(() -> startActivity(shareIntent));
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "Scene comparison export failed", e);
+                    runSafelyOnUiThread(() -> showToast(
+                            saveToGalleryOnly ? "保存到相册失败，请稍后重试" : "对照图生成失败，请稍后重试"
+                    ));
+                } finally {
+                    if (rendered != null) {
+                        rendered.recycle();
+                    }
+                    animeCopy.recycle();
+                    realCopy.recycle();
+                }
+            });
+        };
+
+        btnSaveGallery.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            runExport.accept(true);
+        });
+        btnShareImage.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            runExport.accept(false);
+        });
+
+        AppThemeStyler.presentBottomSheet(sheet, root);
     }
 
     private CustomTarget<Bitmap> loadCompareImage(Object source, java.util.function.Consumer<Bitmap> receive) {
@@ -7123,6 +7582,9 @@ public class MainActivity extends AppCompatActivity {
     private void updatePreviewUi(boolean hasLoadedImage) {
         hasLoadedPreviewImage = hasLoadedImage;
         tvPreviewPlaceholderHint.setVisibility(hasLoadedImage ? View.GONE : View.VISIBLE);
+        if (tvPreviewPlaceholderSub != null) {
+            tvPreviewPlaceholderSub.setVisibility(hasLoadedImage ? View.GONE : View.VISIBLE);
+        }
         ivPreviewIllustration.setVisibility(hasLoadedImage ? View.GONE : View.VISIBLE);
         View hudBadge = findOptionalViewByName("tvViewfinderBadge");
         if (hudBadge instanceof TextView) {
@@ -7147,6 +7609,7 @@ public class MainActivity extends AppCompatActivity {
         updatePreviewHeight();
         btnOpenCamera.setVisibility(View.VISIBLE);
         btnOpenGallery.setVisibility(View.VISIBLE);
+        refreshRecentRecognitionStrip();
         Log.d(TAG, "Preview UI state updated, hasLoadedImage=" + hasLoadedImage
                 + ", actionButtonsVisibility=" + layoutActionButtons.getVisibility());
     }
@@ -7981,6 +8444,9 @@ public class MainActivity extends AppCompatActivity {
         updateConfirmAnimeResultButtonState();
         updateNavigateButtonState();
         updateNextOptionButtonState();
+        if (resultMode != ResultMode.NONE) {
+            hideRecentRecognitionStrip();
+        }
     }
 
     private boolean hasLocationPermission() {
@@ -8253,6 +8719,200 @@ public class MainActivity extends AppCompatActivity {
         hasSavedCurrentRecord = false;
         updateSaveRecordButtonState();
         appendManagementSupplementToDescription(lastManagementSupplementText);
+        persistRecentRecognitionSnapshot(animeName, locationName, description);
+    }
+
+    private void persistRecentRecognitionSnapshot(
+            @Nullable String animeName,
+            @Nullable String locationName,
+            @Nullable String description
+    ) {
+        if (selectedImageUri == null) {
+            return;
+        }
+        if (isBlank(animeName) && isBlank(locationName)) {
+            return;
+        }
+        String modeName = currentResultMode == ResultMode.DOMESTIC
+                ? IdentifyMode.DOMESTIC.name()
+                : currentResultMode == ResultMode.OVERSEAS
+                        ? IdentifyMode.ANIME.name()
+                        : currentIdentifyMode.name();
+        RecentRecognitionHelper.Snapshot snapshot = new RecentRecognitionHelper.Snapshot(
+                selectedImageUri.toString(),
+                animeName,
+                locationName,
+                description,
+                modeName,
+                System.currentTimeMillis()
+        );
+        if (RecentRecognitionHelper.save(this, snapshot)) {
+            latestRecentRecognition = snapshot;
+        }
+    }
+
+    private void hideRecentRecognitionStrip() {
+        if (cardRecentRecognition != null) {
+            cardRecentRecognition.setVisibility(View.GONE);
+        }
+    }
+
+    private void refreshRecentRecognitionStrip() {
+        if (cardRecentRecognition == null) {
+            return;
+        }
+        boolean resultVisible = cardResult != null && cardResult.getVisibility() == View.VISIBLE;
+        if (resultVisible || hasLoadedPreviewImage || selectedImageUri != null) {
+            cardRecentRecognition.setVisibility(View.GONE);
+            return;
+        }
+        RecentRecognitionHelper.Snapshot snapshot = RecentRecognitionHelper.load(this);
+        latestRecentRecognition = snapshot;
+        if (snapshot == null || !snapshot.hasDisplayContent()) {
+            cardRecentRecognition.setVisibility(View.GONE);
+            return;
+        }
+        if (tvRecentSummary != null) {
+            tvRecentSummary.setText(RecentRecognitionHelper.buildDisplaySummary(snapshot));
+        }
+        if (tvRecentTime != null) {
+            String relativeTime = RecentRecognitionHelper.formatRelativeTime(
+                    snapshot.timestampMs,
+                    System.currentTimeMillis()
+            );
+            tvRecentTime.setText(relativeTime.isEmpty()
+                    ? "最近识别"
+                    : "最近识别 · " + relativeTime);
+        }
+        if (ivRecentThumb != null) {
+            Uri thumbUri = snapshot.photoUri.isEmpty() ? null : Uri.parse(snapshot.photoUri);
+            if (thumbUri != null && canOpenImageUri(thumbUri)) {
+                ivRecentThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                ivRecentThumb.setImageTintList(null);
+                ivRecentThumb.setPadding(0, 0, 0, 0);
+                Glide.with(this)
+                        .load(thumbUri)
+                        .centerCrop()
+                        .into(ivRecentThumb);
+            } else {
+                Glide.with(this).clear(ivRecentThumb);
+                ivRecentThumb.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                int pad = dp(10);
+                ivRecentThumb.setPadding(pad, pad, pad, pad);
+                ivRecentThumb.setImageResource(R.drawable.ic_gallery_photo);
+                AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+                ivRecentThumb.setImageTintList(ColorStateList.valueOf(palette.primary));
+            }
+        }
+        applyRecentRecognitionTheme(AppThemeStyler.paletteForKey(this, colorTheme));
+        cardRecentRecognition.setVisibility(View.VISIBLE);
+    }
+
+    private void applyRecentRecognitionTheme(@NonNull AppThemeStyler.Palette palette) {
+        if (cardRecentRecognition != null) {
+            cardRecentRecognition.setCardBackgroundColor(palette.surfaceElevated);
+            cardRecentRecognition.setStrokeColor(withAlpha(palette.stroke, palette.isDark ? 190 : 215));
+            cardRecentRecognition.setStrokeWidth(dp(1));
+            cardRecentRecognition.setCardElevation(0f);
+        }
+        if (ivRecentThumb != null) {
+            ivRecentThumb.setBackgroundColor(palette.placeholderBg);
+        }
+        if (tvRecentSummary != null) {
+            tvRecentSummary.setTextColor(palette.textPrimary);
+        }
+        if (tvRecentTime != null) {
+            tvRecentTime.setTextColor(palette.textSecondary);
+        }
+        if (tvRecentActionPill != null) {
+            android.graphics.drawable.GradientDrawable pillBg = new android.graphics.drawable.GradientDrawable();
+            pillBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            pillBg.setCornerRadius(dp(999));
+            pillBg.setColor(palette.softPrimaryBg);
+            pillBg.setStroke(dp(1), withAlpha(palette.primary, palette.isDark ? 96 : 64));
+            tvRecentActionPill.setBackground(pillBg);
+            tvRecentActionPill.setTextColor(palette.primary);
+        }
+    }
+
+    private void restoreRecentRecognitionSnapshot() {
+        RecentRecognitionHelper.Snapshot snapshot = latestRecentRecognition != null
+                ? latestRecentRecognition
+                : RecentRecognitionHelper.load(this);
+        if (snapshot == null || !snapshot.hasDisplayContent()) {
+            hideRecentRecognitionStrip();
+            return;
+        }
+        hideRecentRecognitionStrip();
+        boolean photoRestored = false;
+        if (!snapshot.photoUri.isEmpty()) {
+            try {
+                Uri restoredUri = Uri.parse(snapshot.photoUri);
+                if (canOpenImageUri(restoredUri)) {
+                    selectedImageUri = restoredUri;
+                    renderSelectedImage(restoredUri);
+                    photoRestored = true;
+                }
+            } catch (RuntimeException ignored) {
+                photoRestored = false;
+            }
+        }
+        if (!photoRestored && !snapshot.photoUri.isEmpty()) {
+            showToast("原照片已不可读取，已为你恢复上次识别摘要");
+        }
+
+        boolean isDomestic = IdentifyMode.DOMESTIC.name().equals(snapshot.identifyMode);
+        switchResultMode(isDomestic ? ResultMode.DOMESTIC : ResultMode.OVERSEAS);
+        cardResult.setVisibility(View.VISIBLE);
+        chipResultState.setText("最近回看");
+        String relativeTime = RecentRecognitionHelper.formatRelativeTime(
+                snapshot.timestampMs,
+                System.currentTimeMillis()
+        );
+        String modeLabel = RecentRecognitionHelper.formatModeLabel(snapshot.identifyMode);
+        chipConfidence.setText(relativeTime.isEmpty() ? modeLabel : (modeLabel + " · " + relativeTime));
+
+        String safeSummary = chooseFirstNonBlank(
+                snapshot.commentarySummary,
+                "已恢复上次识别摘要，点击「开始识别」可重新深度匹配。"
+        );
+        if (isDomestic) {
+            String domesticTitle = chooseFirstNonBlank(snapshot.title, snapshot.locationName, "最近识别地点");
+            tvAnimeTitle.setText(domesticTitle);
+            tvLocationName.setVisibility(View.GONE);
+            if (tvDomesticAddress != null) {
+                tvDomesticAddress.setText(chooseFirstNonBlank(snapshot.locationName, domesticTitle));
+            }
+            if (tvDomesticIntro != null) {
+                tvDomesticIntro.setText(safeSummary);
+            }
+        } else {
+            tvAnimeTitle.setText(chooseFirstNonBlank(snapshot.title, "最近巡礼识别"));
+            tvLocationName.setVisibility(View.VISIBLE);
+            String locationDisplay = chooseFirstNonBlank(snapshot.locationName, "现实地点待进一步确认");
+            bindLocationMapEntry(locationDisplay);
+        }
+        tvResultSummary.setText(safeSummary);
+        if (tvDesc != null) {
+            tvDesc.setVisibility(View.GONE);
+            tvDesc.setText("");
+        }
+        tvReferenceLabel.setVisibility(View.GONE);
+        setReferenceImageVisibility(View.GONE);
+        hideWorkInfoSection();
+        hideBackendCostSection();
+        clearAnimeCandidateViews();
+        clearSpotCandidateViews();
+        currentAnimeName = snapshot.title;
+        currentLocation = snapshot.locationName;
+        currentDesc = safeSummary;
+        currentLocalUri = selectedImageUri != null ? selectedImageUri.toString() : null;
+        currentReferenceUrl = null;
+        hasSavedCurrentRecord = false;
+        updateSaveRecordButtonState();
+        updateNavigateButtonState();
+        updateNextStepHint();
+        animateResultCardReveal();
     }
 
     private void markAnimeResultPendingConfirmation() {
@@ -9046,12 +9706,118 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showTrialLimitDialog() {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("今日免费试用已用完")
-                .setMessage("注册/登录后可继续使用识别、作品重匹配和后台学习功能。")
-                .setPositiveButton("登录/注册", (dialog, which) -> openAccountPage())
-                .setNegativeButton("稍后再说", null)
-                .show();
+        showActionBottomSheet(
+                "今日免费试用已用完",
+                "注册/登录后可继续使用识别、作品重匹配和后台学习功能。",
+                "登录/注册",
+                this::openAccountPage,
+                "稍后再说"
+        );
+    }
+
+    private void showActionBottomSheet(
+            @NonNull String title,
+            @NonNull String message,
+            @NonNull String primaryLabel,
+            @Nullable Runnable onPrimaryClick,
+            @NonNull String secondaryLabel
+    ) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(28));
+
+        View handle = new View(this);
+        android.graphics.drawable.GradientDrawable handleBg = new android.graphics.drawable.GradientDrawable();
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        handle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(18);
+        root.addView(handle, handleLp);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(19f);
+        tvTitle.setTypeface(tvTitle.getTypeface(), android.graphics.Typeface.BOLD);
+        tvTitle.setTextColor(palette.textPrimary);
+        root.addView(tvTitle);
+
+        TextView tvMessage = new TextView(this);
+        tvMessage.setText(message);
+        tvMessage.setTextSize(14.5f);
+        tvMessage.setLineSpacing(dp(4), 1f);
+        tvMessage.setTextColor(palette.textBody);
+        LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        msgLp.topMargin = dp(10);
+        msgLp.bottomMargin = dp(22);
+        root.addView(tvMessage, msgLp);
+
+        MaterialButton btnPrimary = new MaterialButton(this);
+        btnPrimary.setText(primaryLabel);
+        btnPrimary.setAllCaps(false);
+        btnPrimary.setTextSize(14.5f);
+        btnPrimary.setTypeface(btnPrimary.getTypeface(), android.graphics.Typeface.BOLD);
+        btnPrimary.setCornerRadius(dp(16));
+        btnPrimary.setInsetTop(0);
+        btnPrimary.setInsetBottom(0);
+        btnPrimary.setMinHeight(dp(44));
+        btnPrimary.setMinimumHeight(dp(44));
+        btnPrimary.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        AppThemeStyler.stylePrimaryFilledButton(btnPrimary, palette);
+        UiMotionHelper.attachSpringPress(btnPrimary);
+        btnPrimary.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            dialog.dismiss();
+            if (onPrimaryClick != null) {
+                onPrimaryClick.run();
+            }
+        });
+        root.addView(btnPrimary, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        MaterialButton btnSecondary = new MaterialButton(this);
+        btnSecondary.setText(secondaryLabel);
+        btnSecondary.setAllCaps(false);
+        btnSecondary.setTextSize(14f);
+        btnSecondary.setTypeface(btnSecondary.getTypeface(), android.graphics.Typeface.BOLD);
+        btnSecondary.setCornerRadius(dp(16));
+        btnSecondary.setInsetTop(0);
+        btnSecondary.setInsetBottom(0);
+        btnSecondary.setMinHeight(dp(44));
+        btnSecondary.setMinimumHeight(dp(44));
+        btnSecondary.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnSecondary.setBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
+        btnSecondary.setStrokeWidth(dp(1));
+        btnSecondary.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnSecondary.setTextColor(palette.textPrimary);
+        btnSecondary.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+        UiMotionHelper.attachSpringPress(btnSecondary);
+        btnSecondary.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            dialog.dismiss();
+        });
+        LinearLayout.LayoutParams secondaryLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        secondaryLp.topMargin = dp(10);
+        root.addView(btnSecondary, secondaryLp);
+
+        AppThemeStyler.applyToBottomSheet(this, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
     private String getCurrentManagementAppUserId() {

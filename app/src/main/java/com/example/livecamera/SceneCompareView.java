@@ -27,6 +27,8 @@ import android.view.animation.LinearInterpolator;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.Locale;
+
 /**
  * Interactive 120Hz pilgrimage comparison stage supporting:
  * 1) Curtain split (Before / After swipeable frosted glass divider)
@@ -37,10 +39,20 @@ public class SceneCompareView extends View {
     public static final int MODE_CURTAIN = 0;
     public static final int MODE_OVERLAY = 1;
 
+    public static final float MIN_REAL_SCALE = 0.85f;
+    public static final float MAX_REAL_SCALE = 2.2f;
+    public static final float DEFAULT_REAL_SCALE = 1.0f;
+    private static final float BASE_OFFSET_FRACTION_LIMIT = 0.35f;
+    private static final float MAX_OFFSET_FRACTION_LIMIT = 0.85f;
+    private static final float SCALE_EPSILON = 0.005f;
+    private static final float OFFSET_EPSILON = 0.003f;
+
     private static final long INTRO_DEMO_DURATION_MS = 550L;
     private static final long MODE_CROSSFADE_DURATION_MS = 180L;
     private static final long HANDLE_PRESS_DOWN_MS = 140L;
     private static final long HANDLE_PRESS_UP_MS = 180L;
+    private static final long RESET_ALIGN_DURATION_MS = 190L;
+    private static final long PINCH_STAGGER_WINDOW_MS = 180L;
 
     private static final int ALPHA_HANDLE_FILL = 0xD9;
     private static final int ALPHA_HANDLE_STROKE_REST = 0xE6;
@@ -49,6 +61,53 @@ public class SceneCompareView extends View {
 
     public interface OnProgressChangeListener {
         void onProgressChanged(float fraction);
+    }
+
+    public interface OnAlignmentChangedListener {
+        void onAlignmentChanged(
+                boolean hasCustomAlignment,
+                float scale,
+                float offsetXFraction,
+                float offsetYFraction
+        );
+    }
+
+    /**
+     * Pure-Java alignment state for the user's real-shot layer (scale 0.85x-2.2x + normalized pan).
+     */
+    public static final class AlignmentState {
+        private float scale = DEFAULT_REAL_SCALE;
+        private float offsetXFraction = 0f;
+        private float offsetYFraction = 0f;
+
+        public float getScale() {
+            return scale;
+        }
+
+        public float getOffsetXFraction() {
+            return offsetXFraction;
+        }
+
+        public float getOffsetYFraction() {
+            return offsetYFraction;
+        }
+
+        public boolean hasCustomAlignment() {
+            return isCustomAlignment(scale, offsetXFraction, offsetYFraction);
+        }
+
+        public void set(float nextScale, float nextOffsetXFraction, float nextOffsetYFraction) {
+            float clampedScale = clampScale(nextScale);
+            this.scale = clampedScale;
+            this.offsetXFraction = clampOffsetFraction(nextOffsetXFraction, clampedScale);
+            this.offsetYFraction = clampOffsetFraction(nextOffsetYFraction, clampedScale);
+        }
+
+        public void reset() {
+            this.scale = DEFAULT_REAL_SCALE;
+            this.offsetXFraction = 0f;
+            this.offsetYFraction = 0f;
+        }
     }
 
     private Bitmap animeBitmap;
@@ -61,6 +120,15 @@ public class SceneCompareView extends View {
     private boolean snappedCenter;
     private String referenceLabel;
     private OnProgressChangeListener progressListener;
+    private OnAlignmentChangedListener alignmentChangedListener;
+
+    // Logical fine-tuning alignment on the user's real photo layer
+    private final AlignmentState alignmentState = new AlignmentState();
+
+    // Rendered alignment (animates smoothly back to identity on resetAlignment())
+    private float visualRealScale = DEFAULT_REAL_SCALE;
+    private float visualOffsetXFraction = 0f;
+    private float visualOffsetYFraction = 0f;
 
     private float dividerGlowHalf;
     private float handleRadiusRest;
@@ -73,6 +141,17 @@ public class SceneCompareView extends View {
     private boolean isDraggingOverlay;
     private float overlayTouchStartX;
     private float overlayStartAlpha;
+    private long lastSingleTouchDownMs;
+    private float splitBeforeTouchDown = 0.5f;
+    private float overlayAlphaBeforeTouchDown = 0.5f;
+
+    // Two-finger pinch-zoom & pan tracking
+    private boolean isPinchPanning;
+    private boolean ignoreSingleTouchUntilUp;
+    private float lastPinchFocusX;
+    private float lastPinchFocusY;
+    private float lastPinchSpan;
+    private final float[] pinchGeometryScratch = new float[3];
 
     private int cachedOverlayBadgePercent = -1;
     private String cachedOverlayBadgeText = "叠图透明度 50%";
@@ -83,6 +162,8 @@ public class SceneCompareView extends View {
     private ValueAnimator handlePressAnimator;
     @Nullable
     private ValueAnimator modeCrossfadeAnimator;
+    @Nullable
+    private ValueAnimator resetAlignmentAnimator;
 
     private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint overlayBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -272,6 +353,329 @@ public class SceneCompareView extends View {
         this.progressListener = listener;
     }
 
+    public void setOnAlignmentChangedListener(@Nullable OnAlignmentChangedListener listener) {
+        this.alignmentChangedListener = listener;
+    }
+
+    public float getSplitFraction() {
+        return splitFraction;
+    }
+
+    public float getOverlayAlpha() {
+        return overlayAlpha;
+    }
+
+    public float getRealScale() {
+        return alignmentState.getScale();
+    }
+
+    public float getRealOffsetXFraction() {
+        return alignmentState.getOffsetXFraction();
+    }
+
+    public float getRealOffsetYFraction() {
+        return alignmentState.getOffsetYFraction();
+    }
+
+    public boolean hasCustomAlignment() {
+        return alignmentState.hasCustomAlignment();
+    }
+
+    public void setRealAlignment(float scale, float offsetXFraction, float offsetYFraction) {
+        cancelResetAlignmentAnimator();
+        alignmentState.set(scale, offsetXFraction, offsetYFraction);
+        this.visualRealScale = alignmentState.getScale();
+        this.visualOffsetXFraction = alignmentState.getOffsetXFraction();
+        this.visualOffsetYFraction = alignmentState.getOffsetYFraction();
+        notifyAlignmentChanged();
+        invalidate();
+    }
+
+    public void resetAlignment() {
+        boolean hadCustom = hasCustomAlignment();
+        float startScale = visualRealScale;
+        float startX = visualOffsetXFraction;
+        float startY = visualOffsetYFraction;
+        cancelResetAlignmentAnimator();
+
+        // Update logical alignment immediately so hasCustomAlignment() and export are deterministic
+        alignmentState.reset();
+        notifyAlignmentChanged();
+
+        boolean shouldAnimate = hadCustom
+                && isAttachedToWindow()
+                && areAnimatorsEnabledCompat()
+                && (Math.abs(startScale - DEFAULT_REAL_SCALE) > SCALE_EPSILON
+                || Math.abs(startX) > OFFSET_EPSILON
+                || Math.abs(startY) > OFFSET_EPSILON);
+        if (!shouldAnimate) {
+            visualRealScale = DEFAULT_REAL_SCALE;
+            visualOffsetXFraction = 0f;
+            visualOffsetYFraction = 0f;
+            invalidate();
+            return;
+        }
+
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(RESET_ALIGN_DURATION_MS);
+        animator.setInterpolator(new DecelerateInterpolator());
+        animator.addUpdateListener(anim -> {
+            float t = (float) anim.getAnimatedValue();
+            visualRealScale = startScale + (DEFAULT_REAL_SCALE - startScale) * t;
+            visualOffsetXFraction = startX * (1f - t);
+            visualOffsetYFraction = startY * (1f - t);
+            invalidate();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (resetAlignmentAnimator == animation) {
+                    resetAlignmentAnimator = null;
+                    visualRealScale = alignmentState.getScale();
+                    visualOffsetXFraction = alignmentState.getOffsetXFraction();
+                    visualOffsetYFraction = alignmentState.getOffsetYFraction();
+                    invalidate();
+                }
+            }
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                if (resetAlignmentAnimator == animation) {
+                    resetAlignmentAnimator = null;
+                }
+            }
+        });
+        resetAlignmentAnimator = animator;
+        animator.start();
+    }
+
+    public static float clampScale(float scale) {
+        if (Float.isNaN(scale) || Float.isInfinite(scale)) {
+            return DEFAULT_REAL_SCALE;
+        }
+        return Math.max(MIN_REAL_SCALE, Math.min(MAX_REAL_SCALE, scale));
+    }
+
+    public static float maxOffsetFractionForScale(float scale) {
+        float clampedScale = clampScale(scale);
+        float extra = Math.max(0f, (clampedScale - 1f) * 0.5f);
+        return Math.min(MAX_OFFSET_FRACTION_LIMIT, BASE_OFFSET_FRACTION_LIMIT + extra);
+    }
+
+    public static float clampOffsetFraction(float offsetFraction, float scale) {
+        if (Float.isNaN(offsetFraction) || Float.isInfinite(offsetFraction)) {
+            return 0f;
+        }
+        float limit = maxOffsetFractionForScale(scale);
+        return Math.max(-limit, Math.min(limit, offsetFraction));
+    }
+
+    public static boolean isCustomAlignment(float scale, float offsetXFraction, float offsetYFraction) {
+        return Math.abs(scale - DEFAULT_REAL_SCALE) > SCALE_EPSILON
+                || Math.abs(offsetXFraction) > OFFSET_EPSILON
+                || Math.abs(offsetYFraction) > OFFSET_EPSILON;
+    }
+
+    /**
+     * Renders a high-resolution comparison bitmap using the current alignment, split, or overlay
+     * state. When {@code sideBySide} is true, renders a two-panel "动画原片 × 实拍巡礼" bitmap.
+     */
+    @Nullable
+    public Bitmap renderComparisonBitmap(int width, int height, boolean sideBySide) {
+        if (width <= 0 || height <= 0 || animeBitmap == null || realBitmap == null) {
+            return null;
+        }
+        Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        canvas.drawColor(Color.parseColor("#0F1426"));
+
+        if (sideBySide) {
+            float gap = Math.max(6f, Math.round(width * 0.01f));
+            float panelW = (width - gap) * 0.5f;
+            RectF leftRect = new RectF(0f, 0f, panelW, height);
+            RectF rightRect = new RectF(panelW + gap, 0f, width, height);
+            Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            drawAlignedCenterCrop(canvas, animeBitmap, leftRect, 1f, 0f, 0f, bmpPaint);
+            drawAlignedCenterCrop(
+                    canvas,
+                    realBitmap,
+                    rightRect,
+                    alignmentState.getScale(),
+                    alignmentState.getOffsetXFraction(),
+                    alignmentState.getOffsetYFraction(),
+                    bmpPaint
+            );
+            float badgeScale = Math.max(1f, width / 720f);
+            drawStandaloneCornerBadge(canvas, "动画原片", leftRect.left + 16f * badgeScale,
+                    leftRect.top + 16f * badgeScale, false, badgeScale);
+            drawStandaloneCornerBadge(canvas, "实拍巡礼", rightRect.right - 16f * badgeScale,
+                    rightRect.top + 16f * badgeScale, true, badgeScale);
+        } else {
+            RectF target = new RectF(0f, 0f, width, height);
+            renderCompositeToRect(
+                    canvas,
+                    target,
+                    animeBitmap,
+                    realBitmap,
+                    compareMode,
+                    splitFraction,
+                    overlayAlpha,
+                    alignmentState.getScale(),
+                    alignmentState.getOffsetXFraction(),
+                    alignmentState.getOffsetYFraction(),
+                    true,
+                    "动画原片",
+                    "实拍巡礼"
+            );
+        }
+        return out;
+    }
+
+    public static void renderCompositeToRect(
+            @NonNull Canvas canvas,
+            @NonNull RectF targetRect,
+            @NonNull Bitmap anime,
+            @NonNull Bitmap real,
+            int mode,
+            float splitFrac,
+            float overlayAlphaVal,
+            float scaleMultiplier,
+            float offsetXFrac,
+            float offsetYFrac,
+            boolean drawBadges,
+            @Nullable String animeBadgeText,
+            @Nullable String realBadgeText
+    ) {
+        if (targetRect.width() <= 0f || targetRect.height() <= 0f) {
+            return;
+        }
+        Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        drawAlignedCenterCrop(canvas, real, targetRect, scaleMultiplier, offsetXFrac, offsetYFrac, basePaint);
+
+        float badgeScale = Math.max(0.85f, targetRect.width() / 720f);
+        float margin = 16f * badgeScale;
+
+        if (mode == MODE_OVERLAY) {
+            Paint overPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            overPaint.setAlpha(scaleAlpha(255, clamp01(overlayAlphaVal)));
+            drawAlignedCenterCrop(canvas, anime, targetRect, 1f, 0f, 0f, overPaint);
+            if (drawBadges) {
+                int pct = Math.round(clamp01(overlayAlphaVal) * 100f);
+                drawStandaloneCornerBadge(
+                        canvas,
+                        "原片叠图 " + pct + "%",
+                        targetRect.left + margin,
+                        targetRect.top + margin,
+                        false,
+                        badgeScale
+                );
+            }
+            return;
+        }
+
+        float clampedSplit = Math.max(0.05f, Math.min(0.95f, splitFrac));
+        float splitX = targetRect.left + targetRect.width() * clampedSplit;
+        canvas.save();
+        canvas.clipRect(targetRect.left, targetRect.top, splitX, targetRect.bottom);
+        drawAlignedCenterCrop(canvas, anime, targetRect, 1f, 0f, 0f, basePaint);
+        canvas.restore();
+
+        float glowHalf = Math.max(8f, targetRect.width() * 0.012f);
+        Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glowPaint.setShader(new LinearGradient(
+                splitX - glowHalf, 0f, splitX + glowHalf, 0f,
+                new int[] {Color.TRANSPARENT, Color.parseColor("#8822D3EE"), Color.TRANSPARENT},
+                new float[] {0f, 0.5f, 1f},
+                Shader.TileMode.CLAMP
+        ));
+        canvas.drawRect(splitX - glowHalf, targetRect.top, splitX + glowHalf, targetRect.bottom, glowPaint);
+
+        Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        linePaint.setColor(Color.WHITE);
+        linePaint.setStrokeWidth(Math.max(2f, targetRect.width() * 0.0028f));
+        canvas.drawLine(splitX, targetRect.top, splitX, targetRect.bottom, linePaint);
+
+        if (drawBadges) {
+            if (clampedSplit > 0.16f && animeBadgeText != null && !animeBadgeText.isEmpty()) {
+                drawStandaloneCornerBadge(
+                        canvas, animeBadgeText, targetRect.left + margin, targetRect.top + margin, false, badgeScale);
+            }
+            if (clampedSplit < 0.84f && realBadgeText != null && !realBadgeText.isEmpty()) {
+                drawStandaloneCornerBadge(
+                        canvas, realBadgeText, targetRect.right - margin, targetRect.top + margin, true, badgeScale);
+            }
+        }
+    }
+
+    public static void drawAlignedCenterCrop(
+            @NonNull Canvas canvas,
+            @NonNull Bitmap bmp,
+            @NonNull RectF targetRect,
+            float scaleMultiplier,
+            float offsetXFraction,
+            float offsetYFraction,
+            @NonNull Paint paint
+    ) {
+        int bw = bmp.getWidth();
+        int bh = bmp.getHeight();
+        if (bw <= 0 || bh <= 0 || targetRect.width() <= 0f || targetRect.height() <= 0f) {
+            return;
+        }
+        float clampedScale = clampScale(scaleMultiplier);
+        float clampedOx = clampOffsetFraction(offsetXFraction, clampedScale);
+        float clampedOy = clampOffsetFraction(offsetYFraction, clampedScale);
+        float baseScale = Math.max(targetRect.width() / bw, targetRect.height() / bh);
+        float effectiveScale = baseScale * clampedScale;
+        float centerX = targetRect.centerX() + clampedOx * targetRect.width();
+        float centerY = targetRect.centerY() + clampedOy * targetRect.height();
+        float dx = centerX - bw * effectiveScale * 0.5f;
+        float dy = centerY - bh * effectiveScale * 0.5f;
+        Matrix matrix = new Matrix();
+        matrix.setScale(effectiveScale, effectiveScale);
+        matrix.postTranslate(dx, dy);
+        canvas.save();
+        canvas.clipRect(targetRect);
+        canvas.drawBitmap(bmp, matrix, paint);
+        canvas.restore();
+    }
+
+    private static void drawStandaloneCornerBadge(
+            @NonNull Canvas canvas,
+            @NonNull String text,
+            float anchorX,
+            float topY,
+            boolean alignRight,
+            float scaleFactor
+    ) {
+        Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        textPaint.setColor(Color.WHITE);
+        textPaint.setTextSize(15f * scaleFactor);
+        textPaint.setFakeBoldText(true);
+
+        float padH = 12f * scaleFactor;
+        float padV = 6f * scaleFactor;
+        float textW = textPaint.measureText(text);
+        Paint.FontMetrics fm = textPaint.getFontMetrics();
+        float textH = fm.descent - fm.ascent;
+        float boxW = textW + padH * 2f;
+        float boxH = textH + padV * 2f;
+        float left = alignRight ? anchorX - boxW : anchorX;
+        RectF rect = new RectF(left, topY, left + boxW, topY + boxH);
+
+        Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bgPaint.setColor(Color.parseColor("#B8131830"));
+        Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setStrokeWidth(Math.max(1f, 1.2f * scaleFactor));
+        strokePaint.setColor(Color.parseColor("#4DFFFFFF"));
+
+        float radius = boxH * 0.5f;
+        canvas.drawRoundRect(rect, radius, radius, bgPaint);
+        canvas.drawRoundRect(rect, radius, radius, strokePaint);
+        canvas.drawText(text, left + padH, topY + padV - fm.ascent, textPaint);
+    }
+
     public void playIntroCurtainDemo() {
         cancelIntroDemo();
         if (compareMode != MODE_CURTAIN
@@ -324,6 +728,7 @@ public class SceneCompareView extends View {
         cancelIntroDemo();
         cancelHandlePressAnimator(true);
         cancelModeCrossfade(true);
+        cancelResetAlignmentAnimator();
     }
 
     @Override
@@ -332,9 +737,126 @@ public class SceneCompareView extends View {
             return super.onTouchEvent(event);
         }
         int action = event.getActionMasked();
+
+        // Two-finger pinch-zoom & pan on the user's real photo layer
+        if (action == MotionEvent.ACTION_POINTER_DOWN && event.getPointerCount() >= 2) {
+            cancelIntroDemo();
+            cancelResetAlignmentAnimator();
+            // If the second finger arrived shortly after ACTION_DOWN, restore single-finger move
+            if (event.getEventTime() - lastSingleTouchDownMs <= PINCH_STAGGER_WINDOW_MS) {
+                if (compareMode == MODE_CURTAIN) {
+                    splitFraction = splitBeforeTouchDown;
+                    if (progressListener != null) {
+                        progressListener.onProgressChanged(splitFraction);
+                    }
+                } else {
+                    overlayAlpha = overlayAlphaBeforeTouchDown;
+                    if (progressListener != null) {
+                        progressListener.onProgressChanged(overlayAlpha);
+                    }
+                }
+            }
+            if (isDraggingCurtain) {
+                isDraggingCurtain = false;
+                animateHandlePress(false);
+            }
+            isDraggingOverlay = false;
+            isPinchPanning = true;
+            ignoreSingleTouchUntilUp = true;
+            if (getParent() != null) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            if (computeTwoFingerGeometry(event, -1, pinchGeometryScratch)) {
+                lastPinchFocusX = pinchGeometryScratch[0];
+                lastPinchFocusY = pinchGeometryScratch[1];
+                lastPinchSpan = pinchGeometryScratch[2];
+            }
+            invalidate();
+            return true;
+        }
+
+        if (action == MotionEvent.ACTION_POINTER_UP && isPinchPanning) {
+            int skipIndex = event.getActionIndex();
+            if (event.getPointerCount() - 1 >= 2
+                    && computeTwoFingerGeometry(event, skipIndex, pinchGeometryScratch)) {
+                lastPinchFocusX = pinchGeometryScratch[0];
+                lastPinchFocusY = pinchGeometryScratch[1];
+                lastPinchSpan = pinchGeometryScratch[2];
+            } else {
+                isPinchPanning = false;
+                invalidate();
+            }
+            return true;
+        }
+
+        if (isPinchPanning) {
+            if (action == MotionEvent.ACTION_MOVE) {
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                if (event.getPointerCount() >= 2
+                        && frameRect.width() > 1f
+                        && frameRect.height() > 1f
+                        && computeTwoFingerGeometry(event, -1, pinchGeometryScratch)) {
+                    float focusX = pinchGeometryScratch[0];
+                    float focusY = pinchGeometryScratch[1];
+                    float span = pinchGeometryScratch[2];
+
+                    float oldScale = alignmentState.getScale();
+                    float newScale = oldScale;
+                    float minSpan = dp(16f);
+                    if (lastPinchSpan > minSpan && span > minSpan) {
+                        float scaleFactor = Math.max(0.75f, Math.min(1.35f, span / lastPinchSpan));
+                        newScale = clampScale(oldScale * scaleFactor);
+                    }
+
+                    float dfx = focusX - lastPinchFocusX;
+                    float dfy = focusY - lastPinchFocusY;
+                    float curCx = frameRect.centerX() + alignmentState.getOffsetXFraction() * frameRect.width();
+                    float curCy = frameRect.centerY() + alignmentState.getOffsetYFraction() * frameRect.height();
+                    float scaleRatio = oldScale > 0f ? (newScale / oldScale) : 1f;
+                    float newCx = curCx + dfx + (focusX - curCx) * (1f - scaleRatio);
+                    float newCy = curCy + dfy + (focusY - curCy) * (1f - scaleRatio);
+
+                    float nextOx = (newCx - frameRect.centerX()) / frameRect.width();
+                    float nextOy = (newCy - frameRect.centerY()) / frameRect.height();
+
+                    alignmentState.set(newScale, nextOx, nextOy);
+                    visualRealScale = alignmentState.getScale();
+                    visualOffsetXFraction = alignmentState.getOffsetXFraction();
+                    visualOffsetYFraction = alignmentState.getOffsetYFraction();
+
+                    lastPinchFocusX = focusX;
+                    lastPinchFocusY = focusY;
+                    lastPinchSpan = span;
+
+                    notifyAlignmentChanged();
+                    invalidate();
+                }
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                isPinchPanning = false;
+                ignoreSingleTouchUntilUp = false;
+                invalidate();
+                return true;
+            }
+            return true;
+        }
+
+        if (ignoreSingleTouchUntilUp) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                ignoreSingleTouchUntilUp = false;
+                invalidate();
+            }
+            return true;
+        }
+
         if (compareMode == MODE_CURTAIN) {
             if (action == MotionEvent.ACTION_DOWN) {
                 cancelIntroDemo();
+                lastSingleTouchDownMs = event.getEventTime();
+                splitBeforeTouchDown = splitFraction;
                 isDraggingCurtain = true;
                 animateHandlePress(true);
                 if (getParent() != null) {
@@ -343,7 +865,7 @@ public class SceneCompareView extends View {
                 updateSplitFromTouch(event.getX());
                 return true;
             }
-            if (action == MotionEvent.ACTION_MOVE) {
+            if (action == MotionEvent.ACTION_MOVE && isDraggingCurtain) {
                 if (getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
@@ -363,6 +885,8 @@ public class SceneCompareView extends View {
         if (compareMode == MODE_OVERLAY) {
             if (action == MotionEvent.ACTION_DOWN) {
                 cancelIntroDemo();
+                lastSingleTouchDownMs = event.getEventTime();
+                overlayAlphaBeforeTouchDown = overlayAlpha;
                 isDraggingOverlay = true;
                 overlayTouchStartX = event.getX();
                 overlayStartAlpha = overlayAlpha;
@@ -396,6 +920,34 @@ public class SceneCompareView extends View {
             }
         }
         return super.onTouchEvent(event);
+    }
+
+    private static boolean computeTwoFingerGeometry(MotionEvent event, int skipIndex, float[] out) {
+        int count = event.getPointerCount();
+        int first = -1;
+        int second = -1;
+        for (int i = 0; i < count; i++) {
+            if (i == skipIndex) {
+                continue;
+            }
+            if (first < 0) {
+                first = i;
+            } else {
+                second = i;
+                break;
+            }
+        }
+        if (first < 0 || second < 0) {
+            return false;
+        }
+        float x0 = event.getX(first);
+        float y0 = event.getY(first);
+        float x1 = event.getX(second);
+        float y1 = event.getY(second);
+        out[0] = (x0 + x1) * 0.5f;
+        out[1] = (y0 + y1) * 0.5f;
+        out[2] = (float) Math.hypot(x1 - x0, y1 - y0);
+        return true;
     }
 
     private void updateSplitFromTouch(float touchX) {
@@ -447,13 +999,13 @@ public class SceneCompareView extends View {
             return;
         }
         if (animeBitmap == null) {
-            drawBitmapCenterCrop(canvas, realBitmap, bitmapPaint);
-            drawCornerBadge(canvas, "REAL · 我的实拍", w - dp(12f), dp(12f), true, 1f);
+            drawRealBitmapAligned(canvas, realBitmap, bitmapPaint);
+            drawCornerBadge(canvas, "实拍巡礼", w - dp(12f), dp(12f), true, 1f);
             return;
         }
 
-        // Base layer shared by both modes: user's real photo at full opacity
-        drawBitmapCenterCrop(canvas, realBitmap, bitmapPaint);
+        // Base layer shared by both modes: user's real photo with pinch/pan fine alignment
+        drawRealBitmapAligned(canvas, realBitmap, bitmapPaint);
 
         float curtainWeight;
         float overlayWeight;
@@ -471,6 +1023,13 @@ public class SceneCompareView extends View {
         }
         if (curtainWeight > 0.005f) {
             drawCurtainLayer(canvas, w, h, curtainWeight);
+        }
+
+        if (isPinchPanning) {
+            String zoomBadge = String.format(Locale.US, "实拍微调 · %.2f×", visualRealScale);
+            float badgeWidth = labelTextPaint.measureText(zoomBadge) + dp(20f);
+            float topY = Math.max(dp(12f), h - dp(40f));
+            drawCornerBadge(canvas, zoomBadge, (w - badgeWidth) * 0.5f, topY, false, 1f);
         }
     }
 
@@ -538,7 +1097,7 @@ public class SceneCompareView extends View {
         float leftBadgeAlpha = clamp01((splitFraction - 0.08f) / 0.10f) * layerAlpha;
         float rightBadgeAlpha = clamp01((0.92f - splitFraction) / 0.10f) * layerAlpha;
         drawCornerBadge(canvas, referenceLabel, dp(12f), dp(12f), false, leftBadgeAlpha);
-        drawCornerBadge(canvas, "REAL · 实拍", w - dp(12f), dp(12f), true, rightBadgeAlpha);
+        drawCornerBadge(canvas, "实拍巡礼", w - dp(12f), dp(12f), true, rightBadgeAlpha);
     }
 
     private void drawOverlayLayer(Canvas canvas, float layerAlpha) {
@@ -569,6 +1128,46 @@ public class SceneCompareView extends View {
         canvas.clipRect(frameRect);
         canvas.drawBitmap(bmp, drawMatrix, paint);
         canvas.restore();
+    }
+
+    private void drawRealBitmapAligned(Canvas canvas, Bitmap bmp, Paint paint) {
+        int bw = bmp.getWidth();
+        int bh = bmp.getHeight();
+        if (bw <= 0 || bh <= 0 || frameRect.width() <= 0f || frameRect.height() <= 0f) {
+            return;
+        }
+        float baseScale = Math.max(frameRect.width() / bw, frameRect.height() / bh);
+        float effectiveScale = baseScale * clampScale(visualRealScale);
+        float centerX = frameRect.centerX() + visualOffsetXFraction * frameRect.width();
+        float centerY = frameRect.centerY() + visualOffsetYFraction * frameRect.height();
+        float dx = centerX - bw * effectiveScale * 0.5f;
+        float dy = centerY - bh * effectiveScale * 0.5f;
+        drawMatrix.reset();
+        drawMatrix.setScale(effectiveScale, effectiveScale);
+        drawMatrix.postTranslate(dx, dy);
+        canvas.save();
+        canvas.clipRect(frameRect);
+        canvas.drawBitmap(bmp, drawMatrix, paint);
+        canvas.restore();
+    }
+
+    private void notifyAlignmentChanged() {
+        if (alignmentChangedListener != null) {
+            alignmentChangedListener.onAlignmentChanged(
+                    alignmentState.hasCustomAlignment(),
+                    alignmentState.getScale(),
+                    alignmentState.getOffsetXFraction(),
+                    alignmentState.getOffsetYFraction()
+            );
+        }
+    }
+
+    private void cancelResetAlignmentAnimator() {
+        ValueAnimator active = resetAlignmentAnimator;
+        resetAlignmentAnimator = null;
+        if (active != null) {
+            active.cancel();
+        }
     }
 
     private void drawCornerBadge(

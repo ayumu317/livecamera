@@ -1,5 +1,8 @@
 package com.example.livecamera;
 
+import android.animation.ObjectAnimator;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -9,6 +12,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
@@ -17,6 +21,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -25,7 +30,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
+import androidx.core.widget.NestedScrollView;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
@@ -75,11 +80,22 @@ public final class MyPaWorkspaceController {
     private final PaMobileBridgeClient bridgeClient;
     private final AgentModelSettings modelSettings;
 
+    @Nullable private final NestedScrollView scrollWorkspace;
     private final MaterialCardView cardStatus;
     private final View viewStatusDot;
     private final TextView tvStatusTitle;
     private final TextView tvStatusSubtitle;
     private final TextView tvConnectionBadge;
+    @Nullable private final View layoutCockpitBar;
+    @Nullable private final View tileKpiActive;
+    @Nullable private final TextView tvKpiActiveCount;
+    @Nullable private final TextView tvKpiActiveLabel;
+    @Nullable private final View tileKpiAttention;
+    @Nullable private final TextView tvKpiAttentionCount;
+    @Nullable private final TextView tvKpiAttentionLabel;
+    @Nullable private final View tileKpiQueued;
+    @Nullable private final TextView tvKpiQueuedCount;
+    @Nullable private final TextView tvKpiQueuedLabel;
     private final MaterialButton btnRefresh;
     private final MaterialButton btnDevices;
     private final View spacerDispatch;
@@ -108,6 +124,7 @@ public final class MyPaWorkspaceController {
     private final View layoutActionsSection;
     private final TextView tvActionsCount;
     private final LinearLayout layoutActionsList;
+    @Nullable private final View layoutTasksHeader;
     private final TextView tvSyncBanner;
     private final MaterialCardView cardEmpty;
     @Nullable private final TextView tvEmptyBadge;
@@ -122,7 +139,24 @@ public final class MyPaWorkspaceController {
     private boolean isEnrollmentBusy;
     private boolean isManagementPollingScheduled;
     private boolean isTestPreviewMode;
+    private boolean statusDotShouldPulse;
     private int reconnectAttempt;
+    @Nullable private ObjectAnimator statusDotPulseAnimator;
+
+    private final View.OnAttachStateChangeListener statusDotAttachListener =
+            new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(@NonNull View v) {
+                    if (statusDotShouldPulse) {
+                        updateStatusDotPulse(true);
+                    }
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(@NonNull View v) {
+                    stopStatusDotPulse();
+                }
+            };
 
     @Nullable private String activeAccountKey;
     @Nullable private PaMobileBridgeClient.StreamHandle streamHandle;
@@ -189,11 +223,24 @@ public final class MyPaWorkspaceController {
         this.bridgeClient = bridgeClient;
         this.modelSettings = modelSettings;
 
+        this.scrollWorkspace = rootView instanceof NestedScrollView
+                ? (NestedScrollView) rootView
+                : rootView.findViewById(R.id.scrollMyPaWorkspace);
         this.cardStatus = rootView.findViewById(R.id.cardMyPaStatus);
         this.viewStatusDot = rootView.findViewById(R.id.viewMyPaStatusDot);
         this.tvStatusTitle = rootView.findViewById(R.id.tvMyPaStatusTitle);
         this.tvStatusSubtitle = rootView.findViewById(R.id.tvMyPaStatusSubtitle);
         this.tvConnectionBadge = rootView.findViewById(R.id.tvMyPaConnectionBadge);
+        this.layoutCockpitBar = rootView.findViewById(R.id.layoutMyPaCockpitBar);
+        this.tileKpiActive = rootView.findViewById(R.id.tileMyPaKpiActive);
+        this.tvKpiActiveCount = rootView.findViewById(R.id.tvMyPaKpiActiveCount);
+        this.tvKpiActiveLabel = rootView.findViewById(R.id.tvMyPaKpiActiveLabel);
+        this.tileKpiAttention = rootView.findViewById(R.id.tileMyPaKpiAttention);
+        this.tvKpiAttentionCount = rootView.findViewById(R.id.tvMyPaKpiAttentionCount);
+        this.tvKpiAttentionLabel = rootView.findViewById(R.id.tvMyPaKpiAttentionLabel);
+        this.tileKpiQueued = rootView.findViewById(R.id.tileMyPaKpiQueued);
+        this.tvKpiQueuedCount = rootView.findViewById(R.id.tvMyPaKpiQueuedCount);
+        this.tvKpiQueuedLabel = rootView.findViewById(R.id.tvMyPaKpiQueuedLabel);
         this.btnRefresh = rootView.findViewById(R.id.btnMyPaRefresh);
         this.btnDevices = rootView.findViewById(R.id.btnMyPaDevices);
         this.spacerDispatch = rootView.findViewById(R.id.spacerMyPaDispatch);
@@ -222,6 +269,7 @@ public final class MyPaWorkspaceController {
         this.layoutActionsSection = rootView.findViewById(R.id.layoutMyPaActionsSection);
         this.tvActionsCount = rootView.findViewById(R.id.tvMyPaActionsCount);
         this.layoutActionsList = rootView.findViewById(R.id.layoutMyPaActionsList);
+        this.layoutTasksHeader = rootView.findViewById(R.id.layoutMyPaTasksHeader);
         this.tvSyncBanner = rootView.findViewById(R.id.tvMyPaSyncBanner);
         this.cardEmpty = rootView.findViewById(R.id.cardMyPaEmpty);
         this.tvEmptyBadge = rootView.findViewById(R.id.tvMyPaEmptyBadge);
@@ -286,6 +334,30 @@ public final class MyPaWorkspaceController {
         }
         if (btnCopyTicket != null) {
             UiMotionHelper.attachSpringPress(btnCopyTicket);
+        }
+        if (viewStatusDot != null) {
+            viewStatusDot.addOnAttachStateChangeListener(statusDotAttachListener);
+        }
+        if (tileKpiActive != null) {
+            UiMotionHelper.attachSpringPress(tileKpiActive);
+            tileKpiActive.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                smoothScrollToSection(resolveTasksScrollTarget());
+            });
+        }
+        if (tileKpiAttention != null) {
+            UiMotionHelper.attachSpringPress(tileKpiAttention);
+            tileKpiAttention.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                smoothScrollToSection(resolveAttentionScrollTarget());
+            });
+        }
+        if (tileKpiQueued != null) {
+            UiMotionHelper.attachSpringPress(tileKpiQueued);
+            tileKpiQueued.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                smoothScrollToSection(resolveQueuedScrollTarget());
+            });
         }
 
         btnRefresh.setOnClickListener(v -> {
@@ -404,6 +476,7 @@ public final class MyPaWorkspaceController {
 
     public void onHidden() {
         isVisible = false;
+        stopStatusDotPulse();
         stopManagementPolling();
         stopLiveSync();
     }
@@ -424,6 +497,7 @@ public final class MyPaWorkspaceController {
 
     public void onPause() {
         isResumed = false;
+        stopStatusDotPulse();
         stopManagementPolling();
         stopLiveSync();
     }
@@ -432,6 +506,11 @@ public final class MyPaWorkspaceController {
         isDestroyed = true;
         isVisible = false;
         isResumed = false;
+        statusDotShouldPulse = false;
+        stopStatusDotPulse();
+        if (viewStatusDot != null) {
+            viewStatusDot.removeOnAttachStateChangeListener(statusDotAttachListener);
+        }
         stopManagementPolling();
         stopLiveSync();
         if (activeDispatchSheet != null && activeDispatchSheet.dialog.isShowing()) {
@@ -475,6 +554,11 @@ public final class MyPaWorkspaceController {
         }
         stylePrimaryButton(btnPairSubmit, palette);
         stylePrimaryButton(btnGoLogin, palette);
+        if (layoutCockpitBar != null && layoutCockpitBar.getVisibility() == View.VISIBLE) {
+            MyPaCockpitHelper.CockpitSummary summary =
+                    MyPaCockpitHelper.computeSummary(currentSnapshot, currentManagement);
+            bindCockpitSummaryBar(summary, palette);
+        }
     }
 
     private boolean hasLiveAccountAndBinding() {
@@ -957,9 +1041,13 @@ public final class MyPaWorkspaceController {
         tvStatusTitle.setText("请先登录巡礼账号");
         tvStatusSubtitle.setText("登录后可将手机与本人桌面个人助手配对");
         updateStatusDot(0xFF94A3B8);
+        updateStatusDotPulse(false);
         updateConnectionBadge("未登录", PaMobileModels.PhaseTone.NEUTRAL);
         callbacks.onHeaderBadgeChanged("未登录");
         setHeaderDispatchVisible(false);
+        if (layoutCockpitBar != null) {
+            layoutCockpitBar.setVisibility(View.GONE);
+        }
 
         cardLoginRequired.setVisibility(View.VISIBLE);
         cardPairing.setVisibility(View.GONE);
@@ -971,9 +1059,13 @@ public final class MyPaWorkspaceController {
         tvStatusTitle.setText("尚未配对桌面 PA");
         tvStatusSubtitle.setText("当前账号：" + displayName + " · 绑定后自动同步桌面任务");
         updateStatusDot(0xFFF59E0B);
+        updateStatusDotPulse(false);
         updateConnectionBadge("待配对", PaMobileModels.PhaseTone.WAITING);
         callbacks.onHeaderBadgeChanged("待配对");
         setHeaderDispatchVisible(false);
+        if (layoutCockpitBar != null) {
+            layoutCockpitBar.setVisibility(View.GONE);
+        }
 
         cardLoginRequired.setVisibility(View.GONE);
         cardPairing.setVisibility(View.VISIBLE);
@@ -1005,6 +1097,7 @@ public final class MyPaWorkspaceController {
             String revPart = rev == null ? "" : " · 版本 #" + rev;
             tvStatusSubtitle.setText("已绑定设备：" + devName + revPart);
             updateStatusDot(0xFF10B981);
+            updateStatusDotPulse(true);
             updateConnectionBadge("在线", PaMobileModels.PhaseTone.SUCCESS);
             callbacks.onHeaderBadgeChanged(currentSnapshot.tasks.isEmpty() ? "PA 在线" : currentSnapshot.tasks.size() + " 项任务");
             tvSyncBanner.setText("实时同步中 · 共 " + currentSnapshot.tasks.size() + " 项");
@@ -1012,9 +1105,17 @@ public final class MyPaWorkspaceController {
             tvStatusTitle.setText("桌面 PA 当前离线");
             tvStatusSubtitle.setText("已绑定设备：" + devName + " · 电脑上线后自动恢复同步，支持发起排队派单");
             updateStatusDot(0xFF94A3B8);
+            updateStatusDotPulse(false);
             updateConnectionBadge("离线", PaMobileModels.PhaseTone.NEUTRAL);
             callbacks.onHeaderBadgeChanged("PA 离线");
             tvSyncBanner.setText("桌面离线 · 已清空临时任务视图");
+        }
+
+        if (layoutCockpitBar != null) {
+            layoutCockpitBar.setVisibility(View.VISIBLE);
+            MyPaCockpitHelper.CockpitSummary summary =
+                    MyPaCockpitHelper.computeSummary(currentSnapshot, currentManagement);
+            bindCockpitSummaryBar(summary, palette);
         }
 
         renderActionsSection(palette);
@@ -1082,7 +1183,9 @@ public final class MyPaWorkspaceController {
             tvActionsCount.setText(activeOrWaitingConfirm > 0
                     ? activeOrWaitingConfirm + " 项待处理 / 同步中"
                     : "共 " + actions.size() + " 条记录");
-            tvActionsCount.setTextColor(activeOrWaitingConfirm > 0 ? palette.primary : palette.textSecondary);
+            tvActionsCount.setTextColor(activeOrWaitingConfirm > 0
+                    ? resolveAccentTextColor(palette)
+                    : palette.textSecondary);
         }
 
         LayoutInflater inflater = LayoutInflater.from(activity);
@@ -1109,6 +1212,10 @@ public final class MyPaWorkspaceController {
         TextView tvTitle = cardView.findViewById(R.id.tvPaActionTitle);
         TextView tvStageBadge = cardView.findViewById(R.id.tvPaActionStageBadge);
         TextView tvSummary = cardView.findViewById(R.id.tvPaActionSummary);
+        View layoutTimelineStrip = cardView.findViewById(R.id.layoutPaActionTimelineStrip);
+        View viewTimelineDot = cardView.findViewById(R.id.viewPaActionTimelineDot);
+        TextView tvTimelinePill = cardView.findViewById(R.id.tvPaActionTimelinePill);
+        TextView tvTimelineHint = cardView.findViewById(R.id.tvPaActionTimelineHint);
         View layoutStepper = cardView.findViewById(R.id.layoutPaActionStepper);
         View step1 = cardView.findViewById(R.id.viewPaActionStep1);
         View step2 = cardView.findViewById(R.id.viewPaActionStep2);
@@ -1119,6 +1226,7 @@ public final class MyPaWorkspaceController {
 
         View layoutPreviewBox = cardView.findViewById(R.id.layoutPaActionPreviewBox);
         TextView tvPreviewHeader = cardView.findViewById(R.id.tvPaActionPreviewHeader);
+        TextView tvPreviewBadge = cardView.findViewById(R.id.tvPaActionPreviewBadge);
         TextView tvPreviewAction = cardView.findViewById(R.id.tvPaActionPreviewAction);
         TextView tvPreviewResource = cardView.findViewById(R.id.tvPaActionPreviewResource);
         TextView tvPreviewCommand = cardView.findViewById(R.id.tvPaActionPreviewCommand);
@@ -1157,6 +1265,16 @@ public final class MyPaWorkspaceController {
 
         tvSummary.setText(describeActionSummary(action));
         tvSummary.setTextColor(palette.textSecondary);
+
+        MyPaCockpitHelper.StageProgress actionProgress = MyPaCockpitHelper.resolveActionStage(action);
+        bindStageStrip(
+                layoutTimelineStrip,
+                viewTimelineDot,
+                tvTimelinePill,
+                tvTimelineHint,
+                actionProgress,
+                palette
+        );
 
         boolean isDispatch = PaMobileModels.ACTION_KIND_DISPATCH.equals(action.kind);
         if (isDispatch) {
@@ -1206,7 +1324,10 @@ public final class MyPaWorkspaceController {
         if (action.needsConfirmation()) {
             layoutPreviewBox.setVisibility(View.VISIBLE);
             styleInsetBox(layoutPreviewBox, palette);
-            tvPreviewHeader.setTextColor(palette.primary);
+            tvPreviewHeader.setTextColor(resolveAccentTextColor(palette));
+            if (tvPreviewBadge != null) {
+                styleStatusPill(tvPreviewBadge, "待确认", PaMobileModels.PhaseTone.WAITING, palette);
+            }
             bindActionPreviewFields(
                     action.preview,
                     tvPreviewAction,
@@ -1450,7 +1571,7 @@ public final class MyPaWorkspaceController {
         tvCommit.setText("本地提交：" + (commitAllowed
                 ? "允许（仅创建本地提交，不涉及推送或发布）"
                 : "不创建本地提交"));
-        tvCommit.setTextColor(commitAllowed ? palette.primary : palette.textSecondary);
+        tvCommit.setTextColor(commitAllowed ? resolveAccentTextColor(palette) : palette.textSecondary);
     }
 
     private void bindTaskCard(
@@ -1459,11 +1580,18 @@ public final class MyPaWorkspaceController {
             @NonNull AppThemeStyler.Palette palette,
             boolean desktopOnline
     ) {
+        PaMobileModels.TaskControlItem control = desktopOnline && currentManagement.online
+                ? currentManagement.findTaskControl(task.id)
+                : null;
+        MyPaCockpitHelper.StageProgress stageProgress = MyPaCockpitHelper.resolveTaskStage(task, control);
+
         if (card instanceof MaterialCardView) {
             MaterialCardView mcv = (MaterialCardView) card;
             mcv.setCardElevation(0f);
             mcv.setCardBackgroundColor(palette.surface);
-            mcv.setStrokeColor(palette.stroke);
+            mcv.setStrokeColor(stageProgress.requiresAttention
+                    ? resolveAmberStrokeColor(palette)
+                    : palette.stroke);
             mcv.setStrokeWidth(Math.max(1, dp(1)));
         }
         PaMobileModels.PhaseMeta meta = task.phaseMeta();
@@ -1471,12 +1599,18 @@ public final class MyPaWorkspaceController {
         TextView tvTitle = card.findViewById(R.id.tvPaTaskTitle);
         TextView tvPhaseBadge = card.findViewById(R.id.tvPaTaskPhaseBadge);
         TextView tvDesc = card.findViewById(R.id.tvPaTaskDesc);
+        View layoutStageStrip = card.findViewById(R.id.layoutPaTaskStageStrip);
+        View viewStageDot = card.findViewById(R.id.viewPaTaskStageDot);
+        TextView tvStagePill = card.findViewById(R.id.tvPaTaskStagePill);
+        TextView tvStageProgression = card.findViewById(R.id.tvPaTaskStageProgression);
         View step1 = card.findViewById(R.id.viewPaStep1);
         View step2 = card.findViewById(R.id.viewPaStep2);
         View step3 = card.findViewById(R.id.viewPaStep3);
+        View step4 = card.findViewById(R.id.viewPaStep4);
         TextView tvStep1Label = card.findViewById(R.id.tvPaStep1Label);
         TextView tvStep2Label = card.findViewById(R.id.tvPaStep2Label);
         TextView tvStep3Label = card.findViewById(R.id.tvPaStep3Label);
+        TextView tvStep4Label = card.findViewById(R.id.tvPaStep4Label);
         TextView tvDelivery = card.findViewById(R.id.tvPaTaskDeliveryBadge);
         TextView tvTime = card.findViewById(R.id.tvPaTaskTime);
 
@@ -1486,9 +1620,6 @@ public final class MyPaWorkspaceController {
         tvDesc.setTextColor(palette.textSecondary);
         tvTime.setText(PaMobileModels.formatDisplayTime(task.updatedAt));
         tvTime.setTextColor(palette.textSecondary);
-        if (tvStep1Label != null) tvStep1Label.setTextColor(palette.textSecondary);
-        if (tvStep2Label != null) tvStep2Label.setTextColor(palette.textSecondary);
-        if (tvStep3Label != null) tvStep3Label.setTextColor(palette.textSecondary);
 
         int toneColor = resolveToneColor(meta.tone, palette);
         int toneBg = resolveToneBg(meta.tone, palette);
@@ -1499,11 +1630,55 @@ public final class MyPaWorkspaceController {
         badgeBg.setColor(toneBg);
         tvPhaseBadge.setBackground(badgeBg);
 
-        int activeBar = toneColor;
+        bindStageStrip(
+                layoutStageStrip,
+                viewStageDot,
+                tvStagePill,
+                tvStageProgression,
+                stageProgress,
+                palette
+        );
+
+        int stageColor = resolveToneColor(stageProgress.tone, palette);
         int idleBar = palette.stroke;
-        applyStepBar(step1, meta.stepIndex >= 1 ? activeBar : idleBar);
-        applyStepBar(step2, meta.stepIndex >= 2 ? activeBar : idleBar);
-        applyStepBar(step3, meta.stepIndex >= 3 ? activeBar : idleBar);
+        if (stageProgress.isTerminalAbnormal()) {
+            applyStepBar(step1, stageColor);
+            applyStepBar(step2, idleBar);
+            applyStepBar(step3, idleBar);
+            if (step4 != null) applyStepBar(step4, idleBar);
+            if (tvStep1Label != null) styleStepLabel(tvStep1Label, palette.textSecondary, false);
+            if (tvStep2Label != null) styleStepLabel(tvStep2Label, palette.textSecondary, false);
+            if (tvStep3Label != null) styleStepLabel(tvStep3Label, palette.textSecondary, false);
+            if (tvStep4Label != null) styleStepLabel(tvStep4Label, palette.textSecondary, false);
+        } else {
+            int idx = stageProgress.stageIndex;
+            applyStepBar(step1, idx >= MyPaCockpitHelper.STAGE_QUEUED ? stageColor : idleBar);
+            applyStepBar(step2, idx >= MyPaCockpitHelper.STAGE_RUNNING ? stageColor : idleBar);
+            applyStepBar(step3, idx >= MyPaCockpitHelper.STAGE_ATTENTION ? stageColor : idleBar);
+            if (step4 != null) {
+                applyStepBar(step4, idx >= MyPaCockpitHelper.STAGE_COMPLETED ? stageColor : idleBar);
+            }
+            if (tvStep1Label != null) {
+                styleStepLabel(tvStep1Label,
+                        idx == MyPaCockpitHelper.STAGE_QUEUED ? stageColor : palette.textSecondary,
+                        idx == MyPaCockpitHelper.STAGE_QUEUED);
+            }
+            if (tvStep2Label != null) {
+                styleStepLabel(tvStep2Label,
+                        idx == MyPaCockpitHelper.STAGE_RUNNING ? stageColor : palette.textSecondary,
+                        idx == MyPaCockpitHelper.STAGE_RUNNING);
+            }
+            if (tvStep3Label != null) {
+                styleStepLabel(tvStep3Label,
+                        idx == MyPaCockpitHelper.STAGE_ATTENTION ? stageColor : palette.textSecondary,
+                        idx == MyPaCockpitHelper.STAGE_ATTENTION);
+            }
+            if (tvStep4Label != null) {
+                styleStepLabel(tvStep4Label,
+                        idx == MyPaCockpitHelper.STAGE_COMPLETED ? stageColor : palette.textSecondary,
+                        idx == MyPaCockpitHelper.STAGE_COMPLETED);
+            }
+        }
 
         if (task.resultAvailable) {
             tvDelivery.setText("✓ 正文已确认交付 · 点此查看");
@@ -1514,12 +1689,9 @@ public final class MyPaWorkspaceController {
             tvDelivery.setTextColor(resolveToneColor(PaMobileModels.PhaseTone.WAITING, palette));
         } else {
             tvDelivery.setText("点击查看任务详情");
-            tvDelivery.setTextColor(palette.primary);
+            tvDelivery.setTextColor(resolveAccentTextColor(palette));
         }
 
-        PaMobileModels.TaskControlItem control = desktopOnline && currentManagement.online
-                ? currentManagement.findTaskControl(task.id)
-                : null;
         bindTaskOnlineControls(card, task, control, palette, desktopOnline);
 
         UiMotionHelper.attachSpringPress(card);
@@ -1559,6 +1731,7 @@ public final class MyPaWorkspaceController {
         // 1. Question Prompt & Answer
         View layoutQuestion = card.findViewById(R.id.layoutPaTaskQuestion);
         TextView tvQuestionLabel = card.findViewById(R.id.tvPaTaskQuestionLabel);
+        TextView tvQuestionBadge = card.findViewById(R.id.tvPaTaskQuestionBadge);
         TextView tvQuestionPrompt = card.findViewById(R.id.tvPaTaskQuestionPrompt);
         EditText etAnswerInput = card.findViewById(R.id.etPaTaskAnswerInput);
         MaterialButton btnSendAnswer = card.findViewById(R.id.btnPaTaskSendAnswer);
@@ -1568,7 +1741,10 @@ public final class MyPaWorkspaceController {
             final String draftKey = control.taskId + ":" + control.inputId + ":" + question.questionId;
             layoutQuestion.setVisibility(View.VISIBLE);
             styleInsetBox(layoutQuestion, palette);
-            tvQuestionLabel.setTextColor(palette.primary);
+            tvQuestionLabel.setTextColor(resolveAccentTextColor(palette));
+            if (tvQuestionBadge != null) {
+                styleStatusPill(tvQuestionBadge, "待回答", PaMobileModels.PhaseTone.WAITING, palette);
+            }
             tvQuestionPrompt.setText(question.text);
             tvQuestionPrompt.setTextColor(palette.textPrimary);
 
@@ -1651,6 +1827,7 @@ public final class MyPaWorkspaceController {
     ) {
         styleInsetBox(box, palette);
         TextView tvApprovalTitle = box.findViewById(R.id.tvPaApprovalTitle);
+        TextView tvApprovalBadge = box.findViewById(R.id.tvPaApprovalBadge);
         TextView tvAction = box.findViewById(R.id.tvPaApprovalPreviewAction);
         TextView tvResource = box.findViewById(R.id.tvPaApprovalPreviewResource);
         TextView tvCommand = box.findViewById(R.id.tvPaApprovalPreviewCommand);
@@ -1660,7 +1837,10 @@ public final class MyPaWorkspaceController {
         MaterialButton btnAccept = box.findViewById(R.id.btnPaTaskApproveAccept);
         MaterialButton btnReject = box.findViewById(R.id.btnPaTaskApproveReject);
 
-        tvApprovalTitle.setTextColor(palette.primary);
+        tvApprovalTitle.setTextColor(resolveAccentTextColor(palette));
+        if (tvApprovalBadge != null) {
+            styleStatusPill(tvApprovalBadge, "待确认", PaMobileModels.PhaseTone.WAITING, palette);
+        }
         bindActionPreviewFields(
                 approval.preview,
                 tvAction,
@@ -1789,12 +1969,14 @@ public final class MyPaWorkspaceController {
             @NonNull String taskTitle
     ) {
         String displayTitle = taskTitle.isEmpty() ? control.taskId : taskTitle;
-        new AlertDialog.Builder(activity)
-                .setTitle("确认停止任务")
-                .setMessage("确定要通知电脑端停止「" + displayTitle + "」当前正在执行的这一轮输入吗？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确认停止", (dialog, which) -> submitTaskStop(control))
-                .show();
+        showThemedConfirmBottomSheet(
+                activity,
+                "确认停止任务",
+                "确定要通知电脑端停止「" + displayTitle + "」当前正在执行的这一轮输入吗？",
+                "确认停止",
+                true,
+                () -> submitTaskStop(control)
+        );
     }
 
     private void submitTaskStop(@NonNull PaMobileModels.TaskControlItem control) {
@@ -2150,10 +2332,10 @@ public final class MyPaWorkspaceController {
 
                 String title = project.label.isEmpty() ? project.id : project.label;
                 tvLabel.setText(title);
-                tvLabel.setTextColor(selected ? palette.primary : palette.textPrimary);
+                tvLabel.setTextColor(selected ? resolveAccentTextColor(palette) : palette.textPrimary);
 
                 tvBadge.setText(selected ? "✦ 已选" : "选择");
-                tvBadge.setTextColor(selected ? palette.primaryButtonFg : palette.primary);
+                tvBadge.setTextColor(selected ? palette.primaryButtonFg : resolveAccentTextColor(palette));
                 GradientDrawable bBg = new GradientDrawable();
                 bBg.setCornerRadius(dp(99));
                 bBg.setColor(selected ? palette.primaryButtonBg : palette.softPrimaryBg);
@@ -2170,7 +2352,7 @@ public final class MyPaWorkspaceController {
                 tvVerify.setTextColor(palette.textSecondary);
 
                 tvCommitCap.setText("提交权限：" + (project.localCommit ? "可选本地提交" : "仅修改与校验（不允许本地提交）"));
-                tvCommitCap.setTextColor(project.localCommit ? palette.primary : palette.textSecondary);
+                tvCommitCap.setTextColor(project.localCommit ? resolveAccentTextColor(palette) : palette.textSecondary);
 
                 UiMotionHelper.attachSpringPress(itemView);
                 itemView.setOnClickListener(v -> {
@@ -2728,45 +2910,53 @@ public final class MyPaWorkspaceController {
                         btnRevoke.setText("撤销");
                         btnRevoke.setAllCaps(false);
                         btnRevoke.setTextSize(12.5f);
-                        btnRevoke.setTextColor(palette.isDark ? 0xFFF87171 : 0xFFDC2626);
-                        btnRevoke.setStrokeColor(ColorStateList.valueOf(0x55DC2626));
+                        btnRevoke.setTextColor(palette.isDark ? 0xFFFCA5A5 : 0xFFD92D20);
+                        btnRevoke.setBackgroundTintList(ColorStateList.valueOf(palette.isDark ? 0xFF341822 : 0xFFFFF1F0));
+                        btnRevoke.setStrokeColor(ColorStateList.valueOf(palette.isDark ? 0xFF7F2D33 : 0xFFFECDC9));
                         btnRevoke.setCornerRadius(dp12);
-                        btnRevoke.setOnClickListener(v -> new AlertDialog.Builder(activity)
-                                .setTitle("撤销设备绑定")
-                                .setMessage("确定要撤销「" + (device.label.isEmpty() ? "该设备" : device.label) + "」的访问权限吗？撤销后将立即断开其同步通道。")
-                                .setNegativeButton("取消", null)
-                                .setPositiveButton("确认撤销", (d, which) -> {
-                                    btnRevoke.setEnabled(false);
-                                    bridgeClient.revokeDevice(accountCred, device.deviceId, new PaMobileBridgeClient.ApiCallback<Boolean>() {
-                                        @Override
-                                        public void onSuccess(@NonNull Boolean ok) {
-                                            handler.post(() -> {
-                                                if (isCurrent) {
-                                                    keyStore.clearBinding(userId);
-                                                    bridgeClient.clearCachedDeviceSession();
-                                                    try {
-                                                        keyStore.createAndroidSigner(userId).rotateKey();
-                                                    } catch (Exception ignored) {
+                        UiMotionHelper.attachSpringPress(btnRevoke);
+                        btnRevoke.setOnClickListener(v -> {
+                            UiMotionHelper.tick(v);
+                            String deviceLabel = device.label.isEmpty() ? "该设备" : device.label;
+                            showThemedConfirmBottomSheet(
+                                    activity,
+                                    "撤销设备绑定",
+                                    "确定要撤销「" + deviceLabel + "」的访问权限吗？撤销后将立即断开其同步通道。",
+                                    "确认撤销",
+                                    true,
+                                    () -> {
+                                        btnRevoke.setEnabled(false);
+                                        bridgeClient.revokeDevice(accountCred, device.deviceId, new PaMobileBridgeClient.ApiCallback<Boolean>() {
+                                            @Override
+                                            public void onSuccess(@NonNull Boolean ok) {
+                                                handler.post(() -> {
+                                                    if (isCurrent) {
+                                                        keyStore.clearBinding(userId);
+                                                        bridgeClient.clearCachedDeviceSession();
+                                                        try {
+                                                            keyStore.createAndroidSigner(userId).rotateKey();
+                                                        } catch (Exception ignored) {
+                                                        }
                                                     }
-                                                }
-                                                Toast.makeText(activity, "已撤销设备绑定", Toast.LENGTH_SHORT).show();
-                                                dialog.dismiss();
-                                                if (onChanged != null) onChanged.run();
-                                            });
-                                        }
+                                                    Toast.makeText(activity, "已撤销设备绑定", Toast.LENGTH_SHORT).show();
+                                                    dialog.dismiss();
+                                                    if (onChanged != null) onChanged.run();
+                                                });
+                                            }
 
-                                        @Override
-                                        public void onFailure(@NonNull Exception err) {
-                                            handler.post(() -> {
-                                                btnRevoke.setEnabled(true);
-                                                Toast.makeText(activity,
-                                                        err.getMessage() == null ? "撤销失败，请重试" : err.getMessage(),
-                                                        Toast.LENGTH_SHORT).show();
-                                            });
-                                        }
-                                    });
-                                })
-                                .show());
+                                            @Override
+                                            public void onFailure(@NonNull Exception err) {
+                                                handler.post(() -> {
+                                                    btnRevoke.setEnabled(true);
+                                                    Toast.makeText(activity,
+                                                            err.getMessage() == null ? "撤销失败，请重试" : err.getMessage(),
+                                                            Toast.LENGTH_SHORT).show();
+                                                });
+                                            }
+                                        });
+                                    }
+                            );
+                        });
                         row.addView(btnRevoke);
                         listContainer.addView(row);
                     }
@@ -2786,6 +2976,372 @@ public final class MyPaWorkspaceController {
                 });
             }
         });
+    }
+
+    private void bindCockpitSummaryBar(
+            @NonNull MyPaCockpitHelper.CockpitSummary summary,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (tvKpiActiveCount != null) {
+            tvKpiActiveCount.setText(String.valueOf(summary.activeTaskCount));
+        }
+        if (tvKpiAttentionCount != null) {
+            tvKpiAttentionCount.setText(String.valueOf(summary.attentionCount));
+        }
+        if (tvKpiQueuedCount != null) {
+            tvKpiQueuedCount.setText(String.valueOf(summary.queuedActionCount));
+        }
+        if (tileKpiActive != null && tvKpiActiveCount != null && tvKpiActiveLabel != null) {
+            styleCockpitTileNormal(tileKpiActive, tvKpiActiveCount, tvKpiActiveLabel, summary.activeTaskCount > 0, palette);
+        }
+        if (tileKpiAttention != null && tvKpiAttentionCount != null && tvKpiAttentionLabel != null) {
+            if (summary.hasAttention()) {
+                styleCockpitTileAmber(tileKpiAttention, tvKpiAttentionCount, tvKpiAttentionLabel, palette);
+            } else {
+                styleCockpitTileNormal(tileKpiAttention, tvKpiAttentionCount, tvKpiAttentionLabel, false, palette);
+            }
+        }
+        if (tileKpiQueued != null && tvKpiQueuedCount != null && tvKpiQueuedLabel != null) {
+            styleCockpitTileNormal(tileKpiQueued, tvKpiQueuedCount, tvKpiQueuedLabel, summary.queuedActionCount > 0, palette);
+        }
+    }
+
+    private void styleCockpitTileNormal(
+            @NonNull View tile,
+            @NonNull TextView tvCount,
+            @NonNull TextView tvLabel,
+            boolean emphasizeCount,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor(palette.surfaceElevated);
+        bg.setStroke(Math.max(1, dp(1)), palette.stroke);
+        tile.setBackground(bg);
+        tvCount.setTextColor(emphasizeCount ? resolveAccentTextColor(palette) : palette.textSecondary);
+        tvLabel.setTextColor(palette.textSecondary);
+    }
+
+    private void styleCockpitTileAmber(
+            @NonNull View tile,
+            @NonNull TextView tvCount,
+            @NonNull TextView tvLabel,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        int bgColor = palette.isDark ? 0xFF2B2112 : 0xFFFFF7E6;
+        int strokeColor = resolveAmberStrokeColor(palette);
+        int textColor = resolveToneColor(PaMobileModels.PhaseTone.WAITING, palette);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor(bgColor);
+        bg.setStroke(Math.max(1, dp(1)), strokeColor);
+        tile.setBackground(bg);
+        tvCount.setTextColor(textColor);
+        tvLabel.setTextColor(textColor);
+    }
+
+    private void bindStageStrip(
+            @Nullable View stripContainer,
+            @Nullable View dotView,
+            @Nullable TextView tvPill,
+            @Nullable TextView tvHint,
+            @NonNull MyPaCockpitHelper.StageProgress progress,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (stripContainer == null) {
+            return;
+        }
+        int toneColor = resolveToneColor(progress.tone, palette);
+        GradientDrawable stripBg = new GradientDrawable();
+        stripBg.setCornerRadius(dp(12));
+        if (progress.requiresAttention && progress.tone == PaMobileModels.PhaseTone.WAITING) {
+            stripBg.setColor(palette.isDark ? 0xFF2B2112 : 0xFFFFF7E6);
+            stripBg.setStroke(Math.max(1, dp(1)), resolveAmberStrokeColor(palette));
+        } else if (progress.tone == PaMobileModels.PhaseTone.DANGER) {
+            stripBg.setColor(palette.isDark ? 0xFF341822 : 0xFFFFF1F0);
+            stripBg.setStroke(Math.max(1, dp(1)), palette.isDark ? 0xFF7F2D33 : 0xFFFECDC9);
+        } else {
+            stripBg.setColor(palette.surfaceElevated);
+            stripBg.setStroke(Math.max(1, dp(1)), palette.stroke);
+        }
+        stripContainer.setBackground(stripBg);
+
+        if (dotView != null) {
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(toneColor);
+            dotView.setBackground(dotBg);
+        }
+        if (tvPill != null) {
+            tvPill.setText(progress.stageLabel);
+            tvPill.setTextColor(toneColor);
+        }
+        if (tvHint != null) {
+            String hint = progress.progressionLabel;
+            String prefix = progress.stageLabel + " · ";
+            if (hint.startsWith(prefix)) {
+                hint = hint.substring(prefix.length());
+            }
+            tvHint.setText(hint);
+            tvHint.setTextColor(progress.requiresAttention ? toneColor : palette.textSecondary);
+        }
+    }
+
+    private void styleStatusPill(
+            @NonNull TextView pill,
+            @NonNull String label,
+            @NonNull PaMobileModels.PhaseTone tone,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        pill.setText(label);
+        pill.setTextColor(resolveToneColor(tone, palette));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(99));
+        bg.setColor(resolveToneBg(tone, palette));
+        pill.setBackground(bg);
+    }
+
+    @Nullable
+    private View resolveTasksScrollTarget() {
+        if (layoutTasksHeader != null && layoutTasksHeader.getVisibility() == View.VISIBLE) {
+            return layoutTasksHeader;
+        }
+        return layoutTaskList;
+    }
+
+    @Nullable
+    private View resolveAttentionScrollTarget() {
+        boolean hasActionAttention = false;
+        for (PaMobileModels.MobileActionRecord record : currentManagement.actions) {
+            if (record.needsConfirmation() || record.needsReplan()) {
+                hasActionAttention = true;
+                break;
+            }
+        }
+        if (hasActionAttention
+                && layoutActionsSection != null
+                && layoutActionsSection.getVisibility() == View.VISIBLE) {
+            return layoutActionsSection;
+        }
+        if (layoutTaskList != null && layoutTaskList.getChildCount() > 0) {
+            return resolveTasksScrollTarget();
+        }
+        if (layoutActionsSection != null && layoutActionsSection.getVisibility() == View.VISIBLE) {
+            return layoutActionsSection;
+        }
+        return resolveTasksScrollTarget();
+    }
+
+    @Nullable
+    private View resolveQueuedScrollTarget() {
+        if (layoutActionsSection != null && layoutActionsSection.getVisibility() == View.VISIBLE) {
+            return layoutActionsSection;
+        }
+        return resolveTasksScrollTarget();
+    }
+
+    private void smoothScrollToSection(@Nullable View target) {
+        if (scrollWorkspace == null || target == null || target.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        View scrollChild = scrollWorkspace.getChildCount() > 0 ? scrollWorkspace.getChildAt(0) : null;
+        if (scrollChild == null) {
+            return;
+        }
+        int offsetY = 0;
+        View cursor = target;
+        while (cursor != null && cursor != scrollChild) {
+            offsetY += cursor.getTop();
+            if (!(cursor.getParent() instanceof View)) {
+                break;
+            }
+            cursor = (View) cursor.getParent();
+        }
+        if (cursor == scrollChild) {
+            scrollWorkspace.smoothScrollTo(0, Math.max(0, offsetY - dp(8)));
+        }
+    }
+
+    private void updateStatusDotPulse(boolean shouldPulse) {
+        statusDotShouldPulse = shouldPulse;
+        if (viewStatusDot == null) {
+            return;
+        }
+        boolean canAnimate = shouldPulse
+                && isVisible
+                && isResumed
+                && !isDestroyed
+                && viewStatusDot.isAttachedToWindow()
+                && areAnimatorsEnabled();
+        if (!canAnimate) {
+            stopStatusDotPulse();
+            return;
+        }
+        if (statusDotPulseAnimator != null && statusDotPulseAnimator.isRunning()) {
+            return;
+        }
+        stopStatusDotPulse();
+        ObjectAnimator pulse = ObjectAnimator.ofPropertyValuesHolder(
+                viewStatusDot,
+                PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.38f),
+                PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.22f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.22f)
+        );
+        pulse.setDuration(1100L);
+        pulse.setRepeatCount(ValueAnimator.INFINITE);
+        pulse.setRepeatMode(ValueAnimator.REVERSE);
+        pulse.setInterpolator(new AccelerateDecelerateInterpolator());
+        statusDotPulseAnimator = pulse;
+        pulse.start();
+    }
+
+    private void stopStatusDotPulse() {
+        if (statusDotPulseAnimator != null) {
+            statusDotPulseAnimator.cancel();
+            statusDotPulseAnimator = null;
+        }
+        if (viewStatusDot != null) {
+            viewStatusDot.setAlpha(1f);
+            viewStatusDot.setScaleX(1f);
+            viewStatusDot.setScaleY(1f);
+        }
+    }
+
+    private static boolean areAnimatorsEnabled() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled();
+    }
+
+    private static void showThemedConfirmBottomSheet(
+            @NonNull Activity activity,
+            @NonNull String title,
+            @NonNull String message,
+            @NonNull String confirmLabel,
+            boolean isDestructive,
+            @NonNull Runnable onConfirm
+    ) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        BottomSheetDialog dialog = new BottomSheetDialog(activity);
+        float density = activity.getResources().getDisplayMetrics().density;
+        int dp4 = Math.round(4 * density);
+        int dp8 = Math.round(8 * density);
+        int dp10 = Math.round(10 * density);
+        int dp12 = Math.round(12 * density);
+        int dp16 = Math.round(16 * density);
+        int dp20 = Math.round(20 * density);
+        int dp28 = Math.round(28 * density);
+        int dp42 = Math.round(42 * density);
+        int dp44 = Math.round(44 * density);
+
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp20, dp12, dp20, dp28);
+
+        View handle = new View(activity);
+        handle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setCornerRadius(Math.round(99 * density));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp42, dp4);
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp16;
+        root.addView(handle, hLp);
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(palette.textPrimary);
+        root.addView(tvTitle);
+
+        TextView tvMessage = new TextView(activity);
+        tvMessage.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvMessage.setText(message);
+        tvMessage.setTextSize(14f);
+        tvMessage.setLineSpacing(Math.round(3 * density), 1f);
+        tvMessage.setTextColor(palette.textBody);
+        LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mLp.topMargin = dp8;
+        root.addView(tvMessage, mLp);
+
+        LinearLayout actionsRow = new LinearLayout(activity);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aLp.topMargin = dp20;
+        root.addView(actionsRow, aLp);
+
+        MaterialButton btnCancel = new MaterialButton(
+                activity,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+        );
+        btnCancel.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnCancel.setText("取消");
+        btnCancel.setAllCaps(false);
+        btnCancel.setTextSize(14f);
+        btnCancel.setTypeface(null, Typeface.BOLD);
+        btnCancel.setInsetTop(0);
+        btnCancel.setInsetBottom(0);
+        btnCancel.setMinHeight(0);
+        btnCancel.setCornerRadius(dp16);
+        btnCancel.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+        btnCancel.setTextColor(palette.textPrimary);
+        btnCancel.setStrokeWidth(Math.max(1, Math.round(density)));
+        btnCancel.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        actionsRow.addView(btnCancel, new LinearLayout.LayoutParams(0, dp44, 1f));
+
+        View spacer = new View(activity);
+        actionsRow.addView(spacer, new LinearLayout.LayoutParams(dp10, 1));
+
+        MaterialButton btnConfirm = new MaterialButton(activity);
+        btnConfirm.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnConfirm.setText(confirmLabel);
+        btnConfirm.setAllCaps(false);
+        btnConfirm.setTextSize(14f);
+        btnConfirm.setTypeface(null, Typeface.BOLD);
+        btnConfirm.setInsetTop(0);
+        btnConfirm.setInsetBottom(0);
+        btnConfirm.setMinHeight(0);
+        btnConfirm.setCornerRadius(dp16);
+        btnConfirm.setStrokeWidth(0);
+        if (isDestructive) {
+            // DESIGN.md Alert Crimson #D92D20 with #FFFFFF text (WCAG AA 5.05:1 in light & dark)
+            btnConfirm.setBackgroundTintList(ColorStateList.valueOf(0xFFD92D20));
+            btnConfirm.setTextColor(Color.WHITE);
+        } else {
+            AppThemeStyler.stylePrimaryFilledButton(btnConfirm, palette);
+        }
+        actionsRow.addView(btnConfirm, new LinearLayout.LayoutParams(0, dp44, 1f));
+
+        AppThemeStyler.applyToBottomSheet(activity, root);
+
+        UiMotionHelper.attachSpringPress(btnCancel);
+        UiMotionHelper.attachSpringPress(btnConfirm);
+        btnCancel.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            dialog.dismiss();
+        });
+        btnConfirm.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            dialog.dismiss();
+            onConfirm.run();
+        });
+
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private static int resolveAccentTextColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? palette.primary : palette.primaryButtonBg;
+    }
+
+    private static int resolveAmberStrokeColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? 0xFF855318 : 0xFFF4D49C;
     }
 
     private void styleEmptyBadge(
@@ -2831,15 +3387,16 @@ public final class MyPaWorkspaceController {
         ));
         button.setTextColor(new ColorStateList(
                 states,
-                new int[] {palette.disabledText, palette.primary}
+                new int[] {palette.disabledText, resolveAccentTextColor(palette)}
         ));
         button.setStrokeWidth(Math.max(1, dp(1)));
         button.setStrokeColor(ColorStateList.valueOf(palette.stroke));
     }
 
     private void styleDangerOutlinedButton(@NonNull MaterialButton button, @NonNull AppThemeStyler.Palette palette) {
-        int dangerFg = palette.isDark ? 0xFFF87171 : 0xFFDC2626;
-        int dangerBg = palette.isDark ? 0x22DC2626 : 0x14DC2626;
+        int dangerFg = palette.isDark ? 0xFFFCA5A5 : 0xFFD92D20;
+        int dangerBg = palette.isDark ? 0xFF341822 : 0xFFFFF1F0;
+        int dangerStroke = palette.isDark ? 0xFF7F2D33 : 0xFFFECDC9;
         int[][] states = {new int[] {-android.R.attr.state_enabled}, new int[] {}};
         button.setBackgroundTintList(new ColorStateList(
                 states,
@@ -2850,7 +3407,7 @@ public final class MyPaWorkspaceController {
                 new int[] {palette.disabledText, dangerFg}
         ));
         button.setStrokeWidth(Math.max(1, dp(1)));
-        button.setStrokeColor(ColorStateList.valueOf(0x66DC2626));
+        button.setStrokeColor(ColorStateList.valueOf(dangerStroke));
     }
 
     private void styleInsetBox(@NonNull View view, @NonNull AppThemeStyler.Palette palette) {
@@ -2864,8 +3421,8 @@ public final class MyPaWorkspaceController {
     private void styleWarningBox(@NonNull View view, @NonNull AppThemeStyler.Palette palette) {
         GradientDrawable gd = new GradientDrawable();
         gd.setCornerRadius(dp(16));
-        gd.setColor(palette.isDark ? 0x24DC2626 : 0x12DC2626);
-        gd.setStroke(Math.max(1, dp(1)), 0x66DC2626);
+        gd.setColor(palette.isDark ? 0xFF341822 : 0xFFFFF1F0);
+        gd.setStroke(Math.max(1, dp(1)), palette.isDark ? 0xFF7F2D33 : 0xFFFECDC9);
         view.setBackground(gd);
     }
 
@@ -2899,13 +3456,13 @@ public final class MyPaWorkspaceController {
     private static int resolveToneColor(@NonNull PaMobileModels.PhaseTone tone, @NonNull AppThemeStyler.Palette palette) {
         switch (tone) {
             case ACTIVE:
-                return palette.primary;
+                return resolveAccentTextColor(palette);
             case WAITING:
-                return palette.isDark ? 0xFFFBBF24 : 0xFFD97706;
+                return palette.isDark ? 0xFFFCD34D : 0xFF9A5400;
             case SUCCESS:
-                return palette.isDark ? 0xFF34D399 : 0xFF059669;
+                return palette.isDark ? 0xFF34D399 : 0xFF0F7B58;
             case DANGER:
-                return palette.isDark ? 0xFFF87171 : 0xFFDC2626;
+                return palette.isDark ? 0xFFFCA5A5 : 0xFFD92D20;
             case NEUTRAL:
             default:
                 return palette.textSecondary;
@@ -2917,14 +3474,14 @@ public final class MyPaWorkspaceController {
             case ACTIVE:
                 return palette.softPrimaryBg;
             case WAITING:
-                return 0x22F59E0B;
+                return palette.isDark ? 0xFF2B2112 : 0xFFFFF7E6;
             case SUCCESS:
-                return 0x2210B981;
+                return palette.isDark ? 0xFF12312B : 0xFFE3F9F3;
             case DANGER:
-                return 0x22DC2626;
+                return palette.isDark ? 0xFF341822 : 0xFFFFF1F0;
             case NEUTRAL:
             default:
-                return 0x1A64748B;
+                return palette.surfaceElevated;
         }
     }
 

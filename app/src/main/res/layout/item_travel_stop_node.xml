@@ -88,7 +88,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
+                    android:ellipsize="end"
                     android:includeFontPadding="false"
+                    android:maxLines="1"
                     android:paddingHorizontal="8dp"
                     android:paddingVertical="3dp"
                     android:tag="keep_style"
@@ -142,6 +144,175 @@
                 android:visibility="gone"
                 tools:text="江之电经典海边平交道口，傍晚光线最适合拍摄圣地同款画面。"
                 tools:visibility="visible" />
+
+            <!-- Departure Check-In Toggle & Compact Reorder Pills -->
+            <LinearLayout
+                android:id="@+id/layoutStopDepartureControls"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvStopCheckInPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:minHeight="32dp"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="6dp"
+                    android:tag="keep_style"
+                    android:text="打卡"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
+
+                <LinearLayout
+                    android:id="@+id/layoutStopReorderGroup"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnStopMoveUp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:contentDescription="上移站点"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minWidth="32dp"
+                        android:minHeight="30dp"
+                        android:paddingHorizontal="8dp"
+                        android:tag="keep_style"
+                        android:text="↑"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+
+                    <TextView
+                        android:id="@+id/btnStopMoveDown"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:clickable="true"
+                        android:contentDescription="下移站点"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minWidth="32dp"
+                        android:minHeight="30dp"
+                        android:paddingHorizontal="8dp"
+                        android:tag="keep_style"
+                        android:text="↓"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        tools:ignore="HardcodedText" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <View
+                android:id="@+id/viewStopActionDivider"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="9dp"
+                android:layout_marginBottom="9dp"
+                android:background="@color/card_stroke"
+                android:tag="keep_style" />
+
+            <!-- On-Site Quick Action Pills -->
+            <LinearLayout
+                android:id="@+id/layoutStopQuickActions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnStopActionNavigate"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:minHeight="32dp"
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="6dp"
+                    android:tag="keep_style"
+                    android:text="地图导航"
+                    android:textColor="@color/brand_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <TextView
+                    android:id="@+id/btnStopActionRecognize"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:minHeight="32dp"
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="6dp"
+                    android:tag="keep_style"
+                    android:text="现场识图"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <TextView
+                    android:id="@+id/btnStopActionAskAgent"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:minHeight="32dp"
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="6dp"
+                    android:tag="keep_style"
+                    android:text="问助手"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+            </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 </LinearLayout>

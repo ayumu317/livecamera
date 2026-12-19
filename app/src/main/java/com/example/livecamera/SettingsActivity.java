@@ -18,14 +18,13 @@ import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
@@ -582,15 +581,52 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void openManagementBackendDialog() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
         String currentUrl = TourManagementBackendConfig.resolveBaseUrl(this);
         boolean hasOverride = TourManagementBackendConfig.hasOverride(this);
 
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(20), dp(12), dp(20), dp(4));
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(24));
+
+        View handle = new View(this);
+        handle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(16);
+        root.addView(handle, hLp);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvTitle.setText("后台连接");
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(tvTitle.getTypeface(), android.graphics.Typeface.BOLD);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvSub.setText("管理或诊断云端同步与巡礼服务接口");
+        tvSub.setTextColor(palette.textSecondary);
+        tvSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        subLp.bottomMargin = dp(14);
+        root.addView(tvSub, subLp);
+
+        LinearLayout container = AppThemeStyler.createSheetScrollContainer(this, root);
 
         TextView tvAddress = new TextView(this);
+        tvAddress.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         tvAddress.setText("当前地址（" + (hasOverride ? "调试覆盖" : "默认线上") + "）：\n" + currentUrl);
         tvAddress.setTextSize(13f);
         tvAddress.setTextColor(palette.textSecondary);
@@ -608,28 +644,52 @@ public class SettingsActivity extends AppCompatActivity {
         addrLp.bottomMargin = dp(12);
         container.addView(tvAddress, addrLp);
 
-        final AlertDialog[] dialogRef = new AlertDialog[1];
-
         container.addView(createBackendActionButton("编辑后台地址", palette, false, () -> {
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            dialog.dismiss();
             showBackendEditDialog();
         }));
         container.addView(createBackendActionButton("恢复默认服务地址", palette, hasOverride, () -> {
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            dialog.dismiss();
             TourManagementBackendConfig.clearOverride(this);
             refreshSettingRows();
             Toast.makeText(this, "已恢复默认服务地址", Toast.LENGTH_SHORT).show();
         }));
         container.addView(createBackendActionButton("测试当前连接", palette, false, () -> {
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
+            dialog.dismiss();
             testManagementBackendConnection();
         }));
 
-        dialogRef[0] = new MaterialAlertDialogBuilder(this)
-                .setTitle("后台连接")
-                .setView(container)
-                .setNegativeButton("取消", null)
-                .show();
+        MaterialButton btnCancel = new MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+        );
+        btnCancel.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnCancel.setText("取消");
+        btnCancel.setAllCaps(false);
+        btnCancel.setTextSize(14f);
+        btnCancel.setTypeface(btnCancel.getTypeface(), android.graphics.Typeface.BOLD);
+        btnCancel.setCornerRadius(dp(16));
+        btnCancel.setInsetTop(0);
+        btnCancel.setInsetBottom(0);
+        btnCancel.setMinHeight(dp(44));
+        btnCancel.setMinimumHeight(dp(44));
+        btnCancel.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+        btnCancel.setTextColor(palette.textPrimary);
+        btnCancel.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnCancel.setStrokeWidth(Math.max(1, dp(1)));
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        cancelLp.topMargin = dp(6);
+        UiMotionHelper.attachSpringPress(btnCancel);
+        btnCancel.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            dialog.dismiss();
+        });
+        root.addView(btnCancel, cancelLp);
+
+        AppThemeStyler.applyToBottomSheet(this, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
     private MaterialButton createBackendActionButton(
@@ -639,10 +699,11 @@ public class SettingsActivity extends AppCompatActivity {
             @NonNull Runnable onClick
     ) {
         MaterialButton btn = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        btn.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         btn.setText(label);
         btn.setAllCaps(false);
         btn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        btn.setCornerRadius(dp(12));
+        btn.setCornerRadius(dp(14));
         btn.setTextSize(14f);
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
@@ -655,7 +716,7 @@ public class SettingsActivity extends AppCompatActivity {
             btn.setStrokeWidth(dp(1));
         } else {
             btn.setTextColor(palette.textPrimary);
-            btn.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
+            btn.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
             btn.setStrokeColor(ColorStateList.valueOf(palette.stroke));
             btn.setStrokeWidth(dp(1));
         }
@@ -663,33 +724,148 @@ public class SettingsActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(8);
         btn.setLayoutParams(lp);
-        btn.setOnClickListener(v -> onClick.run());
+        UiMotionHelper.attachSpringPress(btn);
+        btn.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            onClick.run();
+        });
         return btn;
     }
 
     private void showBackendEditDialog() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(24));
+
+        View handle = new View(this);
+        handle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(16);
+        root.addView(handle, hLp);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvTitle.setText("编辑后台地址");
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(tvTitle.getTypeface(), android.graphics.Typeface.BOLD);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(this);
+        tvSub.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvSub.setText("填写 http:// 或 https:// 开头的服务地址");
+        tvSub.setTextColor(palette.textSecondary);
+        tvSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        subLp.bottomMargin = dp(14);
+        root.addView(tvSub, subLp);
+
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setText(TourManagementBackendConfig.resolveBaseUrl(this));
         input.setSelection(input.getText().length());
         input.setHint(TourManagementBackendConfig.DEFAULT_PUBLIC_BASE_URL);
-        int padding = dp(20);
-        input.setPadding(padding, padding / 2, padding, padding / 2);
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("编辑后台地址")
-                .setView(input)
-                .setPositiveButton("保存", (dialog, which) -> {
-                    String value = input.getText() == null ? "" : input.getText().toString();
-                    if (!TourManagementBackendConfig.isValidHttpUrl(value)) {
-                        Toast.makeText(this, "地址无效，请填写 http 或 https 地址", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    TourManagementBackendConfig.saveOverride(this, value);
-                    refreshSettingRows();
-                    Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        input.setTextSize(14.5f);
+        input.setMinHeight(dp(44));
+        input.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        root.addView(input, inputLp);
+
+        TextView tvError = new TextView(this);
+        tvError.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvError.setTextColor(palette.isDark
+                ? android.graphics.Color.parseColor("#FCA5A5")
+                : android.graphics.Color.parseColor("#D92D20"));
+        tvError.setTextSize(12.5f);
+        tvError.setVisibility(View.GONE);
+        LinearLayout.LayoutParams errLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        errLp.topMargin = dp(6);
+        root.addView(tvError, errLp);
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footerLp.topMargin = dp(20);
+
+        MaterialButton btnCancel = new MaterialButton(
+                this,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+        );
+        btnCancel.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnCancel.setText("取消");
+        btnCancel.setAllCaps(false);
+        btnCancel.setTextSize(14f);
+        btnCancel.setTypeface(btnCancel.getTypeface(), android.graphics.Typeface.BOLD);
+        btnCancel.setCornerRadius(dp(16));
+        btnCancel.setInsetTop(0);
+        btnCancel.setInsetBottom(0);
+        btnCancel.setMinHeight(dp(44));
+        btnCancel.setMinimumHeight(dp(44));
+        btnCancel.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+        btnCancel.setTextColor(palette.textPrimary);
+        btnCancel.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnCancel.setStrokeWidth(Math.max(1, dp(1)));
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        cancelLp.setMarginEnd(dp(10));
+        UiMotionHelper.attachSpringPress(btnCancel);
+        btnCancel.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            dialog.dismiss();
+        });
+        footer.addView(btnCancel, cancelLp);
+
+        MaterialButton btnSave = new MaterialButton(this);
+        btnSave.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnSave.setText("保存");
+        btnSave.setAllCaps(false);
+        btnSave.setTextSize(14f);
+        btnSave.setTypeface(btnSave.getTypeface(), android.graphics.Typeface.BOLD);
+        btnSave.setCornerRadius(dp(16));
+        btnSave.setInsetTop(0);
+        btnSave.setInsetBottom(0);
+        btnSave.setMinHeight(dp(44));
+        btnSave.setMinimumHeight(dp(44));
+        btnSave.setElevation(0f);
+        AppThemeStyler.stylePrimaryFilledButton(btnSave, palette);
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        UiMotionHelper.attachSpringPress(btnSave);
+        btnSave.setOnClickListener(v -> {
+            String value = input.getText() == null ? "" : input.getText().toString();
+            if (!TourManagementBackendConfig.isValidHttpUrl(value)) {
+                tvError.setText("地址无效，请填写 http 或 https 地址");
+                tvError.setVisibility(View.VISIBLE);
+                Toast.makeText(this, "地址无效，请填写 http 或 https 地址", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            UiMotionHelper.confirm(v);
+            TourManagementBackendConfig.saveOverride(this, value);
+            refreshSettingRows();
+            dialog.dismiss();
+            Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
+        });
+        footer.addView(btnSave, saveLp);
+
+        root.addView(footer, footerLp);
+
+        AppThemeStyler.applyToBottomSheet(this, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
     }
 
     private void testManagementBackendConnection() {

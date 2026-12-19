@@ -607,6 +607,171 @@ public final class AppThemeStyler {
         presentBottomSheet(dialog, root);
     }
 
+    public static void showConfirmBottomSheet(
+            @NonNull Context context,
+            @NonNull String title,
+            @Nullable String message,
+            @NonNull String positiveLabel,
+            @NonNull String negativeLabel,
+            boolean destructive,
+            @Nullable Runnable onConfirm
+    ) {
+        if (context instanceof android.app.Activity) {
+            android.app.Activity activity = (android.app.Activity) context;
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+        }
+        Palette palette = resolvePalette(context);
+        BottomSheetDialog dialog = new BottomSheetDialog(context);
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(context, 20), dp(context, 12), dp(context, 20), dp(context, 24));
+
+        View handle = new View(context);
+        handle.setTag(TAG_KEEP_STYLE);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setCornerRadius(dp(context, 99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(dp(context, 42), dp(context, 4));
+        hLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hLp.bottomMargin = dp(context, 16);
+        root.addView(handle, hLp);
+
+        if (destructive) {
+            TextView tvBadge = new TextView(context);
+            tvBadge.setTag(TAG_KEEP_STYLE);
+            tvBadge.setText("操作不可撤销");
+            tvBadge.setTextSize(11.5f);
+            tvBadge.setTypeface(tvBadge.getTypeface(), android.graphics.Typeface.BOLD);
+            tvBadge.setTextColor(palette.isDark
+                    ? Color.parseColor("#FCA5A5")
+                    : Color.parseColor("#D92D20"));
+            tvBadge.setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4));
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setShape(GradientDrawable.RECTANGLE);
+            badgeBg.setCornerRadius(dp(context, 999));
+            badgeBg.setColor(palette.isDark
+                    ? Color.parseColor("#3A191D")
+                    : Color.parseColor("#FFF1F0"));
+            badgeBg.setStroke(
+                    Math.max(1, dp(context, 1)),
+                    palette.isDark
+                            ? Color.parseColor("#7A271A")
+                            : Color.parseColor("#FECDC9")
+            );
+            tvBadge.setBackground(badgeBg);
+            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            badgeLp.bottomMargin = dp(context, 10);
+            root.addView(tvBadge, badgeLp);
+        }
+
+        TextView tvTitle = new TextView(context);
+        tvTitle.setTag(TAG_KEEP_STYLE);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(tvTitle.getTypeface(), android.graphics.Typeface.BOLD);
+        root.addView(tvTitle);
+
+        String cleanedMessage = message == null ? "" : message.trim();
+        if (!cleanedMessage.isEmpty()) {
+            TextView tvMessage = new TextView(context);
+            tvMessage.setTag(TAG_KEEP_STYLE);
+            tvMessage.setText(cleanedMessage);
+            tvMessage.setTextColor(palette.textBody);
+            tvMessage.setTextSize(14.5f);
+            tvMessage.setLineSpacing(dp(context, 4), 1f);
+            LinearLayout.LayoutParams msgLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            msgLp.topMargin = dp(context, 8);
+            root.addView(tvMessage, msgLp);
+        }
+
+        LinearLayout footer = new LinearLayout(context);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        footerLp.topMargin = dp(context, 22);
+
+        MaterialButton btnNegative = new MaterialButton(
+                context,
+                null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle
+        );
+        btnNegative.setTag(TAG_KEEP_STYLE);
+        btnNegative.setText(negativeLabel);
+        btnNegative.setAllCaps(false);
+        btnNegative.setTextSize(14f);
+        btnNegative.setTypeface(btnNegative.getTypeface(), android.graphics.Typeface.BOLD);
+        btnNegative.setCornerRadius(dp(context, 16));
+        btnNegative.setInsetTop(0);
+        btnNegative.setInsetBottom(0);
+        btnNegative.setMinHeight(dp(context, 44));
+        btnNegative.setMinimumHeight(dp(context, 44));
+        btnNegative.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+        btnNegative.setTextColor(palette.textPrimary);
+        btnNegative.setStrokeWidth(Math.max(1, dp(context, 1)));
+        btnNegative.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnNegative.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 28)));
+        LinearLayout.LayoutParams negLp = new LinearLayout.LayoutParams(0, dp(context, 44), 1f);
+        negLp.setMarginEnd(dp(context, 10));
+        UiMotionHelper.attachSpringPress(btnNegative);
+        btnNegative.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            dialog.dismiss();
+        });
+        footer.addView(btnNegative, negLp);
+
+        MaterialButton btnPositive = new MaterialButton(context);
+        btnPositive.setTag(TAG_KEEP_STYLE);
+        btnPositive.setText(positiveLabel);
+        btnPositive.setAllCaps(false);
+        btnPositive.setTextSize(14f);
+        btnPositive.setTypeface(btnPositive.getTypeface(), android.graphics.Typeface.BOLD);
+        btnPositive.setCornerRadius(dp(context, 16));
+        btnPositive.setInsetTop(0);
+        btnPositive.setInsetBottom(0);
+        btnPositive.setMinHeight(dp(context, 44));
+        btnPositive.setMinimumHeight(dp(context, 44));
+        btnPositive.setElevation(0f);
+        if (destructive) {
+            btnPositive.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#D92D20")));
+            btnPositive.setTextColor(Color.WHITE);
+            btnPositive.setRippleColor(ColorStateList.valueOf(withAlpha(Color.WHITE, 48)));
+        } else {
+            stylePrimaryFilledButton(btnPositive, palette);
+        }
+        LinearLayout.LayoutParams posLp = new LinearLayout.LayoutParams(0, dp(context, 44), 1f);
+        UiMotionHelper.attachSpringPress(btnPositive);
+        btnPositive.setOnClickListener(v -> {
+            if (destructive) {
+                UiMotionHelper.tick(v);
+            } else {
+                UiMotionHelper.confirm(v);
+            }
+            dialog.dismiss();
+            if (onConfirm != null) {
+                onConfirm.run();
+            }
+        });
+        footer.addView(btnPositive, posLp);
+
+        root.addView(footer, footerLp);
+
+        applyToBottomSheet(context, root);
+        presentBottomSheet(dialog, root);
+    }
+
     public static void showColorThemeBottomSheet(
             @NonNull AppCompatActivity activity,
             @NonNull String currentValue,

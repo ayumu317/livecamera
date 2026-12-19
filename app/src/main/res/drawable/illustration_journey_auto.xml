@@ -1,7 +1,61 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="144dp" android:height="80dp" android:viewportWidth="144" android:viewportHeight="80">
-    <path android:fillColor="#E8EDFF" android:pathData="M18,48a28,28 0,1 0,56 0a28,28 0,1 0,-56 0" />
-    <path android:strokeColor="#5E78F6" android:strokeWidth="2" android:strokeLineCap="round" android:fillColor="@android:color/transparent"
-        android:pathData="M18,61C34,26 60,76 83,44S113,26 128,18M98,21l30,-3 -7,29M128,18L97,48M32,26h12m-6,-6v12" />
-    <path android:fillColor="#FFFFFF" android:strokeColor="#59B89F" android:strokeWidth="2" android:pathData="M14,60a5,5 0,1 0,10 0a5,5 0,1 0,-10 0" />
+    android:width="184dp"
+    android:height="104dp"
+    android:viewportWidth="184"
+    android:viewportHeight="104">
+    <!-- Soft aurora sky halo (translucent for light & dark themes) -->
+    <path
+        android:fillColor="#2E5B6CFF"
+        android:pathData="M48,54a36,36 0,1 0,72 0a36,36 0,1 0,-72 0" />
+    <path
+        android:fillColor="#28FF6B9D"
+        android:pathData="M104,42a22,22 0,1 0,44 0a22,22 0,1 0,-44 0" />
+    <!-- Soft horizon hill silhouettes -->
+    <path
+        android:fillColor="#265B6CFF"
+        android:pathData="M14,84Q52,58 92,74T170,76L170,92L14,92Z" />
+    <path
+        android:fillColor="#2218B797"
+        android:pathData="M24,88Q68,68 118,82T170,84L170,92L24,92Z" />
+    <!-- Airy cloud puffs -->
+    <path
+        android:fillColor="#7AFFFFFF"
+        android:pathData="M26,44C21,44 19,38 24,36C26,31 34,31 37,35C42,35 43,42 38,44Z" />
+    <path
+        android:fillColor="#66FFFFFF"
+        android:pathData="M132,64C128,64 126,59 130,57C132,53 139,53 141,57C145,57 146,63 142,64Z" />
+    <!-- Pilgrimage flight arc & paper plane -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M26,76C48,38 78,86 106,52S138,30 156,22"
+        android:strokeColor="#6E7CFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+    <path
+        android:fillColor="#5B6CFF"
+        android:fillAlpha="0.22"
+        android:pathData="M126,25L156,22L149,49L138,39Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M126,25L156,22L149,49M156,22L133,44"
+        android:strokeColor="#6E7CFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+    <!-- Origin map pin dot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M20,76a6,6 0,1 0,12 0a6,6 0,1 0,-12 0"
+        android:strokeColor="#18B797"
+        android:strokeWidth="2.2" />
+    <!-- Four-point anime star sparkles -->
+    <path
+        android:fillColor="#FF7AB6"
+        android:pathData="M48,22L50,27L55,29L50,31L48,36L46,31L41,29L46,27Z" />
+    <path
+        android:fillColor="#7C8CFF"
+        android:pathData="M162,48L163.5,52L167.5,53.5L163.5,55L162,59L160.5,55L156.5,53.5L160.5,52Z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M104,16L105.2,19.2L108.4,20.4L105.2,21.6L104,24.8L102.8,21.6L99.6,20.4L102.8,19.2Z" />
 </vector>

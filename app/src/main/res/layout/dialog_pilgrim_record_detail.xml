@@ -68,15 +68,46 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <com.google.android.material.imageview.ShapeableImageView
-                android:id="@+id/ivDetailPhoto"
+            <FrameLayout
+                android:id="@+id/layoutDetailPhotoWrap"
                 android:layout_width="match_parent"
-                android:layout_height="236dp"
-                android:background="@color/image_placeholder"
-                android:contentDescription="@string/diary_record_image"
-                android:scaleType="fitCenter"
-                app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.LargeComponent"
-                tools:src="@android:drawable/screen_background_light_transparent" />
+                android:layout_height="wrap_content">
+
+                <com.google.android.material.imageview.ShapeableImageView
+                    android:id="@+id/ivDetailPhoto"
+                    android:layout_width="match_parent"
+                    android:layout_height="236dp"
+                    android:background="@color/image_placeholder"
+                    android:clickable="true"
+                    android:contentDescription="@string/diary_record_image"
+                    android:focusable="true"
+                    android:scaleType="fitCenter"
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.LargeComponent"
+                    tools:src="@android:drawable/screen_background_light_transparent" />
+
+                <TextView
+                    android:id="@+id/tvDetailPhotoZoomPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|end"
+                    android:layout_margin="10dp"
+                    android:background="@drawable/bg_diary_cover_pill"
+                    android:clickable="true"
+                    android:drawableStart="@drawable/ic_expand_full"
+                    android:drawablePadding="5dp"
+                    android:drawableTint="@android:color/white"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="6dp"
+                    android:tag="keep_style"
+                    android:text="查看原图"
+                    android:textColor="@android:color/white"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+            </FrameLayout>
 
             <TextView
                 android:id="@+id/tvDetailAnimeTitle"
@@ -103,6 +134,64 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 tools:text="东京台场 彩虹大桥" />
+
+            <LinearLayout
+                android:id="@+id/layoutDetailQuickActions"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDetailNavigate"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="38dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="@string/action_navigate_spot"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/surface_elevated"
+                    app:cornerRadius="12dp"
+                    app:icon="@drawable/ic_map_pin"
+                    app:iconGravity="textStart"
+                    app:iconPadding="5dp"
+                    app:iconSize="15dp"
+                    app:iconTint="@color/brand_primary"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnDetailAskAgent"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="38dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="问巡礼助手"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/surface_elevated"
+                    app:cornerRadius="12dp"
+                    app:icon="@drawable/ic_agent_compass"
+                    app:iconGravity="textStart"
+                    app:iconPadding="5dp"
+                    app:iconSize="15dp"
+                    app:iconTint="@color/brand_primary"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp"
+                    tools:ignore="HardcodedText" />
+            </LinearLayout>
 
             <View
                 android:layout_width="match_parent"

@@ -47,9 +47,9 @@
     <string name="home_mode_auto">自动判断</string>
     <string name="home_mode_anime">动漫巡礼</string>
     <string name="home_mode_domestic">国内旅行</string>
-    <string name="home_preview_auto">选择一张照片</string>
-    <string name="home_preview_anime">寻找心中的那一幕</string>
-    <string name="home_preview_domestic">发现下一站风景</string>
+    <string name="home_preview_auto">拍下或载入眼前风景</string>
+    <string name="home_preview_anime">定格心中的那一幕圣地</string>
+    <string name="home_preview_domestic">载入沿途风光，发现下一站</string>
     <string name="home_camera">拍照</string>
     <string name="home_gallery">相册</string>
     <string name="home_drawer_title">我的巡礼手帐</string>
