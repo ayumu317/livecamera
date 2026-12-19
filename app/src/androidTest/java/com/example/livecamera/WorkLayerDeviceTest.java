@@ -62,7 +62,7 @@ public class WorkLayerDeviceTest {
             tap("查看行程地图");
             waitFor("地图数据");
             tap("沿途作品");
-            tap("东京");
+            tap("东京 · 神田明神");
             tap("东京彩虹大桥");
             tap("东京地震8.0");
             tap("确认地点并试算");

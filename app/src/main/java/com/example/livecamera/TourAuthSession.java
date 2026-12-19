@@ -72,6 +72,11 @@ public class TourAuthSession {
         return hasUsableLogin();
     }
 
+    String recentOwner() {
+        String id=storage.getString(KEY_USER_ID);
+        return isLoggedIn() && id!=null && id.matches("[1-9][0-9]*") ? id : null;
+    }
+
     public String getCurrentAppUserId() {
         if (!hasUsableLogin()) {
             return LOCAL_APP_USER_ID;

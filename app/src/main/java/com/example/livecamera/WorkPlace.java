@@ -11,13 +11,16 @@ final class WorkPlace {
     }
 
     boolean matches(String region, String term) {
-        if (!region.isEmpty() && !area.equals(region)) return false;
+        boolean nearby = "东京".equals(area) && ("神田明神".equals(place)
+                ? "东京·秋叶原".equals(region) : "东京·台场".equals(region));
+        if (!region.isEmpty() && !area.equals(region) && !nearby) return false;
         String key = normalize(term);
         return normalize(title + "|" + keywords + "|" + place + "|" + query).contains(key)
                 || String.valueOf(id).equals(term.trim());
     }
 
     String evidence() {
+        if ("live".equals(kind)) return "官方演出";
         if ("collaboration".equals(kind)) return "联名活动";
         if ("pilgrimage".equals(kind)) return "巡礼关联";
         if (!"scene".equals(kind)) return "地点关联 · 场景待核实";

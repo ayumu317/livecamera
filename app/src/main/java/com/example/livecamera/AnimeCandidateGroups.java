@@ -41,7 +41,7 @@ final class AnimeCandidateGroups {
 
         String preferredName() { return nameCn.isEmpty() ? nameJa : nameCn; }
         boolean hasLandmarkSceneEvidence() {
-            return bangumiSubjectId > 0 && (landmarkRelation.isEmpty() || landmarkRelation.equals("scene"));
+            return bangumiSubjectId > 0 && landmarkRelation.equals("scene");
         }
 
         String landmarkEvidenceLabel() {
@@ -51,6 +51,7 @@ final class AnimeCandidateGroups {
                     String label = landmarkEpisode > 0 ? "取景 · 第 " + landmarkEpisode + " 集" : "有取景资料";
                     return landmarkScene.isEmpty() ? label : label + " · " + landmarkScene;
                 case "pilgrimage": return "官方巡礼关联 · 分镜待核实";
+                case "live": return landmarkScene.isEmpty() ? "官方演出" : "官方演出 · " + landmarkScene;
                 case "collaboration": return "官方联名或展览";
                 case "web_search": return "联网找到的地标线索 · 待核实";
                 default: return "地标关联 · Bangumi 已校验";

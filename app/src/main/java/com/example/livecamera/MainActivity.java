@@ -162,7 +162,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvRecentSummary;
     private TextView tvRecentTime;
     private TextView tvRecentActionPill;
-    private RecentRecognitionHelper.Snapshot latestRecentRecognition;
+
     private LinearLayout layoutActionButtons;
     private MaterialButton btnOpenCamera;
     private MaterialButton btnOpenGallery;
@@ -1629,8 +1629,7 @@ public class MainActivity extends AppCompatActivity {
                     int candidateSubjectId = work.bangumiSubjectId > 0
                             ? work.bangumiSubjectId
                             : (matchesConfirmed ? Math.max(0, activeSubjectId) : 0);
-                    boolean verified = work.hasLandmarkSceneEvidence()
-                            || (matchesConfirmed && work.bangumiSubjectId <= 0);
+                    boolean verified = work.hasLandmarkSceneEvidence();
                     String evidenceNote = chooseFirstNonBlank(work.landmarkEvidenceLabel(),
                             matchesConfirmed ? "已确认当前作品" : "视觉候选待核实");
                     String key = displayName.trim().toLowerCase(Locale.ROOT);
@@ -3286,7 +3285,7 @@ public class MainActivity extends AppCompatActivity {
             int tier;
             if (work.hasLandmarkSceneEvidence()) {
                 tier = 2; // verified scene evidence (emerald)
-            } else if ("collaboration".equals(work.landmarkRelation) || "pilgrimage".equals(work.landmarkRelation)) {
+            } else if ("live".equals(work.landmarkRelation) || "collaboration".equals(work.landmarkRelation) || "pilgrimage".equals(work.landmarkRelation)) {
                 tier = 1; // official collaboration / pilgrimage (primary)
             } else {
                 tier = 0; // web search / pending clue (amber)
@@ -5213,7 +5212,7 @@ public class MainActivity extends AppCompatActivity {
             String pointImageUrl = scene != null ? scene.imageUrl : workImageUrl;
 
             chipResultState.setText("AI 识别成功");
-            chipConfidence.setText("原片精准匹配");
+            chipConfidence.setText(scene == null ? "已选择点位" : "点位分镜");
             tvAnimeTitle.setText(animeDisplayName);
             tvLocationName.setVisibility(View.VISIBLE);
             bindLocationMapEntry(locationDisplayName, locationDisplayText);
@@ -5518,8 +5517,9 @@ public class MainActivity extends AppCompatActivity {
         Uri photo = selectedImageUri;
         runPointMatch(searchGeneration, () -> {
             SpotRanker ranker = new SpotRanker(assist, visual, locationKeywords, correctedLocation, getGpsFromUri(photo));
-            List<SpotCandidate> candidates = ranker.rank(result, points);
-            return new RankedSpots(candidates, findMatchingSceneReference(candidates, work, result.locationName));
+            SceneMatch match=SceneMatch.forWork(this,work==null?null:work.getId(),result.locationName);
+            List<SpotCandidate> candidates = ranker.rank(result, points, match);
+            return new RankedSpots(candidates, findMatchingSceneReference(candidates, work, match));
         }, ranked -> {
             if (ranked != null && assist != currentManagementAssistCandidates) {
                 rankSpotCandidates(result, work, points, searchGeneration, apply);
@@ -5578,30 +5578,37 @@ public class MainActivity extends AppCompatActivity {
 
     @Nullable
     private SceneReference findMatchingSceneReference(
-            List<SpotCandidate> candidates, AnitabiApiClient.BangumiLiteResponse work, String location) {
+            List<SpotCandidate> candidates, AnitabiApiClient.BangumiLiteResponse work, SceneMatch match) {
+        SceneReference best=null;
+        int top=0;
         for (SpotCandidate candidate : candidates) {
             if (Thread.currentThread().isInterrupted()) return null;
             AnitabiApiClient.PointDetail point = candidate.pointDetail;
-            if (!SceneReference.matchesPoint(location, point.getName(), point.getCn(), point.getMark())) continue;
+            int score=match.score(point.getId(),point.getName(),point.getCn(),point.getMark(),point.getEp());
+            if(score<=top)continue;
             SceneReference scene = SceneReference.forPoint(point, work, true);
-            if (scene != null) return scene;
+            if(scene!=null){best=scene;top=score;}
+            if(top==2)break;
         }
-        return null;
+        return best;
     }
 
     @Nullable
     private SceneReference findLiteSceneReference(@Nullable AnitabiApiClient.BangumiLiteResponse work, String location) {
-        if (work == null || work.getLitePoints() == null) {
-            return null;
-        }
+        if (work == null || work.getLitePoints() == null) return null;
+        SceneMatch match=SceneMatch.forWork(this,work.getId(),location);
+        SceneReference best=null;
+        int top=0;
         for (AnitabiApiClient.LitePoint point : work.getLitePoints()) {
             if (Thread.currentThread().isInterrupted()) return null;
-            if (point != null && SceneReference.matchesPoint(location, point.getName(), point.getCn(), point.getMark())) {
-                SceneReference scene = SceneReference.forLitePoint(point, work, true);
-                if (scene != null) return scene;
-            }
+            if(point==null)continue;
+            int score=match.score(point.getId(),point.getName(),point.getCn(),point.getMark(),point.getEp());
+            if(score<=top)continue;
+            SceneReference scene=SceneReference.forLitePoint(point,work,true);
+            if(scene!=null){best=scene;top=score;}
+            if(top==2)break;
         }
-        return null;
+        return best;
     }
 
     private void showSceneReference(@Nullable SceneReference scene) {
@@ -5956,7 +5963,7 @@ public class MainActivity extends AppCompatActivity {
 
         List<SpotCandidate> rank(
                 ParsedResult parsedResult,
-                List<AnitabiApiClient.PointDetail> pointDetails
+                List<AnitabiApiClient.PointDetail> pointDetails, SceneMatch match
         ) {
             List<SpotCandidate> candidates = new ArrayList<>();
             List<String> keywords = collectSpotMatchKeywords(parsedResult);
@@ -5968,7 +5975,8 @@ public class MainActivity extends AppCompatActivity {
                     if (Thread.currentThread().isInterrupted()) {
                         return Collections.emptyList();
                     }
-                    candidates.add(new SpotCandidate(pointDetail, scoreSpotCandidate(keywords, pointDetail)));
+                    int evidence=match.score(pointDetail.getId(),pointDetail.getName(),pointDetail.getCn(),pointDetail.getMark(),pointDetail.getEp());
+                    candidates.add(new SpotCandidate(pointDetail, scoreSpotCandidate(keywords, pointDetail)+evidence*12));
                 }
             }
             addManagementAssistSpotCandidates(keywords, candidates);
@@ -8827,9 +8835,7 @@ public class MainActivity extends AppCompatActivity {
                 modeName,
                 System.currentTimeMillis()
         );
-        if (RecentRecognitionHelper.save(this, snapshot)) {
-            latestRecentRecognition = snapshot;
-        }
+        RecentRecognitionHelper.save(this, snapshot);
     }
 
     private void hideRecentRecognitionStrip() {
@@ -8848,7 +8854,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         RecentRecognitionHelper.Snapshot snapshot = RecentRecognitionHelper.load(this);
-        latestRecentRecognition = snapshot;
+
         if (snapshot == null || !snapshot.hasDisplayContent()) {
             cardRecentRecognition.setVisibility(View.GONE);
             return;
@@ -8917,9 +8923,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void restoreRecentRecognitionSnapshot() {
-        RecentRecognitionHelper.Snapshot snapshot = latestRecentRecognition != null
-                ? latestRecentRecognition
-                : RecentRecognitionHelper.load(this);
+        RecentRecognitionHelper.Snapshot snapshot = RecentRecognitionHelper.load(this);
         if (snapshot == null || !snapshot.hasDisplayContent()) {
             hideRecentRecognitionStrip();
             return;

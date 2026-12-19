@@ -14,6 +14,7 @@ final class SceneReference {
             {"彩虹大橋", "レインボーブリッジ", "rainbowbridge"},
             {"東京国際展示場", "東京ビッグサイト", "tokyobigsight", "東京bigsight", "bigsight"},
             {"大阪城音乐厅", "大阪城音楽ホール", "大阪城ホール", "osakajohall"},
+            {"神田明神","神田神社","kandamyojin","kandashrine"},
             {"東京タワー", "東京塔", "tokyotower"}
     };
 
@@ -50,12 +51,17 @@ final class SceneReference {
 
     private static boolean containsLandmark(String value, String[] aliases) {
         for (String alias : aliases) {
-            if (value.contains(alias.toLowerCase(Locale.ROOT))) return true;
+            String aliasKey=landmarkKey(alias);
+            int at=value.indexOf(aliasKey);
+            if(at<0)continue;
+            String suffix=value.substring(at+aliasKey.length());
+            if(suffix.startsWith("駅") || suffix.startsWith("station") || suffix.startsWith("バス停"))continue;
+            return true;
         }
         return false;
     }
 
-    private static String landmarkKey(String value) {
+    static String landmarkKey(String value) {
         if (!hasText(value)) return "";
         return Normalizer.normalize(value, Normalizer.Form.NFKC)
                 .replaceAll("[\\s\\p{P}]", "")

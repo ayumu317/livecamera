@@ -552,8 +552,15 @@ final class MapsTripSheet {
     private void pickLayer(){
         LinearLayout panel=column();
         EditText term=field(panel,"","作品或别名（选填）");
-        String[] regions={"东京","镰仓","滋贺","京都"};
-        box("沿途作品 · 选择地区").setView(panel).setItems(regions,(d,i)->{
+        Set<String> available=new LinkedHashSet<>();
+        try(java.io.Reader in=new java.io.InputStreamReader(host.getAssets().open("work_places.json"),
+                java.nio.charset.StandardCharsets.UTF_8)){
+            for(WorkPlace w:new Gson().fromJson(in,WorkPlace[].class))available.add(w.area);
+        }catch(IOException | JsonParseException e){toast("作品目录暂不可用");return;}
+        String[] regions=available.toArray(new String[0]);
+        String[] labels=regions.clone();
+        for(int i=0;i<labels.length;i++)if("东京".equals(labels[i]))labels[i]="东京 · 神田明神、Big Sight、彩虹大桥";
+        box("沿途作品 · 选择地区").setView(panel).setItems(labels,(d,i)->{
             JsonObject request=new JsonObject();
             request.addProperty("area",regions[i]);
             post("routes/works",request,data->displayLayer(data,regions[i],term.getText().toString()),

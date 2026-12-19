@@ -269,17 +269,17 @@ public final class PilgrimAssistantStore {
         if ("scene".equals(rel)) return 0;
         if (cand.verifiedSpotEvidence) return 1;
         if ("pilgrimage".equals(rel)) return 2;
-        if ("collaboration".equals(rel)) return 3;
+        if ("live".equals(rel) || "collaboration".equals(rel)) return 3;
         if ("web_search".equals(rel)) return 4;
         String note = cand.evidenceNote;
-        if (note.contains("取景")) return 0;
+        if (note.contains("取景") && !note.contains("待核实")) return 0;
         if (note.contains("官方联名") || note.contains("官方巡礼")) return 3;
         if (note.contains("联网")) return 4;
         return 5;
     }
 
     public static boolean isOfficialAssociationCandidate(@NonNull TourAgentModels.VisionWorkCandidate cand) {
-        if ("collaboration".equals(cand.landmarkRelation) || "pilgrimage".equals(cand.landmarkRelation)) {
+        if ("live".equals(cand.landmarkRelation) || "collaboration".equals(cand.landmarkRelation) || "pilgrimage".equals(cand.landmarkRelation)) {
             return true;
         }
         return cand.evidenceNote.contains("官方联名") || cand.evidenceNote.contains("官方巡礼");
@@ -290,6 +290,7 @@ public final class PilgrimAssistantStore {
         if (cand.verifiedSpotEvidence) {
             return "scene".equals(cand.landmarkRelation) ? "已核实取景" : "已核实来源";
         }
+        if ("live".equals(cand.landmarkRelation)) return "官方演出";
         if ("collaboration".equals(cand.landmarkRelation) || cand.evidenceNote.contains("官方联名")) {
             return "官方联名或展览";
         }

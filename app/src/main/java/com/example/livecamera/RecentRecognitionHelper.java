@@ -64,6 +64,12 @@ public final class RecentRecognitionHelper {
         }
     }
 
+    @Nullable
+    private static SharedPreferences ownerPreferences(Context context) {
+        String owner = new TourAuthSession(context).recentOwner();
+        return owner == null ? null : context.getSharedPreferences(PREFS_NAME+"_"+owner, Context.MODE_PRIVATE);
+    }
+
     private RecentRecognitionHelper() {
     }
 
@@ -71,7 +77,7 @@ public final class RecentRecognitionHelper {
         if (context == null) {
             return false;
         }
-        return save(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE), snapshot);
+        return save(ownerPreferences(context), snapshot);
     }
 
     public static boolean save(@Nullable SharedPreferences prefs, @Nullable Snapshot snapshot) {
@@ -97,7 +103,7 @@ public final class RecentRecognitionHelper {
         if (context == null) {
             return null;
         }
-        return load(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+        return load(ownerPreferences(context));
     }
 
     @Nullable
@@ -147,7 +153,7 @@ public final class RecentRecognitionHelper {
         if (context == null) {
             return;
         }
-        clear(context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE));
+        clear(ownerPreferences(context));
     }
 
     public static void clear(@Nullable SharedPreferences prefs) {
