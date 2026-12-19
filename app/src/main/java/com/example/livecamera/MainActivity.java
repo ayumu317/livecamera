@@ -10,21 +10,16 @@ import android.content.Intent;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Environment;
 import android.transition.ChangeBounds;
 import android.transition.Fade;
 import android.transition.TransitionManager;
 import android.transition.TransitionSet;
-import android.util.Base64;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -46,23 +41,19 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.widget.NestedScrollView;
 import androidx.core.view.GravityCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
-import androidx.exifinterface.media.ExifInterface;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
 import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.bumptech.glide.request.RequestListener;
-import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.request.target.Target;
-import com.bumptech.glide.request.transition.Transition;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -75,11 +66,8 @@ import com.google.android.material.imageview.ShapeableImageView;
 import com.google.android.material.navigation.NavigationView;
 import com.google.android.material.textfield.TextInputLayout;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -105,11 +93,6 @@ public class MainActivity extends AppCompatActivity {
     private static final String DEBUG_TAG = "TOUR_DEBUG";
     private static final String STATE_SELECTED_IMAGE_URI = "state_selected_image_uri";
     private static final String STATE_PENDING_CAMERA_URI = "state_pending_camera_uri";
-    private static final int MAX_IMAGE_EDGE = 1024;
-    private static final int JPEG_QUALITY = 80;
-    private static final String PRIVATE_CAPTURE_DIR_NAME = "livecamera_captures";
-    private static final String PRIVATE_DIARY_DIR_NAME = "livecamera_diary";
-    private static final String CACHE_CAPTURE_DIR_NAME = "images";
     private static final String PREFS_NAME = "livecamera_settings";
     private static final String PREF_DEFAULT_MODE = "default_identify_mode";
     private static final String PREF_PREVIEW_MODE = "preview_mode";
@@ -265,6 +248,7 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<Intent> ghostCameraLauncher;
     @Nullable
     private java.util.function.Consumer<Uri> activeComparePhotoReloader;
+    private MainCompareDialogController compareDialogController;
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService pointMatchExecutor = Executors.newSingleThreadExecutor();
     private Future<?> pointMatchTask;
@@ -515,6 +499,7 @@ public class MainActivity extends AppCompatActivity {
         registerBackHandling();
         loadAppSettings();
         initActivityResultLaunchers();
+        compareDialogController = createCompareDialogController();
         doubaoVisionClient = new DoubaoVisionClient(this);
         anitabiApiClient = new AnitabiApiClient(this);
         BangumiCatalogWorker.schedule(this);
@@ -826,13 +811,16 @@ public class MainActivity extends AppCompatActivity {
         String selectedUri = savedInstanceState.getString(STATE_SELECTED_IMAGE_URI);
         if (selectedUri != null && !selectedUri.isEmpty()) {
             selectedImageUri = Uri.parse(selectedUri);
-            logUriInfo("Restoring selected image", selectedImageUri);
+            MainMediaBitmapHelper.logUriInfo("Restoring selected image", selectedImageUri);
             renderSelectedImage(selectedImageUri);
         }
         String pendingUri = savedInstanceState.getString(STATE_PENDING_CAMERA_URI);
         if (pendingUri != null && !pendingUri.isEmpty()) {
             pendingCameraImageUri = Uri.parse(pendingUri);
-            pendingCameraFile = resolveCapturedImageFile(extractFileNameFromUri(pendingCameraImageUri));
+            pendingCameraFile = MainMediaBitmapHelper.resolveCapturedImageFile(
+                    this,
+                    MainMediaBitmapHelper.extractFileNameFromUri(pendingCameraImageUri)
+            );
         }
     }
 
@@ -2130,9 +2118,9 @@ public class MainActivity extends AppCompatActivity {
         Uri imageUri = selectedImageUri;
         backgroundExecutor.execute(() -> {
             final String base64Image;
-            final double[] gpsLatLng = getGpsFromUri(imageUri);
+            final double[] gpsLatLng = MainMediaBitmapHelper.getGpsFromUri(this, imageUri);
             try {
-                base64Image = compressImageToBase64(imageUri);
+                base64Image = MainMediaBitmapHelper.compressImageToBase64(this, imageUri);
             } catch (Exception e) {
                 Log.e(TAG, "Failed to convert image to Base64 for anime rematch", e);
                 renderError("图片处理失败，请换一张图片后重试", e);
@@ -2253,7 +2241,7 @@ public class MainActivity extends AppCompatActivity {
         pendingCameraImageUri = null;
         pendingCameraFile = null;
         selectedImageUri = uri;
-        logUriInfo("Gallery image selected", uri);
+        MainMediaBitmapHelper.logUriInfo("Gallery image selected", uri);
         resetForNewImageSelection();
         renderSelectedImage(uri);
     }
@@ -2262,7 +2250,7 @@ public class MainActivity extends AppCompatActivity {
         Uri cameraUri = pendingCameraImageUri;
         if (Boolean.TRUE.equals(success) && cameraUri != null) {
             selectedImageUri = cameraUri;
-            logUriInfo("Camera image captured", cameraUri);
+            MainMediaBitmapHelper.logUriInfo("Camera image captured", cameraUri);
             pendingCameraImageUri = null;
             pendingCameraFile = null;
             resetForNewImageSelection();
@@ -2291,147 +2279,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private Uri createTempPhotoUri() throws IOException {
-        File imageDir = getPrivateCaptureDirectory();
-        pendingCameraFile = File.createTempFile("camera_", ".jpg", imageDir);
-        return FileProvider.getUriForFile(
-                this,
-                getPackageName() + ".fileprovider",
-                pendingCameraFile
-        );
-    }
-
-    private File getPrivateCaptureDirectory() throws IOException {
-        File externalPicturesDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-        if (externalPicturesDir != null) {
-            File privateImageDir = new File(externalPicturesDir, PRIVATE_CAPTURE_DIR_NAME);
-            if (ensureDirectoryReady(privateImageDir)) {
-                ensureNoMediaFile(privateImageDir);
-                return privateImageDir;
-            }
-            Log.w(TAG, "Unable to prepare app-specific external image directory, falling back to cache");
-        }
-
-        File cacheImageDir = new File(getCacheDir(), CACHE_CAPTURE_DIR_NAME);
-        if (ensureDirectoryReady(cacheImageDir)) {
-            ensureNoMediaFile(cacheImageDir);
-            return cacheImageDir;
-        }
-        throw new IOException("Unable to create private image directory");
-    }
-
-    private File getPrivateDiaryImageDirectory() throws IOException {
-        File externalPicturesDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-        if (externalPicturesDir != null) {
-            File privateDiaryDir = new File(externalPicturesDir, PRIVATE_DIARY_DIR_NAME);
-            if (ensureDirectoryReady(privateDiaryDir)) {
-                ensureNoMediaFile(privateDiaryDir);
-                return privateDiaryDir;
-            }
-            Log.w(TAG, "Unable to prepare app-specific diary image directory, falling back to internal files");
-        }
-
-        File internalDiaryDir = new File(getFilesDir(), PRIVATE_DIARY_DIR_NAME);
-        if (ensureDirectoryReady(internalDiaryDir)) {
-            ensureNoMediaFile(internalDiaryDir);
-            return internalDiaryDir;
-        }
-        throw new IOException("Unable to create diary image directory");
-    }
-
-    @Nullable
-    private File resolveCapturedImageFile(String fileName) {
-        if (isBlank(fileName)) {
-            return null;
-        }
-        File externalPicturesDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES);
-        if (externalPicturesDir != null) {
-            File privateImageFile = new File(new File(externalPicturesDir, PRIVATE_CAPTURE_DIR_NAME), fileName);
-            if (privateImageFile.exists()) {
-                return privateImageFile;
-            }
-        }
-        File cacheImageFile = new File(new File(getCacheDir(), CACHE_CAPTURE_DIR_NAME), fileName);
-        if (cacheImageFile.exists()) {
-            return cacheImageFile;
-        }
-        return cacheImageFile;
-    }
-
-    private boolean ensureDirectoryReady(File directory) {
-        return directory.exists() ? directory.isDirectory() : directory.mkdirs();
-    }
-
-    private void ensureNoMediaFile(File directory) {
-        if (directory == null || !directory.isDirectory()) {
-            return;
-        }
-        File noMediaFile = new File(directory, ".nomedia");
-        if (noMediaFile.exists()) {
-            return;
-        }
-        try {
-            if (!noMediaFile.createNewFile()) {
-                Log.w(TAG, "Unable to create .nomedia in " + directory.getAbsolutePath());
-            }
-        } catch (IOException e) {
-            Log.w(TAG, "Failed to create .nomedia in " + directory.getAbsolutePath(), e);
-        }
-    }
-
-    private String createPersistentDiaryImageCopy(String sourceUriString, long timestamp) {
-        if (isBlank(sourceUriString)) {
-            return "";
-        }
-        Uri sourceUri;
-        try {
-            sourceUri = Uri.parse(sourceUriString);
-        } catch (Exception e) {
-            Log.w(TAG, "Invalid diary image uri, keeping original value");
-            return sourceUriString;
-        }
-
-        try {
-            File diaryDir = getPrivateDiaryImageDirectory();
-            File targetFile = new File(
-                    diaryDir,
-                    "diary_" + timestamp + "_" + Math.abs(sourceUriString.hashCode()) + ".jpg"
-            );
-            try (InputStream inputStream = getContentResolver().openInputStream(sourceUri);
-                 FileOutputStream outputStream = new FileOutputStream(targetFile)) {
-                if (inputStream == null) {
-                    Log.w(TAG, "Unable to open source image for diary copy: " + sourceUri.getScheme());
-                    return sourceUriString;
-                }
-                byte[] buffer = new byte[8192];
-                int bytesRead;
-                while ((bytesRead = inputStream.read(buffer)) != -1) {
-                    outputStream.write(buffer, 0, bytesRead);
-                }
-            }
-            Log.d(DEBUG_TAG, "diary image copied to private storage");
-            return Uri.fromFile(targetFile).toString();
-        } catch (Exception e) {
-            Log.w(TAG, "Unable to copy diary image, keeping original uri", e);
-            return sourceUriString;
-        }
+        MainMediaBitmapHelper.TempPhotoCapture capture = MainMediaBitmapHelper.createTempPhotoCapture(this);
+        pendingCameraFile = capture.file;
+        return capture.uri;
     }
 
     private void deletePendingCameraFile() {
-        if (pendingCameraFile == null) {
-            pendingCameraImageUri = null;
-            return;
-        }
-        try {
-            if (pendingCameraFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                pendingCameraFile.delete();
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to delete temp camera file", e);
-        } finally {
-            pendingCameraFile = null;
-            pendingCameraImageUri = null;
-        }
+        MainMediaBitmapHelper.deleteFileQuietly(pendingCameraFile);
+        pendingCameraFile = null;
+        pendingCameraImageUri = null;
     }
 
     private void resetForNewImageSelection() {
@@ -2464,7 +2320,7 @@ public class MainActivity extends AppCompatActivity {
         ivScenePreview.setImageDrawable(null);
         updatePreviewUi(false);
 
-        if (!canOpenImageUri(imageUri)) {
+        if (!MainMediaBitmapHelper.canOpenImageUri(this, imageUri)) {
             Log.e(TAG, "Selected image uri is not readable: " + imageUri);
             selectedImageUri = null;
             btnStartMatch.setEnabled(false);
@@ -2551,9 +2407,9 @@ public class MainActivity extends AppCompatActivity {
         Uri imageUri = selectedImageUri;
         backgroundExecutor.execute(() -> {
             final String base64Image;
-            final double[] gpsLatLng = getGpsFromUri(imageUri);
+            final double[] gpsLatLng = MainMediaBitmapHelper.getGpsFromUri(this, imageUri);
             try {
-                base64Image = compressImageToBase64(imageUri);
+                base64Image = MainMediaBitmapHelper.compressImageToBase64(this, imageUri);
                 Log.d(DEBUG_TAG, "图片转Base64成功，长度: " + base64Image.length());
             } catch (Exception e) {
                 Log.e(TAG, "Failed to convert image to Base64", e);
@@ -2871,179 +2727,39 @@ public class MainActivity extends AppCompatActivity {
             @NonNull String displayName,
             @NonNull List<LocationSearchClient.LocationResult> choices
     ) {
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
         final int dialogSearchGeneration = activeSearchGeneration;
-        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
-        com.google.android.material.bottomsheet.BottomSheetDialog sheetDialog =
-                new com.google.android.material.bottomsheet.BottomSheetDialog(this);
-        View sheetView = getLayoutInflater().inflate(
-                R.layout.dialog_location_candidate_sheet,
-                null,
-                false
-        );
-        AppThemeStyler.applyToBottomSheet(this, sheetView);
-
-        View handleView = sheetView.findViewById(R.id.viewLocationSheetHandle);
-        if (handleView != null) {
-            handleView.setBackgroundTintList(ColorStateList.valueOf(palette.stroke));
-        }
-
-        TextView tvBadge = sheetView.findViewById(R.id.tvLocationSheetBadge);
-        if (tvBadge != null) {
-            tvBadge.setBackgroundResource(parsedResult.isDomestic
-                    ? R.drawable.bg_diary_badge_domestic
-                    : R.drawable.bg_overseas_badge);
-        }
-
-        TextView tvTitle = sheetView.findViewById(R.id.tvLocationSheetTitle);
-        if (tvTitle != null) {
-            tvTitle.setTextColor(palette.textPrimary);
-        }
-
-        TextView tvSubtitle = sheetView.findViewById(R.id.tvLocationSheetSubtitle);
-        if (tvSubtitle != null) {
-            tvSubtitle.setText("已识别为「" + displayName + "」，请核对下方候选坐标；若均不符可直接按名称搜索。");
-            tvSubtitle.setTextColor(palette.textSecondary);
-        }
-
-        TextView tvAttribution = sheetView.findViewById(R.id.tvLocationSheetAttribution);
-        if (tvAttribution != null) {
-            String attribution = locationResult.getAttribution() == null
-                    ? ""
-                    : locationResult.getAttribution().trim();
-            if (isBlank(attribution)) {
-                tvAttribution.setVisibility(View.GONE);
-            } else {
-                tvAttribution.setVisibility(View.VISIBLE);
-                tvAttribution.setText("数据来源：" + attribution);
-                tvAttribution.setTextColor(palette.textSecondary);
-                android.graphics.drawable.GradientDrawable attributionBg =
-                        new android.graphics.drawable.GradientDrawable();
-                attributionBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-                attributionBg.setCornerRadius(dp(12));
-                attributionBg.setColor(palette.surfaceElevated);
-                attributionBg.setStroke(
-                        Math.max(1, dp(1)),
-                        withAlpha(palette.stroke, palette.isDark ? 190 : 215)
-                );
-                tvAttribution.setBackground(attributionBg);
-            }
-        }
-
-        LinearLayout layoutCandidates = sheetView.findViewById(R.id.layoutLocationCandidates);
-        if (layoutCandidates != null) {
-            int oneDp = Math.max(1, dp(1));
-            for (int i = 0; i < choices.size(); i++) {
-                final LocationSearchClient.LocationResult chosen = choices.get(i);
-                View rowView = getLayoutInflater().inflate(
-                        R.layout.item_location_candidate_row,
-                        layoutCandidates,
-                        false
-                );
-                MaterialCardView card = rowView.findViewById(R.id.cardLocationCandidate);
-                View pinBadge = rowView.findViewById(R.id.layoutCandidatePinBadge);
-                ImageView ivPin = rowView.findViewById(R.id.ivCandidatePin);
-                TextView tvName = rowView.findViewById(R.id.tvCandidateName);
-                TextView tvAddress = rowView.findViewById(R.id.tvCandidateAddress);
-                ImageView ivChevron = rowView.findViewById(R.id.ivCandidateChevron);
-
-                if (card != null) {
-                    if (i == choices.size() - 1
-                            && card.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
-                        ((ViewGroup.MarginLayoutParams) card.getLayoutParams()).bottomMargin = 0;
+        MainLocationSheetHelper.showLocationCandidateBottomSheet(
+                this,
+                parsedResult.isDomestic,
+                locationResult,
+                displayName,
+                choices,
+                new MainLocationSheetHelper.CandidateSelectionCallbacks() {
+                    @Override
+                    public boolean isStaleSearch() {
+                        return MainActivity.this.isStaleSearch(dialogSearchGeneration);
                     }
-                    card.setCardBackgroundColor(palette.surfaceElevated);
-                    card.setStrokeColor(palette.stroke);
-                    card.setStrokeWidth(oneDp);
-                    card.setCardElevation(0f);
-                    card.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
-                    UiMotionHelper.attachSpringPress(card);
-                    card.setOnClickListener(view -> {
-                        UiMotionHelper.confirm(view);
-                        if (!isStaleSearch(dialogSearchGeneration)) {
-                            currentNavigationTarget = new LocationNavigationTarget(
-                                    chosen.getName(),
-                                    chosen.getAddress(),
-                                    chosen.getLatitude(),
-                                    chosen.getLongitude()
-                            );
-                            showToast("已确认目的地：" + chosen.getName());
-                            if (parsedResult.isDomestic) {
-                                renderDomesticTravelResult(parsedResult, true);
-                            }
+
+                    @Override
+                    public void onCandidateSelected(@NonNull LocationSearchClient.LocationResult chosen) {
+                        currentNavigationTarget = new LocationNavigationTarget(
+                                chosen.getName(),
+                                chosen.getAddress(),
+                                chosen.getLatitude(),
+                                chosen.getLongitude()
+                        );
+                        showToast("已确认目的地：" + chosen.getName());
+                        if (parsedResult.isDomestic) {
+                            renderDomesticTravelResult(parsedResult, true);
                         }
-                        sheetDialog.dismiss();
-                    });
-                }
+                    }
 
-                if (pinBadge != null) {
-                    android.graphics.drawable.GradientDrawable pinBg =
-                            new android.graphics.drawable.GradientDrawable();
-                    pinBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-                    pinBg.setColor(palette.softPrimaryBg);
-                    pinBadge.setBackground(pinBg);
-                }
-                if (ivPin != null) {
-                    ivPin.setImageTintList(ColorStateList.valueOf(palette.primary));
-                }
-                if (tvName != null) {
-                    tvName.setText(chosen.getName());
-                    tvName.setTextColor(palette.textPrimary);
-                }
-                if (tvAddress != null) {
-                    String address = chosen.getAddress() == null ? "" : chosen.getAddress().trim();
-                    if (isBlank(address)) {
-                        tvAddress.setVisibility(View.GONE);
-                    } else {
-                        tvAddress.setVisibility(View.VISIBLE);
-                        tvAddress.setText(address);
-                        tvAddress.setTextColor(palette.textSecondary);
+                    @Override
+                    public void onUseNameSearch(@NonNull String targetDisplayName) {
+                        showToast("将按「" + targetDisplayName + "」直接进行地图名称搜索");
                     }
                 }
-                if (ivChevron != null) {
-                    ivChevron.setImageTintList(ColorStateList.valueOf(palette.textSecondary));
-                }
-
-                layoutCandidates.addView(rowView);
-            }
-        }
-
-        MaterialButton btnUseNameSearch = sheetView.findViewById(R.id.btnLocationUseNameSearch);
-        if (btnUseNameSearch != null) {
-            btnUseNameSearch.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
-            btnUseNameSearch.setTextColor(palette.primary);
-            btnUseNameSearch.setIconTint(ColorStateList.valueOf(palette.primary));
-            btnUseNameSearch.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
-            UiMotionHelper.attachSpringPress(btnUseNameSearch);
-            btnUseNameSearch.setOnClickListener(view -> {
-                UiMotionHelper.tick(view);
-                sheetDialog.dismiss();
-                if (isStaleSearch(dialogSearchGeneration)) {
-                    return;
-                }
-                showToast("将按「" + displayName + "」直接进行地图名称搜索");
-            });
-        }
-
-        MaterialButton btnCancel = sheetView.findViewById(R.id.btnLocationSheetCancel);
-        if (btnCancel != null) {
-            btnCancel.setBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
-            btnCancel.setTextColor(palette.textSecondary);
-            btnCancel.setStrokeWidth(Math.max(1, dp(1)));
-            btnCancel.setStrokeColor(ColorStateList.valueOf(
-                    withAlpha(palette.stroke, palette.isDark ? 185 : 210)
-            ));
-            btnCancel.setRippleColor(ColorStateList.valueOf(withAlpha(palette.textSecondary, 28)));
-            UiMotionHelper.attachSpringPress(btnCancel);
-            btnCancel.setOnClickListener(view -> {
-                UiMotionHelper.tick(view);
-                sheetDialog.dismiss();
-            });
-        }
-
-        AppThemeStyler.presentBottomSheet(sheetDialog, sheetView);
+        );
     }
 
     private void continueCandidateFlow(ParsedResult parsedResult, int searchGeneration) {
@@ -5462,7 +5178,13 @@ public class MainActivity extends AppCompatActivity {
         String correctedLocation = lastManualCorrectedLocationName;
         Uri photo = selectedImageUri;
         runPointMatch(searchGeneration, () -> {
-            SpotRanker ranker = new SpotRanker(assist, visual, locationKeywords, correctedLocation, getGpsFromUri(photo));
+            SpotRanker ranker = new SpotRanker(
+                    assist,
+                    visual,
+                    locationKeywords,
+                    correctedLocation,
+                    MainMediaBitmapHelper.getGpsFromUri(this, photo)
+            );
             List<SpotCandidate> candidates = ranker.rank(result, points);
             return new RankedSpots(candidates, findMatchingSceneReference(candidates, work, result.locationName));
         }, ranked -> {
@@ -6885,7 +6607,7 @@ public class MainActivity extends AppCompatActivity {
         pendingCameraImageUri = null;
         pendingCameraFile = null;
         selectedImageUri = capturedUri;
-        logUriInfo("Ghost overlay camera image captured", capturedUri);
+        MainMediaBitmapHelper.logUriInfo("Ghost overlay camera image captured", capturedUri);
         renderSelectedImage(capturedUri);
         if (activeComparePhotoReloader != null) {
             activeComparePhotoReloader.accept(capturedUri);
@@ -6895,514 +6617,94 @@ public class MainActivity extends AppCompatActivity {
         showToast("已载入叠图实拍照片，可直接对照或导出");
     }
 
-    private void openFullscreenSceneCompare() {
-        SceneReference scene = currentSceneReference;
-        Uri photo = selectedImageUri;
-        if (scene == null) {
-            showToast(getString(R.string.scene_frame_missing));
-            return;
-        }
-        UiMotionHelper.tick(ivResultReference);
-        android.app.Dialog dialog = new android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
-        View content = getLayoutInflater().inflate(R.layout.dialog_scene_compare, null, false);
-        dialog.setContentView(content);
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        }
-
-        SceneCompareView compareView = content.findViewById(R.id.viewSceneCompare);
-        TextView tvTitle = content.findViewById(R.id.tvCompareTitle);
-        TextView tvSub = content.findViewById(R.id.tvCompareSubtitle);
-        MaterialButton btnClose = content.findViewById(R.id.btnCompareClose);
-        MaterialButton btnCurtain = content.findViewById(R.id.btnCompareCurtain);
-        MaterialButton btnOverlay = content.findViewById(R.id.btnCompareOverlay);
-        MaterialButton btnExport = content.findViewById(R.id.btnCompareExport);
-        MaterialButton btnGhostCamera = content.findViewById(R.id.btnCompareGhostCamera);
-        MaterialButton btnResetAlign = content.findViewById(R.id.btnCompareResetAlign);
-        TextView tvSliderLabel = content.findViewById(R.id.tvCompareSliderLabel);
-        TextView tvPercent = content.findViewById(R.id.tvComparePercent);
-        TextView status = content.findViewById(R.id.tvCompareStatus);
-        android.widget.SeekBar seekBar = content.findViewById(R.id.seekCompareControl);
-
-        String titleText = chooseFirstNonBlank(
-                currentAnimeName,
-                confirmedAnimeName,
-                tvAnimeTitle != null ? tvAnimeTitle.getText().toString() : null,
-                "圣地同框对照台"
-        );
-        String subtitleText = chooseFirstNonBlank(sceneDetails(scene), getString(sceneReferenceLabel(scene)));
-        tvTitle.setText("✦ " + titleText);
-        tvSub.setText(subtitleText);
-        compareView.setReferenceLabel(getString(sceneReferenceLabel(scene)));
-        bindSceneSource(content.findViewById(R.id.tvCompareSource), scene);
-
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
-        seekBar.setProgressTintList(ColorStateList.valueOf(palette.primary));
-        if (btnExport != null) {
-            AppThemeStyler.stylePrimaryFilledButton(btnExport, palette);
-        }
-        if (btnGhostCamera != null) {
-            btnGhostCamera.setStrokeColor(ColorStateList.valueOf(
-                    androidx.core.graphics.ColorUtils.setAlphaComponent(palette.primary, 140)));
-        }
-        if (btnResetAlign != null) {
-            btnResetAlign.setStrokeColor(ColorStateList.valueOf(
-                    androidx.core.graphics.ColorUtils.setAlphaComponent(palette.secondaryAccent, 180)));
-            btnResetAlign.setVisibility(View.GONE);
-        }
-
-        Runnable syncModeButtons = () -> {
-            boolean isCurtain = compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN;
-            btnCurtain.setBackgroundTintList(ColorStateList.valueOf(isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
-            btnCurtain.setTextColor(isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
-            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
-            btnOverlay.setTextColor(!isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
-            tvSliderLabel.setText(isCurtain ? "拉帘位置" : "参考图透明度");
-            int pct = Math.round(compareView.getActiveProgress() * 100f);
-            seekBar.setProgress(pct);
-            tvPercent.setText(pct + "%");
-        };
-        syncModeButtons.run();
-
-        btnCurtain.setOnClickListener(v -> {
-            UiMotionHelper.tick(v);
-            compareView.setCompareMode(SceneCompareView.MODE_CURTAIN);
-            syncModeButtons.run();
-        });
-        btnOverlay.setOnClickListener(v -> {
-            UiMotionHelper.tick(v);
-            compareView.setCompareMode(SceneCompareView.MODE_OVERLAY);
-            syncModeButtons.run();
-        });
-        compareView.setOnProgressChangeListener(fraction -> {
-            int pct = Math.max(0, Math.min(100, Math.round(fraction * 100f)));
-            seekBar.setProgress(pct);
-            tvPercent.setText(pct + "%");
-        });
-        compareView.setOnAlignmentChangedListener((hasCustom, scale, ox, oy) -> {
-            if (btnResetAlign != null) {
-                btnResetAlign.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
-            }
-        });
-        if (btnResetAlign != null) {
-            btnResetAlign.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                compareView.resetAlignment();
-            });
-            UiMotionHelper.attachSpringPress(btnResetAlign);
-        }
-        seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+    private MainCompareDialogController createCompareDialogController() {
+        return new MainCompareDialogController(new MainCompareDialogController.Host() {
+            @NonNull
             @Override
-            public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
-                if (!fromUser) return;
-                float fraction = progress / 100f;
-                if (compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN) {
-                    compareView.setSplitFraction(fraction);
-                } else {
-                    compareView.setOverlayAlpha(fraction);
-                }
-                tvPercent.setText(progress + "%");
+            public AppCompatActivity getActivity() {
+                return MainActivity.this;
             }
-            @Override public void onStartTrackingTouch(android.widget.SeekBar bar) { }
-            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) { }
-        });
 
-        btnClose.setOnClickListener(v -> dialog.dismiss());
-        UiMotionHelper.attachSpringPress(btnClose);
-        UiMotionHelper.attachSpringPress(btnCurtain);
-        UiMotionHelper.attachSpringPress(btnOverlay);
-        if (btnExport != null) {
-            UiMotionHelper.attachSpringPress(btnExport);
-        }
-        if (btnGhostCamera != null) {
-            UiMotionHelper.attachSpringPress(btnGhostCamera);
-        }
-        dialog.show();
+            @NonNull
+            @Override
+            public String getColorTheme() {
+                return colorTheme;
+            }
 
-        Bitmap[] frames = new Bitmap[2];
-        Uri[] activePhotoHolder = {photo};
-        boolean[] finished = {false, photo == null};
-        boolean[] introDemoPlayed = {false};
-        @SuppressWarnings("unchecked")
-        CustomTarget<Bitmap>[] photoTargetHolder = new CustomTarget[1];
+            @NonNull
+            @Override
+            public ExecutorService getBackgroundExecutor() {
+                return backgroundExecutor;
+            }
 
-        Runnable refreshFrames = () -> {
-            compareView.setBitmaps(frames[0], frames[1]);
-            boolean ready = frames[0] != null && frames[1] != null;
-            btnCurtain.setEnabled(ready);
-            btnOverlay.setEnabled(ready);
-            seekBar.setEnabled(ready);
-            if (btnExport != null) {
-                btnExport.setEnabled(ready);
+            @Nullable
+            @Override
+            public ActivityResultLauncher<Intent> getGhostCameraLauncher() {
+                return ghostCameraLauncher;
             }
-            if (btnGhostCamera != null) {
-                btnGhostCamera.setEnabled(frames[0] != null);
-            }
-            status.setVisibility(ready ? View.GONE : View.VISIBLE);
-            if (ready && !introDemoPlayed[0]) {
-                introDemoPlayed[0] = true;
-                compareView.post(compareView::playIntroCurtainDemo);
-            }
-            if (!ready) {
-                if (!finished[0] || !finished[1]) {
-                    status.setText(R.string.scene_compare_loading);
-                } else if (activePhotoHolder[0] == null && frames[0] != null) {
-                    status.setText(R.string.scene_compare_photo_missing);
-                } else {
-                    status.setText(R.string.scene_compare_failed);
-                }
-            }
-        };
 
-        if (btnExport != null) {
-            btnExport.setOnClickListener(v -> {
-                if (frames[0] == null || frames[1] == null) {
-                    return;
-                }
-                UiMotionHelper.tick(v);
-                showSceneCompareExportSheet(
-                        frames[0],
-                        frames[1],
-                        compareView,
-                        titleText,
-                        subtitleText,
-                        scene.source
+            @Nullable
+            @Override
+            public SceneReference getCurrentSceneReference() {
+                return currentSceneReference;
+            }
+
+            @Nullable
+            @Override
+            public Uri getSelectedImageUri() {
+                return selectedImageUri;
+            }
+
+            @NonNull
+            @Override
+            public String resolveCompareTitle() {
+                return chooseFirstNonBlank(
+                        currentAnimeName,
+                        confirmedAnimeName,
+                        tvAnimeTitle != null ? tvAnimeTitle.getText().toString() : null,
+                        "圣地同框对照台"
                 );
-            });
-        }
-
-        if (btnGhostCamera != null) {
-            btnGhostCamera.setOnClickListener(v -> {
-                if (frames[0] == null) {
-                    showToast("参考分镜尚未加载完成");
-                    return;
-                }
-                UiMotionHelper.tick(v);
-                launchGhostOverlayCamera(frames[0], scene.imageUrl, titleText, subtitleText);
-            });
-        }
-
-        refreshFrames.run();
-        CustomTarget<Bitmap> sceneTarget = loadCompareImage(scene.imageUrl, bitmap -> {
-            frames[0] = bitmap;
-            finished[0] = true;
-            refreshFrames.run();
-        });
-        if (photo != null) {
-            photoTargetHolder[0] = loadCompareImage(photo, bitmap -> {
-                frames[1] = bitmap;
-                finished[1] = true;
-                refreshFrames.run();
-            });
-        }
-
-        activeComparePhotoReloader = newPhotoUri -> {
-            if (!dialog.isShowing() || newPhotoUri == null) {
-                return;
             }
-            if (photoTargetHolder[0] != null) {
-                Glide.with(getApplicationContext()).clear(photoTargetHolder[0]);
-                photoTargetHolder[0] = null;
-            }
-            activePhotoHolder[0] = newPhotoUri;
-            frames[1] = null;
-            finished[1] = false;
-            compareView.resetAlignment();
-            refreshFrames.run();
-            photoTargetHolder[0] = loadCompareImage(newPhotoUri, bitmap -> {
-                frames[1] = bitmap;
-                finished[1] = true;
-                refreshFrames.run();
-            });
-        };
 
-        dialog.setOnDismissListener(closed -> {
-            activeComparePhotoReloader = null;
-            Glide.with(getApplicationContext()).clear(sceneTarget);
-            if (photoTargetHolder[0] != null) {
-                Glide.with(getApplicationContext()).clear(photoTargetHolder[0]);
-                photoTargetHolder[0] = null;
+            @NonNull
+            @Override
+            public String resolveCompareSubtitle(@NonNull SceneReference scene) {
+                return chooseFirstNonBlank(sceneDetails(scene), getString(sceneReferenceLabel(scene)));
+            }
+
+            @NonNull
+            @Override
+            public String resolveSceneReferenceLabel(@NonNull SceneReference scene) {
+                return getString(sceneReferenceLabel(scene));
+            }
+
+            @Override
+            public void bindSceneSource(@NonNull TextView view, @NonNull SceneReference scene) {
+                MainActivity.this.bindSceneSource(view, scene);
+            }
+
+            @Override
+            public void setActiveComparePhotoReloader(@Nullable Consumer<Uri> reloader) {
+                activeComparePhotoReloader = reloader;
+            }
+
+            @Override
+            public void runSafelyOnUiThread(@NonNull Runnable action) {
+                MainActivity.this.runSafelyOnUiThread(action);
+            }
+
+            @Override
+            public void showToast(@NonNull String message) {
+                MainActivity.this.showToast(message);
             }
         });
     }
 
-    private void launchGhostOverlayCamera(
-            @NonNull Bitmap referenceBitmap,
-            @Nullable String referenceUrl,
-            @NonNull String spotTitle,
-            @NonNull String spotSubtitle
-    ) {
-        if (ghostCameraLauncher == null) {
-            showToast("当前相机入口尚未就绪");
-            return;
+    private void openFullscreenSceneCompare() {
+        if (compareDialogController == null) {
+            compareDialogController = createCompareDialogController();
         }
-        final Bitmap refCopy = referenceBitmap.isRecycled()
-                ? null
-                : referenceBitmap.copy(Bitmap.Config.ARGB_8888, false);
-        backgroundExecutor.execute(() -> {
-            String cachedPath = null;
-            if (refCopy != null) {
-                try {
-                    File imgDir = new File(getCacheDir(), CACHE_CAPTURE_DIR_NAME);
-                    if (imgDir.exists() || imgDir.mkdirs()) {
-                        File refFile = new File(imgDir, "ghost_overlay_ref.png");
-                        try (FileOutputStream fos = new FileOutputStream(refFile)) {
-                            refCopy.compress(Bitmap.CompressFormat.PNG, 100, fos);
-                            fos.flush();
-                            cachedPath = refFile.getAbsolutePath();
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG, "Unable to cache reference bitmap for ghost camera", e);
-                } finally {
-                    refCopy.recycle();
-                }
-            }
-            final String finalCachedPath = cachedPath;
-            runSafelyOnUiThread(() -> {
-                Intent intent = new Intent(MainActivity.this, GhostOverlayCameraActivity.class);
-                if (finalCachedPath != null) {
-                    intent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_PATH, finalCachedPath);
-                }
-                if (referenceUrl != null) {
-                    intent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_URL, referenceUrl);
-                }
-                intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_TITLE, spotTitle);
-                intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, spotSubtitle);
-                ghostCameraLauncher.launch(intent);
-            });
-        });
-    }
-
-    private void showSceneCompareExportSheet(
-            @NonNull Bitmap animeBitmap,
-            @NonNull Bitmap realBitmap,
-            @NonNull SceneCompareView compareView,
-            @NonNull String animeTitle,
-            @NonNull String spotSubtitle,
-            @Nullable String sourceAttribution
-    ) {
-        if (isFinishing() || isDestroyed()) {
-            return;
-        }
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
-        com.google.android.material.bottomsheet.BottomSheetDialog sheet =
-                new com.google.android.material.bottomsheet.BottomSheetDialog(this);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(14), dp(20), dp(26));
-        AppThemeStyler.applyToBottomSheet(this, root);
-
-        View handle = new View(this);
-        android.graphics.drawable.GradientDrawable handleBg = new android.graphics.drawable.GradientDrawable();
-        handleBg.setCornerRadius(dp(99));
-        handleBg.setColor(palette.stroke);
-        handle.setBackground(handleBg);
-        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
-        handleLp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
-        handleLp.bottomMargin = dp(14);
-        root.addView(handle, handleLp);
-
-        TextView tvSheetTitle = new TextView(this);
-        tvSheetTitle.setText("导出高清巡礼对照图");
-        tvSheetTitle.setTextColor(palette.textPrimary);
-        tvSheetTitle.setTextSize(18f);
-        tvSheetTitle.setTypeface(tvSheetTitle.getTypeface(), android.graphics.Typeface.BOLD);
-        root.addView(tvSheetTitle);
-
-        TextView tvSheetSub = new TextView(this);
-        tvSheetSub.setText("生成 1440px 高清纪念图，保留你微调后的机位对齐比例");
-        tvSheetSub.setTextColor(palette.textSecondary);
-        tvSheetSub.setTextSize(12.5f);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(4);
-        subLp.bottomMargin = dp(16);
-        root.addView(tvSheetSub, subLp);
-
-        final int[] selectedLayout = {SceneCompareExportHelper.LAYOUT_CURTAIN};
-        String[] layoutNames = {"拉帘同框", "上下双联", "左右双联"};
-        int[] layoutValues = {
-                SceneCompareExportHelper.LAYOUT_CURTAIN,
-                SceneCompareExportHelper.LAYOUT_STACKED,
-                SceneCompareExportHelper.LAYOUT_SIDE_BY_SIDE
-        };
-
-        LinearLayout layoutRow = new LinearLayout(this);
-        layoutRow.setOrientation(LinearLayout.HORIZONTAL);
-        MaterialButton[] layoutButtons = new MaterialButton[layoutNames.length];
-        Runnable syncLayoutChoices = () -> {
-            for (int i = 0; i < layoutButtons.length; i++) {
-                boolean active = selectedLayout[0] == layoutValues[i];
-                MaterialButton btn = layoutButtons[i];
-                btn.setBackgroundTintList(ColorStateList.valueOf(
-                        active ? palette.primaryButtonBg : palette.surfaceElevated));
-                btn.setTextColor(active ? palette.primaryButtonFg : palette.textPrimary);
-                btn.setStrokeColor(ColorStateList.valueOf(active ? palette.primary : palette.stroke));
-                btn.setStrokeWidth(dp(1));
-            }
-        };
-
-        for (int i = 0; i < layoutNames.length; i++) {
-            final int modeVal = layoutValues[i];
-            MaterialButton btn = new MaterialButton(this);
-            btn.setText(layoutNames[i]);
-            btn.setAllCaps(false);
-            btn.setTextSize(13f);
-            btn.setTypeface(btn.getTypeface(), android.graphics.Typeface.BOLD);
-            btn.setCornerRadius(dp(14));
-            btn.setInsetTop(0);
-            btn.setInsetBottom(0);
-            btn.setMinimumHeight(dp(40));
-            btn.setMinHeight(dp(40));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-            if (i > 0) {
-                lp.setMarginStart(dp(8));
-            }
-            btn.setLayoutParams(lp);
-            UiMotionHelper.attachSpringPress(btn);
-            btn.setOnClickListener(v -> {
-                UiMotionHelper.tick(v);
-                selectedLayout[0] = modeVal;
-                syncLayoutChoices.run();
-            });
-            layoutButtons[i] = btn;
-            layoutRow.addView(btn);
-        }
-        syncLayoutChoices.run();
-        root.addView(layoutRow);
-
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams actionRowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        actionRowLp.topMargin = dp(18);
-
-        MaterialButton btnSaveGallery = new MaterialButton(this);
-        btnSaveGallery.setText("保存到相册");
-        btnSaveGallery.setAllCaps(false);
-        btnSaveGallery.setTextSize(13.5f);
-        btnSaveGallery.setTypeface(btnSaveGallery.getTypeface(), android.graphics.Typeface.BOLD);
-        btnSaveGallery.setCornerRadius(dp(16));
-        btnSaveGallery.setInsetTop(0);
-        btnSaveGallery.setInsetBottom(0);
-        btnSaveGallery.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
-        btnSaveGallery.setTextColor(palette.primary);
-        btnSaveGallery.setStrokeColor(ColorStateList.valueOf(palette.stroke));
-        btnSaveGallery.setStrokeWidth(dp(1));
-        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        saveLp.setMarginEnd(dp(8));
-        btnSaveGallery.setLayoutParams(saveLp);
-
-        MaterialButton btnShareImage = new MaterialButton(this);
-        btnShareImage.setText("分享对照图");
-        btnShareImage.setAllCaps(false);
-        btnShareImage.setTextSize(13.5f);
-        btnShareImage.setTypeface(btnShareImage.getTypeface(), android.graphics.Typeface.BOLD);
-        btnShareImage.setCornerRadius(dp(16));
-        btnShareImage.setInsetTop(0);
-        btnShareImage.setInsetBottom(0);
-        AppThemeStyler.stylePrimaryFilledButton(btnShareImage, palette);
-        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        shareLp.setMarginStart(dp(8));
-        btnShareImage.setLayoutParams(shareLp);
-
-        UiMotionHelper.attachSpringPress(btnSaveGallery);
-        UiMotionHelper.attachSpringPress(btnShareImage);
-        actionRow.addView(btnSaveGallery);
-        actionRow.addView(btnShareImage);
-        root.addView(actionRow, actionRowLp);
-
-        java.util.function.Consumer<Boolean> runExport = saveToGalleryOnly -> {
-            if (animeBitmap.isRecycled() || realBitmap.isRecycled()) {
-                showToast("对照图片正在刷新，请稍后重试");
-                return;
-            }
-            Bitmap animeCopy = animeBitmap.copy(Bitmap.Config.ARGB_8888, false);
-            Bitmap realCopy = realBitmap.copy(Bitmap.Config.ARGB_8888, false);
-            if (animeCopy == null || realCopy == null) {
-                if (animeCopy != null) animeCopy.recycle();
-                if (realCopy != null) realCopy.recycle();
-                showToast("导出失败，请稍后重试");
-                return;
-            }
-            SceneCompareExportHelper.ExportRequest request = new SceneCompareExportHelper.ExportRequest(
-                    animeCopy,
-                    realCopy,
-                    selectedLayout[0],
-                    compareView.getCompareMode(),
-                    compareView.getSplitFraction(),
-                    compareView.getOverlayAlpha(),
-                    compareView.getRealScale(),
-                    compareView.getRealOffsetXFraction(),
-                    compareView.getRealOffsetYFraction(),
-                    animeTitle,
-                    spotSubtitle,
-                    sourceAttribution,
-                    System.currentTimeMillis()
-            );
-            sheet.dismiss();
-            showToast(saveToGalleryOnly ? "正在保存高清对照图到相册…" : "正在绘制 1440px 高清对照图…");
-            backgroundExecutor.execute(() -> {
-                Bitmap rendered = null;
-                try {
-                    rendered = SceneCompareExportHelper.renderSouvenirBitmap(MainActivity.this, request);
-                    if (saveToGalleryOnly) {
-                        SceneCompareExportHelper.saveBitmapToGallery(MainActivity.this, rendered, animeTitle);
-                        runSafelyOnUiThread(() -> showToast("已保存到系统相册（PilgrimCamera）"));
-                    } else {
-                        File outFile = SceneCompareExportHelper.saveBitmapToShareCache(MainActivity.this, rendered);
-                        Intent shareIntent = SceneCompareExportHelper.createShareIntent(
-                                MainActivity.this, outFile, animeTitle);
-                        runSafelyOnUiThread(() -> startActivity(shareIntent));
-                    }
-                } catch (Exception e) {
-                    Log.e(TAG, "Scene comparison export failed", e);
-                    runSafelyOnUiThread(() -> showToast(
-                            saveToGalleryOnly ? "保存到相册失败，请稍后重试" : "对照图生成失败，请稍后重试"
-                    ));
-                } finally {
-                    if (rendered != null) {
-                        rendered.recycle();
-                    }
-                    animeCopy.recycle();
-                    realCopy.recycle();
-                }
-            });
-        };
-
-        btnSaveGallery.setOnClickListener(v -> {
-            UiMotionHelper.confirm(v);
-            runExport.accept(true);
-        });
-        btnShareImage.setOnClickListener(v -> {
-            UiMotionHelper.confirm(v);
-            runExport.accept(false);
-        });
-
-        AppThemeStyler.presentBottomSheet(sheet, root);
-    }
-
-    private CustomTarget<Bitmap> loadCompareImage(Object source, java.util.function.Consumer<Bitmap> receive) {
-        CustomTarget<Bitmap> target = new CustomTarget<Bitmap>(1280, 1280) {
-            @Override
-            public void onResourceReady(@NonNull Bitmap frame, @Nullable Transition<? super Bitmap> transition) {
-                receive.accept(frame);
-            }
-
-            @Override
-            public void onLoadFailed(@Nullable Drawable errorDrawable) {
-                receive.accept(null);
-            }
-
-            @Override
-            public void onLoadCleared(@Nullable Drawable placeholder) {
-                receive.accept(null);
-            }
-        };
-        return Glide.with(this).asBitmap().load(source).dontTransform().disallowHardwareConfig().into(target);
+        compareDialogController.openFullscreenSceneCompare(ivResultReference);
     }
 
     private void startScanlineIndicator() {
@@ -7612,167 +6914,6 @@ public class MainActivity extends AppCompatActivity {
         refreshRecentRecognitionStrip();
         Log.d(TAG, "Preview UI state updated, hasLoadedImage=" + hasLoadedImage
                 + ", actionButtonsVisibility=" + layoutActionButtons.getVisibility());
-    }
-
-    private boolean canOpenImageUri(Uri imageUri) {
-        try (InputStream inputStream = getContentResolver().openInputStream(imageUri)) {
-            boolean readable = inputStream != null;
-            Log.d(TAG, "Image uri readable=" + readable + ", uri=" + imageUri);
-            return readable;
-        } catch (Exception e) {
-            Log.e(TAG, "Unable to open image uri for preview: " + imageUri, e);
-            return false;
-        }
-    }
-
-    private void logUriInfo(String event, Uri uri) {
-        if (uri == null) {
-            Log.w(TAG, event + ": uri=null");
-            return;
-        }
-        Log.d(TAG, event + ": uri=" + uri
-                + ", scheme=" + uri.getScheme()
-                + ", authority=" + uri.getAuthority()
-                + ", path=" + uri.getPath());
-    }
-
-    @Nullable
-    private double[] getGpsFromUri(Uri uri) {
-        if (uri == null) {
-            return null;
-        }
-        try (InputStream inputStream = getContentResolver().openInputStream(uri)) {
-            if (inputStream == null) {
-                return null;
-            }
-            ExifInterface exifInterface = new ExifInterface(inputStream);
-            float[] latLng = new float[2];
-            if (!exifInterface.getLatLong(latLng)) {
-                return null;
-            }
-            double[] gpsLatLng = new double[] { latLng[0], latLng[1] };
-            Log.d(DEBUG_TAG, "读取到照片GPS: lat=" + gpsLatLng[0] + ", lng=" + gpsLatLng[1]);
-            return gpsLatLng;
-        } catch (Exception e) {
-            Log.w(DEBUG_TAG, "读取照片GPS失败", e);
-            return null;
-        }
-    }
-
-    private String compressImageToBase64(Uri imageUri) throws IOException {
-        Bitmap bitmap = decodeScaledBitmap(imageUri, MAX_IMAGE_EDGE);
-        Bitmap rotatedBitmap = applyExifRotation(imageUri, bitmap);
-        ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
-        boolean compressed = rotatedBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, outputStream);
-        if (!compressed) {
-            if (rotatedBitmap != bitmap) {
-                rotatedBitmap.recycle();
-            }
-            bitmap.recycle();
-            throw new IOException("图片压缩失败");
-        }
-
-        byte[] imageBytes = outputStream.toByteArray();
-        if (rotatedBitmap != bitmap) {
-            rotatedBitmap.recycle();
-        }
-        bitmap.recycle();
-        return Base64.encodeToString(imageBytes, Base64.NO_WRAP);
-    }
-
-    private Bitmap decodeScaledBitmap(Uri imageUri, int maxEdge) throws IOException {
-        BitmapFactory.Options boundsOptions = new BitmapFactory.Options();
-        boundsOptions.inJustDecodeBounds = true;
-        decodeBitmapStream(imageUri, boundsOptions);
-
-        if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) {
-            throw new IOException("无法读取图片尺寸");
-        }
-
-        BitmapFactory.Options decodeOptions = new BitmapFactory.Options();
-        decodeOptions.inPreferredConfig = Bitmap.Config.ARGB_8888;
-        decodeOptions.inSampleSize = calculateInSampleSize(boundsOptions.outWidth, boundsOptions.outHeight, maxEdge);
-        Bitmap decodedBitmap = decodeBitmapStream(imageUri, decodeOptions);
-        if (decodedBitmap == null) {
-            throw new IOException("无法解码图片");
-        }
-
-        int longestEdge = Math.max(decodedBitmap.getWidth(), decodedBitmap.getHeight());
-        if (longestEdge <= maxEdge) {
-            return decodedBitmap;
-        }
-
-        float scale = (float) maxEdge / (float) longestEdge;
-        int scaledWidth = Math.max(1, Math.round(decodedBitmap.getWidth() * scale));
-        int scaledHeight = Math.max(1, Math.round(decodedBitmap.getHeight() * scale));
-        Bitmap scaledBitmap = Bitmap.createScaledBitmap(decodedBitmap, scaledWidth, scaledHeight, true);
-        if (scaledBitmap != decodedBitmap) {
-            decodedBitmap.recycle();
-        }
-        return scaledBitmap;
-    }
-
-    private Bitmap decodeBitmapStream(Uri imageUri, BitmapFactory.Options options) throws IOException {
-        InputStream inputStream = getContentResolver().openInputStream(imageUri);
-        if (inputStream == null) {
-            throw new IOException("无法打开图片流");
-        }
-        try (InputStream stream = inputStream) {
-            return BitmapFactory.decodeStream(stream, null, options);
-        }
-    }
-
-    private int calculateInSampleSize(int width, int height, int maxEdge) {
-        int inSampleSize = 1;
-        int longestEdge = Math.max(width, height);
-        while (longestEdge / inSampleSize > maxEdge * 2) {
-            inSampleSize *= 2;
-        }
-        return Math.max(1, inSampleSize);
-    }
-
-    private Bitmap applyExifRotation(Uri imageUri, Bitmap bitmap) {
-        try (InputStream inputStream = getContentResolver().openInputStream(imageUri)) {
-            if (inputStream == null) {
-                return bitmap;
-            }
-            ExifInterface exifInterface = new ExifInterface(inputStream);
-            int orientation = exifInterface.getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL
-            );
-            int rotationDegrees = exifToDegrees(orientation);
-            if (rotationDegrees == 0) {
-                return bitmap;
-            }
-
-            Matrix matrix = new Matrix();
-            matrix.postRotate(rotationDegrees);
-            return Bitmap.createBitmap(
-                    bitmap,
-                    0,
-                    0,
-                    bitmap.getWidth(),
-                    bitmap.getHeight(),
-                    matrix,
-                    true
-            );
-        } catch (Exception ignored) {
-            return bitmap;
-        }
-    }
-
-    private int exifToDegrees(int orientation) {
-        if (orientation == ExifInterface.ORIENTATION_ROTATE_90) {
-            return 90;
-        }
-        if (orientation == ExifInterface.ORIENTATION_ROTATE_180) {
-            return 180;
-        }
-        if (orientation == ExifInterface.ORIENTATION_ROTATE_270) {
-            return 270;
-        }
-        return 0;
     }
 
     private ParsedResult parseAssistantReply(String responseBody) {
@@ -8558,60 +7699,18 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openMap(String locationName) {
-        if (locationName == null || locationName.trim().isEmpty()) {
-            return;
-        }
-        try {
-            if (currentNavigationTarget != null && currentNavigationTarget.hasCoordinates()) {
-                openPreciseMap(locationName);
-                return;
-            }
-            String query = Uri.encode(locationName);
-            Uri gmmIntentUri = Uri.parse("geo:0,0?q=" + query);
-            Intent mapIntent = new Intent(Intent.ACTION_VIEW, gmmIntentUri);
-            if (mapIntent.resolveActivity(getPackageManager()) != null) {
-                startActivity(mapIntent);
-                return;
-            }
-            Intent webIntent = new Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://www.google.com/maps/search/?api=1&query=" + query)
-            );
-            startActivity(webIntent);
-        } catch (Exception e) {
-            Log.e(DEBUG_TAG, "打开地图失败: " + locationName, e);
-            showToast("打开地图失败，请稍后重试");
-        }
-    }
-
-    private void openPreciseMap(String fallbackLocationName) {
-        String locationLabel = Uri.encode(getPreferredLocationDisplayName(fallbackLocationName));
-        double latitude = currentNavigationTarget.latitude;
-        double longitude = currentNavigationTarget.longitude;
-        // A generic geo: intent doesn't state WGS84/GCJ-02. For domestic points
-        // delegate by verified name/address until a vendor conversion is ready.
-        if (lastParsedResult != null && lastParsedResult.isDomestic) {
-            String query = Uri.encode(chooseFirstNonBlank(currentNavigationTarget.address,
-                    currentNavigationTarget.displayName, fallbackLocationName));
-            Intent search = new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + query));
-            if (search.resolveActivity(getPackageManager()) != null) startActivity(search);
-            else startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + query)));
-            return;
-        }
-        StringBuilder directionsUrl = new StringBuilder("https://www.google.com/maps/dir/?api=1");
-        if (currentDeviceLocation != null && currentDeviceLocation.hasCoordinates()) {
-            directionsUrl.append("&origin=")
-                    .append(currentDeviceLocation.latitude)
-                    .append(",")
-                    .append(currentDeviceLocation.longitude);
-        }
-        directionsUrl.append("&destination=")
-                .append(latitude)
-                .append(",")
-                .append(longitude)
-                .append("&travelmode=driving");
-        Intent webIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(directionsUrl.toString()));
-        startActivity(webIntent);
+        MainLocationSheetHelper.openMapNavigation(
+                this,
+                locationName,
+                lastParsedResult != null && lastParsedResult.isDomestic,
+                currentNavigationTarget != null ? currentNavigationTarget.displayName : null,
+                currentNavigationTarget != null ? currentNavigationTarget.address : null,
+                currentNavigationTarget != null ? currentNavigationTarget.latitude : null,
+                currentNavigationTarget != null ? currentNavigationTarget.longitude : null,
+                currentDeviceLocation != null ? currentDeviceLocation.latitude : null,
+                currentDeviceLocation != null ? currentDeviceLocation.longitude : null,
+                this::showToast
+        );
     }
 
     private String buildResultQualityLabel(@Nullable ParsedResult parsedResult, String normalLabel) {
@@ -8786,7 +7885,7 @@ public class MainActivity extends AppCompatActivity {
         }
         if (ivRecentThumb != null) {
             Uri thumbUri = snapshot.photoUri.isEmpty() ? null : Uri.parse(snapshot.photoUri);
-            if (thumbUri != null && canOpenImageUri(thumbUri)) {
+            if (thumbUri != null && MainMediaBitmapHelper.canOpenImageUri(this, thumbUri)) {
                 ivRecentThumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 ivRecentThumb.setImageTintList(null);
                 ivRecentThumb.setPadding(0, 0, 0, 0);
@@ -8848,7 +7947,7 @@ public class MainActivity extends AppCompatActivity {
         if (!snapshot.photoUri.isEmpty()) {
             try {
                 Uri restoredUri = Uri.parse(snapshot.photoUri);
-                if (canOpenImageUri(restoredUri)) {
+                if (MainMediaBitmapHelper.canOpenImageUri(this, restoredUri)) {
                     selectedImageUri = restoredUri;
                     renderSelectedImage(restoredUri);
                     photoRestored = true;
@@ -9197,7 +8296,11 @@ public class MainActivity extends AppCompatActivity {
 
         backgroundExecutor.execute(() -> {
             try {
-                String persistentLocalImageUri = createPersistentDiaryImageCopy(localImageUriToSave, recordTimestamp);
+                String persistentLocalImageUri = MainMediaBitmapHelper.createPersistentDiaryImageCopy(
+                        this,
+                        localImageUriToSave,
+                        recordTimestamp
+                );
                 PilgrimRecord record = new PilgrimRecord();
                 record.animeName = animeNameToSave;
                 record.locationName = locationToSave;
@@ -10927,18 +10030,6 @@ public class MainActivity extends AppCompatActivity {
 
     private void showToast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-    }
-
-    private String extractFileNameFromUri(Uri uri) {
-        if (uri == null || uri.getLastPathSegment() == null) {
-            return "";
-        }
-        String lastPath = uri.getLastPathSegment();
-        int separatorIndex = lastPath.lastIndexOf('/');
-        if (separatorIndex >= 0 && separatorIndex < lastPath.length() - 1) {
-            return lastPath.substring(separatorIndex + 1);
-        }
-        return lastPath;
     }
 
     @SuppressWarnings("unchecked")

@@ -504,3 +504,38 @@
 - **零破坏性变更**：未修改 Room 表结构（`PilgrimRecord` 等）及既有服务端接口契约；出发模式打卡/排序与最近识别回看均采用轻量本地 `SharedPreferences` 持久化。
 - **既有测试契约全量保留**：`PreviewPresentationTest`（取景容器等高）、`GlassScanPresentationTest`、`ResultPresentationTest`（`cardResult` 父级链与解说折展）、`SceneReferencePresentationTest`、`DiaryPresentationTest`（`layoutDiaryRecords` 仅容纳记录行、详情与删除按钮文案）、`AccountSettingsPresentationTest`、`AgentAssistantPresentationTest` 均保持兼容。
 - **弹窗规范统一**：后续新增确认或选择弹窗请统一复用 `AppThemeStyler.showConfirmBottomSheet` / `showChoiceBottomSheet` / `applyToBottomSheet` + `presentBottomSheet`，避免重新引入原生 `AlertDialog`。
+
+---
+
+## 十二、2026-12-19 核心大文件模块化索引
+
+为降低后续维护与 Codex 检索成本，本轮对 4 个超长核心 Java 文件实施零功能删减、零行为变更的包级模块化拆分（均位于 `app/src/main/java/com/example/livecamera/`）。后续定位或迭代对应功能时，可直接按以下职责索引跳转，无需在单体大文件中通篇排查。
+
+### 1. 模块化拆分与职责索引表
+
+| 模块群（主文件行数变化） | 文件名（包内路径） | 行数 | 职责定位 |
+| --- | --- | --- | --- |
+| **`PilgrimV01Sheets` 模块群**<br>`5287 → 311`（`-94.1%`） | `PilgrimV01Sheets.java` | 311 | 公开 Facade 门面：保留全部 16 个 `TAG_*` 常量、所有回调/监听接口与 13 个 `public static` 入口签名并转发至各子抽屉。 |
+| | `PilgrimSheetUiKit.java` | 619 | 5 主题 Material 3 抽屉公共 UI 组件、语义配色、`MAIN_HANDLER` 与草稿/Activity 生命周期工具。 |
+| | `PilgrimWorkCandidateSheet.java` | 609 | 作品候选确认（已核验/未核验分组、记忆偏好）与手动纠偏抽屉。 |
+| | `PilgrimLayeredGuideSheet.java` | 528 | 分层导览抽屉与按需深度解析（`explain_detail` + `SceneEvidence` 场景证据卡）。 |
+| | `PilgrimRouteDraftSheet.java` | 2154 | 云端路线草稿、409 冲突对比（覆盖/采用云端）、跨作品合并与路线预览抽屉。 |
+| | `PilgrimActionConfirmSheet.java` | 1240 | 正式行程 `prepare` / `confirm` 确认、站点重排 diff 对比与目标行程切换选择器。 |
+| | `PilgrimInTripAlertsSheet.java` | 228 | 可选「行程中」主动风险提醒开关与实时提醒抽屉。 |
+| **`MainActivity` 模块群**<br>`10952 → 10043`（`-909` 行） | `MainActivity.java` | 10043 | 首页主流程、取景/识图/国内旅行与工作区编排；保留全部 `androidTest` 反射契约及 `applyGatewayLocationResult` 主入口。 |
+| | `MainCompareDialogController.java` | 599 | 全屏同框对照台弹窗、原画叠层实拍相机（`GhostOverlayCameraActivity`）启动与回填、高清导出抽屉与 Glide 加载（经 `Host` 回调解耦）。 |
+| | `MainMediaBitmapHelper.java` | 421 | 临时 `FileProvider` URI 创建、私有实拍/手帐图片落盘与复制、EXIF GPS/旋转修正（`applyExifRotation`）、缩放解码与 Base64 压缩及 URI 工具。 |
+| | `MainLocationSheetHelper.java` | 379 | 目的地候选确认 `BottomSheetDialog`、OSM 来源声明与候选行排版、外部地图导航 Intent/URI 工具（`openMapNavigation`），保障 `dismiss()` 前同步刷新 `currentNavigationTarget`。 |
+| **`AgentAssistantController` 模块群**<br>`5528 → 3469`（`-37.2%`） | `AgentAssistantController.java` | 3469 | 巡礼助手会话主控、流式响应/状态机调度、Trace 轨迹聚合与子模块协同。 |
+| | `AgentProposalCardBinder.java` | 924 | `ProposalRuntimeState`、路线草稿卡、动作提案票据卡、可折叠时间轴站点，以及 `prepare`/`confirm`/409 冲突重准备/`cancel` 状态流转。 |
+| | `AgentSpotCarouselBinder.java` | 571 | 横向圣地打卡轮播卡、手帐打卡徽章、距离/集数标签、外部导航、语境追问条与欢迎页快捷/动态推荐卡。 |
+| | `AgentComposerDockHelper.java` | 973 | 双行输入底座与发送/停止态、推理强度滑块浮层、上下文环用量浮层与压缩触发、携带上下文胶囊/缩略图、思考胶囊、PA 连通状态抽屉及压缩分割线样式。 |
+| **`MyPaWorkspaceController` 模块群**<br>`3498 → 1974`（`-43.6%`） | `MyPaWorkspaceController.java` | 1974 | 「我的 PA」工作区生命周期、配对轮询、驾驶舱 KPI 联动与远程任务操作主控。 |
+| | `MyPaDialogsHelper.java` | 938 | 设备管理抽屉、`DispatchSheetHolder` 远程派单表单抽屉、任务详情抽屉与 `showThemedConfirmBottomSheet`。 |
+| | `MyPaCardBinder.java` | 955 | 任务卡、在线控制区、待确认审批盒、排队/控制动作卡绑定，以及 4 阶段进度与 WCAG 对比度/材质样式。 |
+
+### 2. 契约保护与后续修改红线
+
+- **零功能删减与 100% 反射契约保留**：`MainActivity` 既有全部 34 项 `androidTest` 反射字段/方法契约（含 `applyGatewayLocationResult` 与状态同步时序）100% 原位保留；后续重构禁止删除、改名或迁移被测试反射直接访问的成员。
+- **Facade 公开 API 冻结**：`PilgrimV01Sheets` 保留全部 16 个 `TAG_*` 视图标签常量、所有回调/监听接口与 13 个 `public static` 方法签名，外部调用方与仪器化测试无需改动即可无缝兼容；新增或调整子抽屉逻辑请直接修改对应 `Pilgrim*Sheet.java` 或 `PilgrimSheetUiKit.java`。
+- **包级协作边界**：上述 14 个新拆出文件均为同包 `com.example.livecamera` 内的包级私有（package-private）辅助类/绑定器，未修改 Room 数据表结构（`PilgrimRecord` 等）及后端通信协议。

@@ -74,3 +74,14 @@ Detailed changelog, new/modified file manifest, `AppThemeStyler` multi-theme/dar
 `docs/2026-11-25-ui-anime-visual-redesign.md`
 
 Read that document first before making further frontend layout, drawable, or theme changes so existing `PreviewPresentationTest`, `ResultPresentationTest`, and `AnimeCandidatePresentationTest` contracts remain intact.
+
+## Workspace Modularization Handoff (2026-12-19)
+
+The 4 largest Android UI/controller files have been structurally modularized into package-private classes in `com.example.livecamera` (**zero feature deletions, zero API/behavior changes**, all `androidTest` reflection contracts preserved):
+
+- `PilgrimV01Sheets.java` is now a thin public Facade (`TAG_*`, callback interfaces, and `show*` entry points unchanged); implementations live in `PilgrimSheetUiKit.java`, `PilgrimWorkCandidateSheet.java`, `PilgrimLayeredGuideSheet.java`, `PilgrimRouteDraftSheet.java`, `PilgrimActionConfirmSheet.java`, and `PilgrimInTripAlertsSheet.java`.
+- `MainActivity.java` retains the single-activity shell and all reflection-accessed fields/inner classes/methods; compare dialog, bitmap/EXIF media, and destination sheet/map helpers live in `MainCompareDialogController.java`, `MainMediaBitmapHelper.java`, and `MainLocationSheetHelper.java`.
+- `AgentAssistantController.java` delegates proposal cards, spot carousels, and composer dock controls to `AgentProposalCardBinder.java`, `AgentSpotCarouselBinder.java`, and `AgentComposerDockHelper.java`.
+- `MyPaWorkspaceController.java` delegates dialogs and task/action/approval card binding to `MyPaDialogsHelper.java` and `MyPaCardBinder.java`.
+
+See Section Twelve of `docs/2026-11-25-ui-anime-visual-redesign.md` for the full module responsibility map before editing these areas.
