@@ -195,6 +195,7 @@ final class MapsTripSheet {
                 JsonObject s=stops.get(i);
                 row((i+1)+"  "+str(s,"name"),s.get("stay_minutes")+" 分钟",()->edit(index));
             }
+            if (stops.size()<6) action("按作品找站点",this::browseWorks);
             if (stops.size()<6) action("添加巡礼站点",()->search(false));
             if(undo!=null)action(indoorDraft?"恢复全部站点":"撤销推荐顺序",()->{stops.clear();stops.addAll(undo);invalidate();});
             if(start!=null&&!stops.isEmpty()){
@@ -343,6 +344,66 @@ final class MapsTripSheet {
             invalidate();
         }).show();
     }
+    private void browseWorks() {
+        WorkPlace[] entries;
+        try (java.io.Reader reader = new java.io.InputStreamReader(
+                host.getAssets().open("work_places.json"), java.nio.charset.StandardCharsets.UTF_8)) {
+            entries = new Gson().fromJson(reader, WorkPlace[].class);
+        } catch (IOException | JsonParseException e) {
+            toast("作品目录暂不可用，请直接搜索站点");
+            return;
+        }
+        LinearLayout panel = column();
+        EditText input = field(panel, "", "作品、别名、地标或 Bangumi ID");
+        Spinner region = new Spinner(controls);
+        List<String> areas = new ArrayList<>();
+        areas.add("全部地区");
+        for (WorkPlace entry : entries) if (!areas.contains(entry.area)) areas.add(entry.area);
+        region.setAdapter(new ArrayAdapter<>(controls, android.R.layout.simple_spinner_dropdown_item, areas));
+        panel.addView(region);
+        TextView count = new TextView(controls);
+        panel.addView(count);
+        ListView list = new ListView(controls);
+        ArrayAdapter<WorkPlace> adapter = new ArrayAdapter<>(controls, android.R.layout.simple_list_item_1);
+        list.setAdapter(adapter);
+        panel.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        Runnable filter = () -> {
+            int pos = region.getSelectedItemPosition();
+            adapter.clear();
+            for (WorkPlace entry : entries)
+                if (entry.matches(pos <= 0 ? "" : areas.get(pos), input.getText().toString())) adapter.add(entry);
+            count.setText(adapter.isEmpty() ? "暂无匹配，试试其他地区或简称" : adapter.getCount() + " 条关联");
+        };
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int i,int n,int m) {}
+            public void onTextChanged(CharSequence s,int i,int n,int m) { filter.run(); }
+            public void afterTextChanged(android.text.Editable s) {}
+        });
+        region.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onNothingSelected(AdapterView<?> p) {}
+            public void onItemSelected(AdapterView<?> p,android.view.View v,int i,long id) { filter.run(); }
+        });
+        filter.run();
+        AlertDialog picker = box("按作品找站点").setView(panel).show();
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            WorkPlace item = adapter.getItem(position);
+            if (item == null || !valid()) return;
+            android.net.Uri source = android.net.Uri.parse(item.url);
+            box(item.title).setMessage(item.place + " · " + item.evidence()
+                    + (item.scene == null ? "" : "\n" + item.scene)
+                    + "\n\n来源 · " + source.getHost() + "\nBangumi #" + item.id)
+                .setNeutralButton("查看出处", (d,w) -> {
+                    try {
+                        host.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, source));
+                    } catch (android.content.ActivityNotFoundException e) { toast("未找到浏览器"); }
+                })
+                .setPositiveButton("核对地点", (d,w) -> {
+                    picker.dismiss();
+                    if (valid() && stops.size() < 6) search(false, item.query, null);
+                }).show();
+        });
+    }
+
     private void search(boolean origin) { search(origin,"",null); }
     private void search(boolean origin,String initial,TourTravelAttractionResult old) {
         LinearLayout l=column();
