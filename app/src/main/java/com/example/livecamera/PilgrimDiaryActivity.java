@@ -34,11 +34,11 @@ import androidx.core.widget.TextViewCompat;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.imageview.ShapeableImageView;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -136,6 +136,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        clearDiaryRecordImages();
         super.onDestroy();
         backgroundExecutor.shutdownNow();
     }
@@ -428,6 +429,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private void renderRecords(List<PilgrimRecord> records) {
         diaryLoadFailed = false;
         showLoading(false);
+        clearDiaryRecordImages();
         layoutDiaryRecords.removeAllViews();
         currentRecords.clear();
         if (records != null) {
@@ -573,6 +575,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void renderFilteredRecords() {
+        clearDiaryRecordImages();
         layoutDiaryRecords.removeAllViews();
         String query = etDiarySearch.getText().toString().trim().toLowerCase(Locale.ROOT);
         boolean hasFilter = !FILTER_ALL.equals(activeFilter);
@@ -1254,12 +1257,15 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void confirmDeleteRecord(PilgrimRecord record) {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("删除这条日记？")
-                .setMessage("删除后无法从本地日记中恢复。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (dialog, which) -> deleteRecord(record))
-                .show();
+        AppThemeStyler.showConfirmBottomSheet(
+                this,
+                "删除这条日记？",
+                "删除后无法从本地日记中恢复。",
+                "删除",
+                "取消",
+                true,
+                () -> deleteRecord(record)
+        );
     }
 
     private void deleteRecord(PilgrimRecord record) {
@@ -1414,36 +1420,95 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         startActivity(Intent.createChooser(intent, "分享巡礼日记"));
     }
 
+    private void clearDiaryRecordImages() {
+        if (layoutDiaryRecords == null || layoutDiaryRecords.getChildCount() == 0 || isDestroyed()) {
+            return;
+        }
+        clearImageTargetsRecursive(layoutDiaryRecords);
+    }
+
+    private void clearImageTargetsRecursive(View view) {
+        if (view instanceof ImageView) {
+            int id = view.getId();
+            if (id == R.id.ivRecordPhoto || id == R.id.ivGridPhoto) {
+                try {
+                    Glide.with(this).clear(view);
+                } catch (IllegalArgumentException ignored) {
+                    // Activity may already be tearing down
+                }
+                ((ImageView) view).setImageDrawable(null);
+            }
+            return;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                clearImageTargetsRecursive(group.getChildAt(i));
+            }
+        }
+    }
+
     private void bindRecordImage(ShapeableImageView imageView, PilgrimRecord record) {
         boolean hasLocalImage = !isBlank(record.localImageUri);
         boolean hasReferenceImage = !isBlank(record.referenceImageUrl);
         if (!hasLocalImage && !hasReferenceImage) {
+            try {
+                Glide.with(this).clear(imageView);
+            } catch (IllegalArgumentException ignored) {
+                // Ignore if activity is finishing
+            }
             imageView.setVisibility(View.GONE);
             return;
         }
 
         imageView.setVisibility(View.VISIBLE);
+        int viewId = imageView.getId();
+        boolean isDetailPhoto = viewId == R.id.ivDetailPhoto;
+        boolean isGridPhoto = viewId == R.id.ivGridPhoto;
+        int overrideWidth = isGridPhoto ? dpToPx(200) : dpToPx(360);
+        int overrideHeight = isGridPhoto ? dpToPx(160) : dpToPx(220);
+
         RequestBuilder<Drawable> requestBuilder;
         if (hasLocalImage) {
             requestBuilder = Glide.with(this)
                     .load(Uri.parse(record.localImageUri))
-                    .centerCrop();
-            if (hasReferenceImage) {
-                requestBuilder = requestBuilder.error(
-                        Glide.with(this)
-                                .load(record.referenceImageUrl)
-                                .centerCrop()
-                );
+                    .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC);
+            if (isDetailPhoto) {
+                requestBuilder = requestBuilder.fitCenter();
+                if (hasReferenceImage) {
+                    requestBuilder = requestBuilder.error(
+                            Glide.with(this)
+                                    .load(record.referenceImageUrl)
+                                    .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+                                    .fitCenter()
+                    );
+                }
+            } else {
+                requestBuilder = requestBuilder
+                        .override(overrideWidth, overrideHeight)
+                        .thumbnail(0.25f)
+                        .centerCrop();
+                if (hasReferenceImage) {
+                    requestBuilder = requestBuilder.error(
+                            Glide.with(this)
+                                    .load(record.referenceImageUrl)
+                                    .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+                                    .override(overrideWidth, overrideHeight)
+                                    .centerCrop()
+                    );
+                }
             }
         } else {
             requestBuilder = Glide.with(this)
                     .load(record.referenceImageUrl)
-                    .centerCrop();
-        }
-        if (imageView.getId() == R.id.ivDetailPhoto) {
-            requestBuilder = requestBuilder.fitCenter();
-            if (hasLocalImage && hasReferenceImage) {
-                requestBuilder = requestBuilder.error(Glide.with(this).load(record.referenceImageUrl).fitCenter());
+                    .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC);
+            if (isDetailPhoto) {
+                requestBuilder = requestBuilder.fitCenter();
+            } else {
+                requestBuilder = requestBuilder
+                        .override(overrideWidth, overrideHeight)
+                        .thumbnail(0.25f)
+                        .centerCrop();
             }
         }
         requestBuilder.into(imageView);
@@ -1501,8 +1566,12 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         return new SimpleDateFormat("yyyy.MM.dd", Locale.getDefault()).format(timestamp);
     }
 
-    private int dp(int value) {
+    private int dpToPx(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private int dp(int value) {
+        return dpToPx(value);
     }
 
     private static int withAlpha(int color, int alpha) {

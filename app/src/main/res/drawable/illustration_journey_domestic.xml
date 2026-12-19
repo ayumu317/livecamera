@@ -1,7 +1,41 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="144dp" android:height="80dp" android:viewportWidth="144" android:viewportHeight="80">
-    <path android:fillColor="#FFF0D9" android:pathData="M91,23a13,13 0,1 0,26 0a13,13 0,1 0,-26 0" />
-    <path android:fillColor="#E4F2E9" android:pathData="M13,60L49,20 75,48 93,31 133,66H13Z" />
-    <path android:strokeColor="#487B60" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="@android:color/transparent"
-        android:pathData="M13,60L49,20 75,48 93,31 133,66M36,35l13,9 10,-12M22,71H58M90,71H126M76,55C56,57 103,65 76,75M16,25H32M20,20H38" />
+    android:width="184dp"
+    android:height="104dp"
+    android:viewportWidth="184"
+    android:viewportHeight="104">
+    <!-- Warm sunrise glow -->
+    <path
+        android:fillColor="#38F59E0B"
+        android:pathData="M110,32a20,20 0,1 0,40 0a20,20 0,1 0,-40 0" />
+    <path
+        android:fillColor="#66FDE68A"
+        android:pathData="M118,32a12,12 0,1 0,24 0a12,12 0,1 0,-24 0" />
+    <!-- Soft layered misty mountains -->
+    <path
+        android:fillColor="#2E18B797"
+        android:pathData="M18,78L62,30L94,64L118,42L166,82H18Z" />
+    <path
+        android:fillColor="#245B6CFF"
+        android:pathData="M56,82L96,46L130,74L150,58L170,82H56Z" />
+    <!-- Crisp mountain contour & winding trail -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M18,78L62,30L94,64L118,42L166,82M48,46L62,56L74,43"
+        android:strokeColor="#22A68C"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.1" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M34,88H74M112,88H152M94,70C72,73 122,82 94,94"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="2" />
+    <!-- Airy cloud & sparkle -->
+    <path
+        android:fillColor="#7AFFFFFF"
+        android:pathData="M30,36C25,36 24,30 29,28C31,23 40,23 42,28C47,28 48,35 43,36Z" />
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M156,18L157.5,22L161.5,23.5L157.5,25L156,29L154.5,25L150.5,23.5L154.5,22Z" />
 </vector>
