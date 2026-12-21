@@ -23,6 +23,8 @@ final class AnimeCandidateGroups {
         final String landmarkRelation;
         final int landmarkEpisode;
         final String landmarkScene;
+        final String researchStatus;
+        final List<String> sources;
 
         Work(String nameCn, String nameJa, List<String> aliases) {
             this(nameCn, nameJa, aliases, 0, "", 0, "");
@@ -30,6 +32,15 @@ final class AnimeCandidateGroups {
 
         Work(String nameCn, String nameJa, List<String> aliases, int bangumiSubjectId,
              String landmarkRelation, int landmarkEpisode, String landmarkScene) {
+            this(nameCn, nameJa, aliases, bangumiSubjectId, landmarkRelation, landmarkEpisode,
+                    landmarkScene, "", Collections.emptyList());
+        }
+
+        Work(String nameCn, String nameJa, List<String> aliases, int bangumiSubjectId,
+             String landmarkRelation, int landmarkEpisode, String landmarkScene,
+             String researchStatus, List<String> sources) {
+            this.researchStatus = researchStatus;
+            this.sources = Collections.unmodifiableList(new ArrayList<>(sources));
             this.nameCn = candidateTitle(nameCn);
             this.nameJa = candidateTitle(nameJa);
             this.aliases = Collections.unmodifiableList(unique(aliases));
@@ -46,6 +57,22 @@ final class AnimeCandidateGroups {
 
         String landmarkEvidenceLabel() {
             if (bangumiSubjectId <= 0) return "";
+            String note = researchNote();
+            String relation = relationLabel();
+            return note.isEmpty() ? relation : relation.isEmpty() ? note : relation + " · " + note;
+        }
+
+        String researchNote() {
+            switch (researchStatus) {
+                case "cross_checked": return "多来源支持地点关联";
+                case "point_match": return "同一作品有同名点位";
+                case "page_checked": return "已核对网页正文";
+                case "snippet": return "搜索摘要 · 正文待核实";
+                default: return "";
+            }
+        }
+
+        String relationLabel() {
             switch (landmarkRelation) {
                 case "scene":
                     String label = landmarkEpisode > 0 ? "取景 · 第 " + landmarkEpisode + " 集" : "有取景资料";
@@ -53,7 +80,7 @@ final class AnimeCandidateGroups {
                 case "pilgrimage": return "官方巡礼关联 · 分镜待核实";
                 case "live": return landmarkScene.isEmpty() ? "官方演出" : "官方演出 · " + landmarkScene;
                 case "collaboration": return "官方联名或展览";
-                case "web_search": return "联网找到的地标线索 · 待核实";
+                case "web_search": return researchStatus.isEmpty() ? "联网找到的地标线索 · 待核实" : "地标线索";
                 default: return "地标关联 · Bangumi 已校验";
             }
         }
@@ -86,7 +113,8 @@ final class AnimeCandidateGroups {
                 Work work = new Work(text(object.get("name_cn")), text(object.get("name_ja")),
                         strings(object.get("aliases")), subjectId(object.get("bangumi_subject_id")),
                         text(object.get("landmark_relation")), subjectId(object.get("landmark_episode")),
-                        text(object.get("landmark_scene")));
+                        text(object.get("landmark_scene")), text(object.get("research_status")),
+                        ResearchLinks.sources(object));
                 if (work.preferredName().isEmpty()) continue;
                 int duplicate = -1;
                 for (int i = 0; i < groups.size(); i++) if (sameWork(groups.get(i), work)) { duplicate = i; break; }
@@ -99,7 +127,8 @@ final class AnimeCandidateGroups {
                     groups.set(duplicate, new Work(old.nameCn.isEmpty() ? work.nameCn : old.nameCn,
                             old.nameJa.isEmpty() ? work.nameJa : old.nameJa, aliases,
                             Math.max(old.bangumiSubjectId, work.bangumiSubjectId),
-                            evidence.landmarkRelation, evidence.landmarkEpisode, evidence.landmarkScene));
+                            evidence.landmarkRelation, evidence.landmarkEpisode, evidence.landmarkScene,
+                            evidence.researchStatus, evidence.sources));
                 }
             }
         }
@@ -119,6 +148,31 @@ final class AnimeCandidateGroups {
             }
         }
         return groups;
+    }
+
+    static List<Work> mergeResearch(List<Work> current, List<Work> additions, String personal) {
+        List<Work> merged = new ArrayList<>(current);
+        for (Work hit : additions) {
+            if (hit.bangumiSubjectId <= 0) continue;
+            int index = -1;
+            for (int i=0; i<merged.size(); i++) {
+                if (sameWork(merged.get(i), hit)) { index=i; break; }
+            }
+            if (index < 0) {
+                if (merged.size() < 40) merged.add(hit);
+                continue;
+            }
+            Work old = merged.get(index);
+            if (hit.researchStatus.isEmpty() && old.bangumiSubjectId > 0) continue;
+            boolean corrected = old.preferredName().equals(personal);
+            List<String> names = old.searchNames();
+            names.addAll(hit.searchNames());
+            Work evidence = old.hasLandmarkSceneEvidence() ? old : hit;
+            merged.set(index, new Work(corrected ? old.nameCn : hit.nameCn, corrected ? old.nameJa : hit.nameJa,
+                    names, hit.bangumiSubjectId, evidence.landmarkRelation, evidence.landmarkEpisode,
+                    evidence.landmarkScene, hit.researchStatus, hit.sources));
+        }
+        return merged;
     }
 
     static List<String> preferredNames(List<Work> groups) {

@@ -431,6 +431,7 @@ public class DoubaoVisionClient {
         try {
             requestJson.put("base64_image", base64Image.trim());
             requestJson.put("mode", mode);
+            if ("auto".equals(mode) || "anime".equals(mode)) requestJson.put("defer_research", true);
             if (visionSettings != null) visionSettings.applyTo(requestJson);
             if (gpsLatLng != null
                     && gpsLatLng.length >= 2

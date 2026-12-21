@@ -788,9 +788,16 @@ public final class AppAgentBridge {
         return false;
     }
 
-    /**
-     * Builds the OpenAI-compatible function-calling tools schema exposing APP channels to the Agent.
-     */
+    @NonNull
+    static JsonObject researchSchema() {
+        JsonObject args = new JsonObject();
+        args.add("place", strProp("本轮问题里出现的公共地标原名，或当前选中的地点。禁止传入地址、坐标、对话或个人信息"));
+        args.add("focus", enumProp("检索方向", new String[]{"scenes", "events", "collaboration"}));
+        return makeTool("search_pilgrimage_web", "联网核对公共地标与动漫作品、取景、官方演出或联名的关系，返回证据与来源。",
+                args, new String[]{"place","focus"});
+    }
+
+    /** OpenAI-compatible tools exposing the local APP channels. */
     @NonNull
     public static JsonArray buildOpenAiToolsSchema() {
         JsonArray tools = new JsonArray();

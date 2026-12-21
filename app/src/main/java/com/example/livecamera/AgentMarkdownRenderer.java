@@ -439,6 +439,7 @@ public final class AgentMarkdownRenderer {
                     out.setSpan(new RelativeSizeSpan(0.94f), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     break;
                 case InlineSpanToken.KIND_LINK:
+                    ResearchLinks.appendLink(out, start, end, tok.text, tok.url);
                     out.setSpan(new ForegroundColorSpan(palette.primary), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     break;

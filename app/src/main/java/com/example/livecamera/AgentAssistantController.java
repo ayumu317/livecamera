@@ -686,9 +686,12 @@ public final class AgentAssistantController {
                 new TourAgentApiClient.StreamCallback() {
                     private volatile TravelRouteCopy suggested;
                     private final String routeChat = sessionId;
-                    @Override public boolean routeActive() {
+                    @Override public boolean researchActive() {
                         return !destroyed && isRequestRunning && request == planActionId
-                                && java.util.Objects.equals(routeChat, sessionId) && modelSettings.isAppTakeoverEnabled();
+                                && java.util.Objects.equals(routeChat, sessionId);
+                    }
+                    @Override public boolean routeActive() {
+                        return researchActive() && modelSettings.isAppTakeoverEnabled();
                     }
                     @Override public void onRouteOption(TravelRouteCopy route) { suggested = route; }
 
@@ -1269,6 +1272,7 @@ public final class AgentAssistantController {
             bubble.bodyBlocksContainer.removeAllViews();
             bubble.tvBody.setVisibility(View.VISIBLE);
             bubble.tvBody.setText(AgentMarkdownRenderer.render(rawText, palette, density));
+            ResearchLinks.enable(bubble.tvBody);
             return;
         }
         List<AgentMarkdownRenderer.MarkdownSegment> segments = AgentMarkdownRenderer.splitSegments(rawText);
@@ -1292,6 +1296,7 @@ public final class AgentAssistantController {
                 tvPart.setLineSpacing(dp(5), 1f);
                 tvPart.setTextIsSelectable(true);
                 tvPart.setText(AgentMarkdownRenderer.render(seg.content, palette, density));
+                ResearchLinks.enable(tvPart);
                 bubble.bodyBlocksContainer.addView(tvPart);
             }
         }

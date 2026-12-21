@@ -296,6 +296,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean pendingAnimeResultConfirmation;
     private int currentSpotCandidateCount;
     private int activeSearchGeneration = 0;
+    private TourAgentApiClient researchClient;
+    private boolean candidateInteractionStarted;
     private int pendingLocationPermissionSearchGeneration = -1;
     private Integer lastManagementRecognitionId;
     private String lastManagementSupplementText;
@@ -618,6 +620,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (researchClient != null) researchClient.cancelAll();
         super.onDestroy();
         recognitionLoading = false;
         recognitionUiHandler.removeCallbacks(recognitionWaitTick);
@@ -1627,7 +1630,7 @@ public class MainActivity extends AppCompatActivity {
                             spotName,
                             verified,
                             evidenceNote,
-                            "",
+                            work.sources.isEmpty() ? "" : work.sources.get(0),
                             "",
                             work.landmarkRelation
                     );
@@ -2487,6 +2490,7 @@ public class MainActivity extends AppCompatActivity {
                 ParsedResult animeResult = copyParsedResultWithRoute(parsedResult, false);
                 lastParsedResult = animeResult;
                 prepareAnimeRoute(animeResult, "ANIME");
+                supplementCandidates(responseBody, animeResult, searchGeneration, false);
                 Log.d(DEBUG_TAG, "anime initial candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
                     renderAnimeModeNoCandidate(animeResult, parsedResult.isDomestic, false);
@@ -2506,6 +2510,7 @@ public class MainActivity extends AppCompatActivity {
                 ParsedResult animeResult = copyParsedResultWithRoute(parsedResult, false);
                 lastParsedResult = animeResult;
                 prepareAnimeRoute(animeResult, "AUTO_ANIME");
+                supplementCandidates(responseBody, animeResult, searchGeneration, true);
                 Log.d(DEBUG_TAG, "auto mode started, route=ANIME");
                 Log.d(DEBUG_TAG, "auto anime candidates = " + animeResult.animeNames);
                 if (animeResult.animeNames == null || animeResult.animeNames.isEmpty()) {
@@ -2535,6 +2540,42 @@ public class MainActivity extends AppCompatActivity {
         tvLocationName.setVisibility(View.VISIBLE);
         tvLocationName.setText(chooseFirstNonBlank(parsedResult.locationName, "现实地点待进一步确认"));
         bindLocationMapEntry(parsedResult.locationName);
+    }
+
+    private void supplementCandidates(String body, ParsedResult initial, int generation, boolean automatic) {
+        JsonObject data = extractBusinessResultObject(JsonParser.parseString(body).getAsJsonObject());
+        String place = TourAgentModels.optString(data, "research_place");
+        if (place.isEmpty()) return; // older server or a private correction
+        final String authCredential = getCurrentManagementAuthToken();
+        if (researchClient == null) researchClient = new TourAgentApiClient(this);
+        researchClient.research(place, TourAgentModels.optString(data, "research_focus"), authCredential,
+                new TourAgentApiClient.ApiCallback<JsonObject>() {
+            @Override public void onFailure(@NonNull Exception error) {
+                // An optional lookup cannot invalidate a successful recognition.
+            }
+            @Override public void onSuccess(@NonNull JsonObject data) {
+                if (!place.equals(TourAgentModels.optString(data,"location_name"))) return;
+                List<AnimeCandidateGroups.Work> additions = AnimeCandidateGroups.parse(data);
+                if (additions.isEmpty()) return;
+                runSafelyOnUiThread(() -> {
+                    if (candidateInteractionStarted || isStaleSearch(generation) || lastParsedResult != initial
+                            || !authCredential.equals(getCurrentManagementAuthToken())
+                            || !isBlank(confirmedAnimeName) || (etManualAnimeName != null && !isBlank(etManualAnimeName.getText().toString()))
+                            || (etManualLocationName != null && !isBlank(etManualLocationName.getText().toString()))) return;
+                    List<AnimeCandidateGroups.Work> merged = AnimeCandidateGroups.mergeResearch(
+                            initial.animeCandidates, additions, initial.personalCorrectionWork);
+                    if (merged.equals(initial.animeCandidates)) return;
+                    ParsedResult updated = new ParsedResult(AnimeCandidateGroups.preferredNames(merged),
+                            initial.animeTitle, initial.locationName, initial.summary, false, initial.visualKeywords,
+                            initial.spotSearchKeywords, initial.confidence, initial.reason, merged, initial.personalCorrectionWork);
+                    lastParsedResult = updated;
+                    // Prefer the current list in buildAgentWorkCandidates, not the pre-search snapshot.
+                    lastVisionWorkCandidates = Collections.emptyList();
+                    if (initial.animeCandidates.isEmpty()) renderInitialAnimeCandidates(updated, automatic);
+                    else renderAnimeCandidateList(updated);
+                });
+            }
+        });
     }
 
     private ParsedResult copyParsedResultWithRoute(ParsedResult parsedResult, boolean isDomestic) {
@@ -2976,7 +3017,10 @@ public class MainActivity extends AppCompatActivity {
             }
             names.setOnCheckedChangeListener((group, checkedId) -> {
                 android.widget.RadioButton selected = group.findViewById(checkedId);
-                if (selected != null) selectedName[0] = selected.getText().toString();
+                if (selected != null) {
+                    candidateInteractionStarted = true;
+                    selectedName[0] = selected.getText().toString();
+                }
             });
             content.addView(names);
         } else {
@@ -2999,6 +3043,11 @@ public class MainActivity extends AppCompatActivity {
                 tier = 0; // web search / pending clue (amber)
             }
             content.addView(createCandidateEvidenceBadge(evidence, tier));
+            if (!work.sources.isEmpty()) {
+                TextView refs = createCandidateText(ResearchLinks.caption(work.sources), 12, false);
+                refs.setOnClickListener(view -> ResearchLinks.open(this, work.sources));
+                content.addView(refs);
+            }
         } else if (expandSeries && !animeName.equals(parsedResult.personalCorrectionWork)) {
             content.addView(createCandidateEvidenceBadge("AI 推测 · 待核实", 0));
         }
@@ -3065,6 +3114,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderSeriesWorkChoiceList(String groupName, ParsedResult parsedResult, boolean directConfirm) {
+        candidateInteractionStarted = true;
         if (layoutAnimeCandidateList == null) {
             return;
         }
@@ -3357,6 +3407,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void selectAnimeCandidateAsCurrentResult(String animeName, ParsedResult parsedResult) {
+        candidateInteractionStarted = true;
         if (isBlank(animeName) || parsedResult == null) {
             showToast("当前候选结果不完整");
             return;
@@ -9685,6 +9736,8 @@ public class MainActivity extends AppCompatActivity {
 
     private int beginNewSearchGeneration() {
         activeSearchGeneration++;
+        candidateInteractionStarted = false;
+        if (researchClient != null) researchClient.cancelAll();
         clearSpotCandidateContext();
         resetCurrentUsageCounters();
         clearConfirmedPilgrimageSelection();
