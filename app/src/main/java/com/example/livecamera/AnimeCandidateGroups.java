@@ -121,14 +121,7 @@ final class AnimeCandidateGroups {
                 if (duplicate < 0) groups.add(work);
                 else {
                     Work old = groups.get(duplicate);
-                    Work evidence = old.landmarkRelation.isEmpty() ? work : old;
-                    List<String> aliases = old.searchNames();
-                    aliases.addAll(work.searchNames());
-                    groups.set(duplicate, new Work(old.nameCn.isEmpty() ? work.nameCn : old.nameCn,
-                            old.nameJa.isEmpty() ? work.nameJa : old.nameJa, aliases,
-                            Math.max(old.bangumiSubjectId, work.bangumiSubjectId),
-                            evidence.landmarkRelation, evidence.landmarkEpisode, evidence.landmarkScene,
-                            evidence.researchStatus, evidence.sources));
+                    groups.set(duplicate, combine(old, work, true));
                 }
             }
         }
@@ -163,16 +156,48 @@ final class AnimeCandidateGroups {
                 continue;
             }
             Work old = merged.get(index);
-            if (hit.researchStatus.isEmpty() && old.bangumiSubjectId > 0) continue;
-            boolean corrected = old.preferredName().equals(personal);
-            List<String> names = old.searchNames();
-            names.addAll(hit.searchNames());
-            Work evidence = old.hasLandmarkSceneEvidence() ? old : hit;
-            merged.set(index, new Work(corrected ? old.nameCn : hit.nameCn, corrected ? old.nameJa : hit.nameJa,
-                    names, hit.bangumiSubjectId, evidence.landmarkRelation, evidence.landmarkEpisode,
-                    evidence.landmarkScene, hit.researchStatus, hit.sources));
+            merged.set(index, combine(old, hit, old.preferredName().equals(personal)));
         }
         return merged;
+    }
+
+    private static int strength(Work work) {
+        switch (work.researchStatus) {
+            case "cross_checked": return 3;
+            case "page_checked": case "point_match": return 2;
+            case "snippet": return 1;
+            default: return 0;
+        }
+    }
+
+    private static int specificity(Work work) {
+        if (work.landmarkRelation.isEmpty()) return 0;
+        if (work.landmarkRelation.equals("web_search")) return 1;
+        return work.hasLandmarkSceneEvidence() ? 3 : 2;
+    }
+
+    private static Work combine(Work old, Work hit, boolean keepName) {
+        // Sources and verification apply only to their relation and episode.
+        boolean compatible = old.landmarkRelation.equals(hit.landmarkRelation)
+                && (old.landmarkEpisode == hit.landmarkEpisode || old.landmarkEpisode == 0 || hit.landmarkEpisode == 0);
+        Work evidence = specificity(hit) > specificity(old) ? hit : old;
+        if (compatible && old.landmarkEpisode == 0 && (hit.landmarkEpisode > 0
+                || (old.landmarkScene.isEmpty() && !hit.landmarkScene.isEmpty()))) evidence = hit;
+        Work verified = compatible ? (strength(hit) > strength(old) ? hit : old) : evidence;
+        List<String> sources = new ArrayList<>(verified.sources);
+        if (compatible) {
+            for (String url : (verified == old ? hit : old).sources) {
+                if (sources.size() >= 4) break;
+                if (!sources.contains(url)) sources.add(url);
+            }
+        }
+        List<String> names = old.searchNames();
+        names.addAll(hit.searchNames());
+        return new Work(old.nameCn.isEmpty() || (!keepName && !hit.nameCn.isEmpty()) ? hit.nameCn : old.nameCn,
+                old.nameJa.isEmpty() || (!keepName && !hit.nameJa.isEmpty()) ? hit.nameJa : old.nameJa,
+                names, Math.max(old.bangumiSubjectId, hit.bangumiSubjectId),
+                evidence.landmarkRelation, evidence.landmarkEpisode, evidence.landmarkScene,
+                verified.researchStatus, sources);
     }
 
     static List<String> preferredNames(List<Work> groups) {
