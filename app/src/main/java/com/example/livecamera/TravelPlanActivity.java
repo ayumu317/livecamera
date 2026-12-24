@@ -1119,6 +1119,7 @@ public class TravelPlanActivity extends AppCompatActivity {
                 summary.completedCount,
                 summary.totalCount
         );
+        PilgrimAppWidgetProvider.requestRefresh(this);
     }
 
     private void pinCurrentPlanToHomeScreen() {

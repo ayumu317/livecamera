@@ -403,6 +403,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 List<PilgrimRecord> records = AppDatabase.getInstance(PilgrimDiaryActivity.this)
                         .pilgrimDao()
                         .getAllRecordsByNewest();
+                syncDiarySummaryToWidget(records);
                 runSafelyOnUiThread(() -> renderRecords(records));
             } catch (Exception e) {
                 runSafelyOnUiThread(() -> {
@@ -1275,6 +1276,10 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                         .pilgrimDao()
                         .deleteById(record.id);
                 deletePrivateDiaryImage(record.localImageUri);
+                List<PilgrimRecord> remainingRecords = AppDatabase.getInstance(PilgrimDiaryActivity.this)
+                        .pilgrimDao()
+                        .getAllRecordsByNewest();
+                syncDiarySummaryToWidget(remainingRecords);
                 runSafelyOnUiThread(() -> {
                     Toast.makeText(PilgrimDiaryActivity.this, "已删除这条日记", Toast.LENGTH_SHORT).show();
                     loadRecords();
@@ -1287,6 +1292,37 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 ).show());
             }
         });
+    }
+
+    private void syncDiarySummaryToWidget(List<PilgrimRecord> records) {
+        try {
+            PilgrimPassportHelper.PassportStats stats = PilgrimPassportHelper.computeStats(records);
+            PilgrimRecord latestRecord = null;
+            if (records != null) {
+                for (PilgrimRecord item : records) {
+                    if (item == null) {
+                        continue;
+                    }
+                    if (latestRecord == null || item.timestamp > latestRecord.timestamp) {
+                        latestRecord = item;
+                    }
+                }
+            }
+            String latestLocation = latestRecord == null ? "" : chooseFirstNonBlank(latestRecord.locationName, "");
+            String latestPhotoUri = latestRecord == null ? "" : chooseFirstNonBlank(latestRecord.localImageUri, "");
+            PilgrimWidgetStateHelper.saveDiarySummarySnapshot(
+                    this,
+                    stats.totalCheckIns,
+                    stats.uniqueWorksCount,
+                    stats.latestTitle,
+                    latestLocation,
+                    latestPhotoUri,
+                    stats.latestTimestamp
+            );
+            PilgrimAppWidgetProvider.requestRefresh(this);
+        } catch (Exception ignored) {
+            // Never disrupt diary rendering when syncing home widget
+        }
     }
 
     private void deletePrivateDiaryImage(String localImageUri) {

@@ -558,3 +558,17 @@
    - 新增 `RecentScreenshotDetector.java`（配套 `RecentScreenshotDetectorTest`），仅在 `MainActivity.onResume()` 且用户已主动授权相册读取时，在后台线程单次查询 90 秒内新截屏（兼容 Android/ColorOS `Screenshots` 与中文`截屏/截图`路径），弹出可忽略的毛玻璃胶囊条（`cardRecentScreenshotBanner`）。
    - `SettingsActivity` 新增「手机系统联动」分组，提供「系统分享自动识图」与「前景截屏快速载入」开关（开启截屏感知时按需申请相册读取权限）。
 4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `34 suites / 213 tests / 0 failures`；`PJZ110` 全量 11 套仪器化测试（10 套既有离线表现 + `MobileIntegrationS1Test`）`OK (31 tests)` + 真机手测全链路通过。
+
+---
+
+## 十四、2026-12-24 手机系统级深度联动 · Stage 2（Batch S2）
+
+本轮完成并经真机（`PJZ110` / Android 15）验收 **Batch S2（4×2 晴空毛玻璃桌面小组件）**，严格采用原生 `RemoteViews` 与纯事件驱动刷新（`updatePeriodMillis="0"`，零定时唤醒）：
+
+1. **三态自动切换与毛玻璃小组件**
+   - 新增 `PilgrimWidgetStateHelper.java`（配套 `PilgrimWidgetStateHelperTest` 9/9）：支持 `ACTIVE_TRIP`（未完成活跃行程：路线名、进度条、下一站）、`RECENT_FOOTPRINT`（最近打卡封面、作品与站数统计，无日记时回退至 `RecentRecognitionHelper` 快照）与 `EMPTY_GUIDE` 三态自动解析，并同步跟随 5 主题浅/深色切换。
+   - 新增 `PilgrimAppWidgetProvider.java`、`res/layout/widget_pilgrim_journey.xml`、`res/xml/pilgrim_app_widget_info.xml` 及 6 组浅/深色液态毛玻璃 drawable；封面图做 `<=240px` 降采样 + 圆角裁剪防 `RemoteViews` Binder 越界；提供 `requestRefresh` 与 API 26+ `requestPinWidget`。
+2. **设置页一键固定 & 事件驱动刷新钩子**
+   - `SettingsActivity` / `activity_settings.xml` 在「手机系统联动」新增 `rowAddHomeWidget`（「4×2 晴空桌面小组件 · 添加到桌面」），切换主题时同步刷新桌面卡片。
+   - 在 `MainActivity`（保存识图快照、保存打卡记录、切换主题）、`PilgrimDiaryActivity`（加载/删除日记并同步 `saveDiarySummarySnapshot`）与 `TravelPlanActivity`（更新出发打卡进度）接入事件驱动刷新。
+3. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `35 suites / 222 tests / 0 failures`；`PJZ110` 全量 12 套仪器化测试（含 `MobileIntegrationS2Test` 3/3）`OK (34 tests)` + 真机桌面手测通过。

@@ -1905,6 +1905,7 @@ public class MainActivity extends AppCompatActivity {
                     colorTheme = selectedTheme;
                     appSettings.edit().putString(PREF_COLOR_THEME, colorTheme).apply();
                     applyAppSettingsToUi();
+                    PilgrimAppWidgetProvider.requestRefresh(this);
                     showToast("颜色主题已更新");
                 }
         );
@@ -7944,6 +7945,7 @@ public class MainActivity extends AppCompatActivity {
         );
         if (RecentRecognitionHelper.save(this, snapshot)) {
             latestRecentRecognition = snapshot;
+            PilgrimAppWidgetProvider.requestRefresh(this);
         }
     }
 
@@ -8632,6 +8634,27 @@ public class MainActivity extends AppCompatActivity {
                 record.referenceImageUrl = referenceImageUrlToSave;
                 record.timestamp = recordTimestamp;
                 AppDatabase.getInstance(MainActivity.this).pilgrimDao().insert(record);
+                try {
+                    List<PilgrimRecord> allRecords = AppDatabase.getInstance(MainActivity.this)
+                            .pilgrimDao()
+                            .getAllRecordsByNewest();
+                    PilgrimPassportHelper.PassportStats diaryStats = PilgrimPassportHelper.computeStats(allRecords);
+                    PilgrimRecord latestDiaryRecord = (allRecords != null && !allRecords.isEmpty())
+                            ? allRecords.get(0)
+                            : record;
+                    PilgrimWidgetStateHelper.saveDiarySummarySnapshot(
+                            MainActivity.this,
+                            diaryStats.totalCheckIns,
+                            diaryStats.uniqueWorksCount,
+                            diaryStats.latestTitle,
+                            latestDiaryRecord == null ? "" : latestDiaryRecord.locationName,
+                            latestDiaryRecord == null ? "" : latestDiaryRecord.localImageUri,
+                            diaryStats.latestTimestamp
+                    );
+                } catch (Exception ignored) {
+                    // Never block diary save on widget snapshot sync
+                }
+                PilgrimAppWidgetProvider.requestRefresh(MainActivity.this);
                 boolean openDiaryAfterSave = SAVE_ACTION_OPEN_DIARY.equals(saveAction);
                 submitManagementRecognitionRecord(
                         animeNameToSave,

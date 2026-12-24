@@ -63,6 +63,7 @@ public class SettingsActivity extends AppCompatActivity {
     private MaterialSwitch swShareAutoIdentify;
     private View rowScreenshotBanner;
     private MaterialSwitch swScreenshotBanner;
+    private View rowAddHomeWidget;
     private View rowSaveAction;
     private View rowColorTheme;
     private View dividerManagementBackend;
@@ -151,6 +152,7 @@ public class SettingsActivity extends AppCompatActivity {
         swShareAutoIdentify = rowShareAutoIdentify == null ? null : rowShareAutoIdentify.findViewById(R.id.swSettingToggle);
         rowScreenshotBanner = findViewById(R.id.rowScreenshotBanner);
         swScreenshotBanner = rowScreenshotBanner == null ? null : rowScreenshotBanner.findViewById(R.id.swSettingToggle);
+        rowAddHomeWidget = findViewById(R.id.rowAddHomeWidget);
         rowSaveAction = findViewById(R.id.rowSaveAction);
         rowColorTheme = findViewById(R.id.rowColorTheme);
         dividerManagementBackend = findViewById(R.id.dividerManagementBackend);
@@ -223,6 +225,19 @@ public class SettingsActivity extends AppCompatActivity {
                 } else {
                     applyScreenshotBannerSetting(!ShareIntentHelper.isRecentScreenshotBannerEnabled(settings));
                 }
+            });
+        }
+        if (rowAddHomeWidget != null) {
+            rowAddHomeWidget.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                boolean requested = PilgrimAppWidgetProvider.requestPinWidget(this);
+                Toast.makeText(
+                        this,
+                        requested
+                                ? "已请求在桌面添加「巡礼手帐」小组件"
+                                : "请在手机桌面双指捏合 → 添加小组件中选择「巡礼手帐」",
+                        Toast.LENGTH_SHORT
+                ).show();
             });
         }
         rowSaveAction.setOnClickListener(view -> chooseSaveAction());
@@ -328,6 +343,18 @@ public class SettingsActivity extends AppCompatActivity {
                     "前景截屏快速载入",
                     screenshotSubtitle,
                     bannerPrefEnabled && hasMediaPerm
+            );
+        }
+        if (rowAddHomeWidget != null) {
+            bindSettingRow(
+                    rowAddHomeWidget,
+                    R.drawable.ic_qs_pilgrim_tile,
+                    "4×2 晴空桌面小组件",
+                    "在手机桌面展示巡礼足迹与出发进度，支持一键拍照识图",
+                    "添加到桌面",
+                    "新",
+                    null,
+                    false
             );
         }
         if (rowAgentSettings != null) {
@@ -656,6 +683,7 @@ public class SettingsActivity extends AppCompatActivity {
             refreshSettingRows();
             AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainSettings));
             ViewCompat.requestApplyInsets(findViewById(R.id.mainSettings));
+            PilgrimAppWidgetProvider.requestRefresh(this);
             Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
         });
     }
