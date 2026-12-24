@@ -539,3 +539,22 @@
 - **零功能删减与 100% 反射契约保留**：`MainActivity` 既有全部 34 项 `androidTest` 反射字段/方法契约（含 `applyGatewayLocationResult` 与状态同步时序）100% 原位保留；后续重构禁止删除、改名或迁移被测试反射直接访问的成员。
 - **Facade 公开 API 冻结**：`PilgrimV01Sheets` 保留全部 16 个 `TAG_*` 视图标签常量、所有回调/监听接口与 13 个 `public static` 方法签名，外部调用方与仪器化测试无需改动即可无缝兼容；新增或调整子抽屉逻辑请直接修改对应 `Pilgrim*Sheet.java` 或 `PilgrimSheetUiKit.java`。
 - **包级协作边界**：上述 14 个新拆出文件均为同包 `com.example.livecamera` 内的包级私有（package-private）辅助类/绑定器，未修改 Room 数据表结构（`PilgrimRecord` 等）及后端通信协议。
+
+---
+
+## 十三、2026-12-24 手机系统级深度联动 · Stage 1（Batch S1）
+
+本轮开启「手机端系统级联动」计划，完成并经真机（`PJZ110` / Android 15）实测验证 **Batch S1（随时唤起 & 随手识图）**，严格遵循零后台保活、零启动权限骚扰与 5 主题 WCAG AA 规范：
+
+1. **S1-A｜系统分享面板直达识图 & 助手问路线**
+   - 新增 `ShareIntentHelper.java`（配套 `ShareIntentHelperTest`），支持解析 `ACTION_SEND`（`image/*` 与 `text/plain`）及快捷启动 Intent，并将外部 `content://` 图片安全复制到应用私有捕获目录（`FileProvider`），避免 Android 14/15 临时权限失效；使用一次性标记 Extra 防重复触发而不改写原 `Intent.action`。
+   - `MainActivity` 设为 `singleTop` 并在 `onCreate`/`onNewIntent` 接入分享流；首页取景框下方新增晴空毛玻璃确认条（`cardShareConfirmBanner`），支持确认识别或开启设置项「系统分享自动识图」。
+   - 分享纯文本/链接直达 `AgentAssistantActivity` 并通过 `EXTRA_PREFILL_PROMPT` 预填至输入底座（不自动发送）。
+2. **S1-B｜下拉控制中心快捷磁贴 + 静态/动态/固定桌面快捷方式**
+   - 新增 `PilgrimQuickTileService.java` 与 `res/drawable/ic_qs_pilgrim_tile.xml`（Android 14+ 规范使用 `PendingIntent` + `startActivityAndCollapse`），一键拉起拍照识图，长按直达 `SettingsActivity`（`ACTION_QS_TILE_PREFERENCES`）。
+   - 新增 `res/xml/shortcuts.xml`（拍照识图 / 巡礼手帐 / 巡礼助手）与 `PilgrimShortcutHelper.java`（配套 `PilgrimShortcutHelperTest`）；`TravelPlanActivity` 支持 `EXTRA_PLAN_ID`、实时同步动态快捷方式「继续行程」并提供「固定到桌面」按钮。
+   - 修复 `MainActivity.openCamera()` 在声明 `CAMERA` 权限后的运行时权限校验与按需申请，确保从桌面快捷方式、磁贴及首页按钮均可稳定调起系统相机。
+3. **S1-C｜前景截屏快速载入（零后台、零耗电）**
+   - 新增 `RecentScreenshotDetector.java`（配套 `RecentScreenshotDetectorTest`），仅在 `MainActivity.onResume()` 且用户已主动授权相册读取时，在后台线程单次查询 90 秒内新截屏（兼容 Android/ColorOS `Screenshots` 与中文`截屏/截图`路径），弹出可忽略的毛玻璃胶囊条（`cardRecentScreenshotBanner`）。
+   - `SettingsActivity` 新增「手机系统联动」分组，提供「系统分享自动识图」与「前景截屏快速载入」开关（开启截屏感知时按需申请相册读取权限）。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `34 suites / 213 tests / 0 failures`；`PJZ110` 全量 11 套仪器化测试（10 套既有离线表现 + `MobileIntegrationS1Test`）`OK (31 tests)` + 真机手测全链路通过。

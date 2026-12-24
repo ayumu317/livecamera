@@ -53,4 +53,14 @@
     <string name="home_camera">拍照</string>
     <string name="home_gallery">相册</string>
     <string name="home_drawer_title">我的巡礼手帐</string>
+    <string name="qs_tile_pilgrim_label">巡礼识图</string>
+    <string name="qs_tile_pilgrim_subtitle">一键拍照识图</string>
+    <string name="share_target_label">巡礼相机 · 识图</string>
+    <string name="share_text_target_label">巡礼助手 · 问路线</string>
+    <string name="shortcut_camera_short">拍照识图</string>
+    <string name="shortcut_camera_long">拍照识图 · 立即匹配圣地</string>
+    <string name="shortcut_diary_short">巡礼手帐</string>
+    <string name="shortcut_diary_long">打开巡礼手帐与护照</string>
+    <string name="shortcut_agent_short">巡礼助手</string>
+    <string name="shortcut_agent_long">打开巡礼助手规划路线</string>
 </resources>

@@ -162,6 +162,16 @@ final class AgentComposerDockHelper {
         this.btnModelSettings = workspaceRoot.findViewById(R.id.btnAgentModelSettings);
     }
 
+    void prefillInputText(@Nullable String text) {
+        if (etInput == null || text == null || text.trim().isEmpty()) {
+            return;
+        }
+        String trimmed = text.trim();
+        etInput.setText(trimmed);
+        etInput.setSelection(trimmed.length());
+        etInput.requestFocus();
+    }
+
     void bindInteractions() {
         if (btnClearContext != null) {
             btnClearContext.setOnClickListener(v -> {

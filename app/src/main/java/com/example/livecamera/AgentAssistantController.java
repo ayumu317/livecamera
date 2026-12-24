@@ -358,6 +358,12 @@ public final class AgentAssistantController {
         this.onSidebarStateChanged = listener;
     }
 
+    public void prefillComposerInput(@Nullable String promptText) {
+        if (composerDockHelper != null && promptText != null && !promptText.trim().isEmpty()) {
+            composerDockHelper.prefillInputText(promptText);
+        }
+    }
+
     @Nullable
     public String getActiveSessionId() {
         return sessionId == null || sessionId.trim().isEmpty() ? null : sessionId;

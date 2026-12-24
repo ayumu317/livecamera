@@ -16,6 +16,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -57,6 +59,10 @@ public class SettingsActivity extends AppCompatActivity {
     private View rowPreviewMode;
     private View rowRecognitionDebug;
     private MaterialSwitch swRecognitionDebug;
+    private View rowShareAutoIdentify;
+    private MaterialSwitch swShareAutoIdentify;
+    private View rowScreenshotBanner;
+    private MaterialSwitch swScreenshotBanner;
     private View rowSaveAction;
     private View rowColorTheme;
     private View dividerManagementBackend;
@@ -64,6 +70,8 @@ public class SettingsActivity extends AppCompatActivity {
     private View rowAgentSettings;
     private View rowFeatureGuide;
     private boolean updatingDebugSwitch;
+    @Nullable
+    private ActivityResultLauncher<String> screenshotPermissionLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,6 +80,19 @@ public class SettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_settings);
         settings = getSharedPreferences(TourManagementBackendConfig.PREFS_NAME, MODE_PRIVATE);
         visionSettings = new VisionSettings(this);
+        screenshotPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                granted -> {
+                    if (granted || RecentScreenshotDetector.hasReadMediaPermission(this)) {
+                        ShareIntentHelper.setRecentScreenshotBannerEnabled(settings, true);
+                        Toast.makeText(this, "已开启前景截屏快速载入", Toast.LENGTH_SHORT).show();
+                    } else {
+                        ShareIntentHelper.setRecentScreenshotBannerEnabled(settings, false);
+                        Toast.makeText(this, "未授予相册读取权限，暂无法感知最近截屏", Toast.LENGTH_SHORT).show();
+                    }
+                    refreshSettingRows();
+                }
+        );
         bindViews();
         applyWindowInsets();
         initListeners();
@@ -126,6 +147,10 @@ public class SettingsActivity extends AppCompatActivity {
         rowPreviewMode = findViewById(R.id.rowPreviewMode);
         rowRecognitionDebug = findViewById(R.id.rowRecognitionDebug);
         swRecognitionDebug = rowRecognitionDebug.findViewById(R.id.swSettingToggle);
+        rowShareAutoIdentify = findViewById(R.id.rowShareAutoIdentify);
+        swShareAutoIdentify = rowShareAutoIdentify == null ? null : rowShareAutoIdentify.findViewById(R.id.swSettingToggle);
+        rowScreenshotBanner = findViewById(R.id.rowScreenshotBanner);
+        swScreenshotBanner = rowScreenshotBanner == null ? null : rowScreenshotBanner.findViewById(R.id.swSettingToggle);
         rowSaveAction = findViewById(R.id.rowSaveAction);
         rowColorTheme = findViewById(R.id.rowColorTheme);
         dividerManagementBackend = findViewById(R.id.dividerManagementBackend);
@@ -164,6 +189,42 @@ public class SettingsActivity extends AppCompatActivity {
                 applyRecognitionDebugInfo(!isRecognitionDebugEnabled());
             }
         });
+        if (swShareAutoIdentify != null) {
+            swShareAutoIdentify.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingDebugSwitch) {
+                    return;
+                }
+                UiMotionHelper.tick(buttonView);
+                applyShareAutoIdentify(isChecked);
+            });
+        }
+        if (rowShareAutoIdentify != null) {
+            rowShareAutoIdentify.setOnClickListener(view -> {
+                if (swShareAutoIdentify != null) {
+                    swShareAutoIdentify.setChecked(!swShareAutoIdentify.isChecked());
+                } else {
+                    applyShareAutoIdentify(!ShareIntentHelper.isAutoIdentifyOnShareEnabled(settings));
+                }
+            });
+        }
+        if (swScreenshotBanner != null) {
+            swScreenshotBanner.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingDebugSwitch) {
+                    return;
+                }
+                UiMotionHelper.tick(buttonView);
+                applyScreenshotBannerSetting(isChecked);
+            });
+        }
+        if (rowScreenshotBanner != null) {
+            rowScreenshotBanner.setOnClickListener(view -> {
+                if (swScreenshotBanner != null) {
+                    swScreenshotBanner.setChecked(!swScreenshotBanner.isChecked());
+                } else {
+                    applyScreenshotBannerSetting(!ShareIntentHelper.isRecentScreenshotBannerEnabled(settings));
+                }
+            });
+        }
         rowSaveAction.setOnClickListener(view -> chooseSaveAction());
         rowColorTheme.setOnClickListener(view -> chooseColorTheme());
         rowManagementBackend.setOnClickListener(view -> openManagementBackendDialog());
@@ -244,6 +305,31 @@ public class SettingsActivity extends AppCompatActivity {
                 "在结果页展示匹配来源与候选排序详情",
                 isRecognitionDebugEnabled()
         );
+        if (rowShareAutoIdentify != null) {
+            bindSwitchSettingRow(
+                    rowShareAutoIdentify,
+                    swShareAutoIdentify,
+                    R.drawable.ic_share_export,
+                    "系统分享自动识图",
+                    "从相册、小红书或聊天分享图片进来后，直接开始识别",
+                    ShareIntentHelper.isAutoIdentifyOnShareEnabled(settings)
+            );
+        }
+        if (rowScreenshotBanner != null) {
+            boolean bannerPrefEnabled = ShareIntentHelper.isRecentScreenshotBannerEnabled(settings);
+            boolean hasMediaPerm = RecentScreenshotDetector.hasReadMediaPermission(this);
+            String screenshotSubtitle = hasMediaPerm
+                    ? "刚截完图切回首页时弹出快速载入胶囊条（纯前景、零后台）"
+                    : "需开启相册读取授权，仅在切回首页时感知 90 秒内新截屏";
+            bindSwitchSettingRow(
+                    rowScreenshotBanner,
+                    swScreenshotBanner,
+                    R.drawable.ic_gallery_photo,
+                    "前景截屏快速载入",
+                    screenshotSubtitle,
+                    bannerPrefEnabled && hasMediaPerm
+            );
+        }
         if (rowAgentSettings != null) {
             AgentModelSettings agentSettings = new AgentModelSettings(this);
             AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
@@ -578,6 +664,24 @@ public class SettingsActivity extends AppCompatActivity {
         settings.edit().putBoolean(PREF_RECOGNITION_DEBUG_INFO, enabled).apply();
         refreshSettingRows();
         Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyShareAutoIdentify(boolean enabled) {
+        ShareIntentHelper.setAutoIdentifyOnShareEnabled(settings, enabled);
+        refreshSettingRows();
+        Toast.makeText(this, enabled ? "系统分享图片后将自动开始识别" : "系统分享图片后将先载入确认", Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyScreenshotBannerSetting(boolean enabled) {
+        if (enabled && !RecentScreenshotDetector.hasReadMediaPermission(this)) {
+            if (screenshotPermissionLauncher != null) {
+                screenshotPermissionLauncher.launch(RecentScreenshotDetector.requiredReadPermission());
+            }
+            return;
+        }
+        ShareIntentHelper.setRecentScreenshotBannerEnabled(settings, enabled);
+        refreshSettingRows();
+        Toast.makeText(this, enabled ? "前景截屏快速载入已开启" : "前景截屏快速载入已关闭", Toast.LENGTH_SHORT).show();
     }
 
     private void openManagementBackendDialog() {

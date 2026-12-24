@@ -54,6 +54,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     public static final String EXTRA_PLACE_DESCRIPTION = "extra_place_description";
     public static final String EXTRA_PLACE_LATITUDE = "extra_place_latitude";
     public static final String EXTRA_PLACE_LONGITUDE = "extra_place_longitude";
+    public static final String EXTRA_PLAN_ID = "extra_plan_id";
 
     private enum EmptyMode {
         LOGGED_OUT,
@@ -109,6 +110,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     private LinearLayout layoutDepartureRouteTools;
     private MaterialButton btnSortByNearest;
     private MaterialButton btnResetStopOrder;
+    private MaterialButton btnPinPlanShortcut;
     private LinearLayout layoutTravelTimeline;
     private LinearLayout layoutTravelTimelineEmpty;
     private ImageView ivTimelineEmptyPin;
@@ -273,6 +275,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         layoutDepartureRouteTools = findViewById(R.id.layoutDepartureRouteTools);
         btnSortByNearest = findViewById(R.id.btnSortByNearest);
         btnResetStopOrder = findViewById(R.id.btnResetStopOrder);
+        btnPinPlanShortcut = findViewById(R.id.btnPinPlanShortcut);
         layoutTravelTimeline = findViewById(R.id.layoutTravelTimeline);
         layoutTravelTimelineEmpty = findViewById(R.id.layoutTravelTimelineEmpty);
         ivTimelineEmptyPin = findViewById(R.id.ivTimelineEmptyPin);
@@ -290,6 +293,13 @@ public class TravelPlanActivity extends AppCompatActivity {
             btnResetStopOrder.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 resetCurrentStopsOrder();
+            });
+        }
+        if (btnPinPlanShortcut != null) {
+            UiMotionHelper.attachSpringPress(btnPinPlanShortcut);
+            btnPinPlanShortcut.setOnClickListener(view -> {
+                UiMotionHelper.confirm(view);
+                pinCurrentPlanToHomeScreen();
             });
         }
 
@@ -468,6 +478,10 @@ public class TravelPlanActivity extends AppCompatActivity {
         hasCurrentPlaceLongitude = getIntent().hasExtra(EXTRA_PLACE_LONGITUDE);
         currentPlaceLatitude = getIntent().getDoubleExtra(EXTRA_PLACE_LATITUDE, 0);
         currentPlaceLongitude = getIntent().getDoubleExtra(EXTRA_PLACE_LONGITUDE, 0);
+        int requestedPlanId = getIntent().getIntExtra(EXTRA_PLAN_ID, 0);
+        if (requestedPlanId > 0) {
+            selectedPlanId = requestedPlanId;
+        }
     }
 
     private void loadTravelPlans() {
@@ -1050,6 +1064,10 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         boolean canSortByNearest = TravelDepartureHelper.countStopsWithCoordinates(stops) >= 2;
         boolean hasCustomOrder = departureHelper.hasCustomOrder(selectedPlanId);
+        boolean canPinShortcut = selectedPlanId > 0
+                && currentOverview != null
+                && currentOverview.getPlan() != null
+                && PilgrimShortcutHelper.isPinShortcutSupported(this);
 
         if (btnSortByNearest != null) {
             btnSortByNearest.setVisibility(canSortByNearest ? View.VISIBLE : View.GONE);
@@ -1061,17 +1079,60 @@ public class TravelPlanActivity extends AppCompatActivity {
             btnResetStopOrder.setVisibility(hasCustomOrder ? View.VISIBLE : View.GONE);
             if (hasCustomOrder) {
                 styleOutlinePillButton(btnResetStopOrder, palette);
-                if (btnResetStopOrder.getLayoutParams() instanceof LinearLayout.LayoutParams) {
-                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) btnResetStopOrder.getLayoutParams();
-                    lp.setMarginStart(canSortByNearest ? dp(8) : 0);
-                    btnResetStopOrder.setLayoutParams(lp);
-                }
+            }
+        }
+        if (btnPinPlanShortcut != null) {
+            btnPinPlanShortcut.setVisibility(canPinShortcut ? View.VISIBLE : View.GONE);
+            if (canPinShortcut) {
+                styleOutlinePillButton(btnPinPlanShortcut, palette);
             }
         }
         if (layoutDepartureRouteTools != null) {
-            layoutDepartureRouteTools.setVisibility((canSortByNearest || hasCustomOrder) ? View.VISIBLE : View.GONE);
+            layoutDepartureRouteTools.setVisibility(
+                    (canSortByNearest || hasCustomOrder || canPinShortcut) ? View.VISIBLE : View.GONE
+            );
         }
+        syncCurrentPlanShortcut(stops, summary);
         return summary;
+    }
+
+    private void syncCurrentPlanShortcut(
+            @NonNull List<TourTravelAttractionResult> stops,
+            @NonNull TravelDepartureHelper.ProgressSummary summary
+    ) {
+        if (selectedPlanId <= 0 || currentOverview == null || currentOverview.getPlan() == null) {
+            return;
+        }
+        String planName = valueOrDefault(currentOverview.getPlan().getPlanName(), "巡礼行程");
+        String nextStopName = "";
+        for (TourTravelAttractionResult stop : stops) {
+            if (stop != null && departureHelper != null && !departureHelper.isStopChecked(selectedPlanId, stop)) {
+                nextStopName = valueOrDefault(stop.getAttractionName(), "");
+                break;
+            }
+        }
+        PilgrimShortcutHelper.syncActiveTravelPlanShortcut(
+                this,
+                selectedPlanId,
+                planName,
+                nextStopName,
+                summary.completedCount,
+                summary.totalCount
+        );
+    }
+
+    private void pinCurrentPlanToHomeScreen() {
+        if (selectedPlanId <= 0 || currentOverview == null || currentOverview.getPlan() == null) {
+            Toast.makeText(this, "请先选择一条待出行路线", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String planName = valueOrDefault(currentOverview.getPlan().getPlanName(), "巡礼行程");
+        boolean requested = PilgrimShortcutHelper.requestPinTravelPlanShortcut(this, selectedPlanId, planName);
+        if (requested) {
+            Toast.makeText(this, "已请求在桌面添加「" + planName + "」快捷方式", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "当前系统桌面暂不支持固定快捷方式", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void moveDisplayedStop(int index, int delta) {

@@ -37,6 +37,7 @@ public class AgentAssistantActivity extends AppCompatActivity {
 
     public static final String EXTRA_CONTEXT_JSON = "extra_agent_context_json";
     public static final String EXTRA_INITIAL_TAB = "extra_agent_initial_tab";
+    public static final String EXTRA_PREFILL_PROMPT = "extra_agent_prefill_prompt";
     public static final String TAB_PILGRIM = "pilgrim";
     public static final String TAB_MY_PA = "my_pa";
 
@@ -89,6 +90,22 @@ public class AgentAssistantActivity extends AppCompatActivity {
             intent.putExtra(EXTRA_CONTEXT_JSON, contextSnapshot.toJsonString());
         }
         intent.putExtra(EXTRA_INITIAL_TAB, initialTab);
+        context.startActivity(intent);
+    }
+
+    public static void launchWithPrefillPrompt(
+            @NonNull Context context,
+            @Nullable TourAgentModels.AgentContextSnapshot contextSnapshot,
+            @Nullable String prefillPrompt
+    ) {
+        Intent intent = new Intent(context, AgentAssistantActivity.class);
+        if (contextSnapshot != null) {
+            intent.putExtra(EXTRA_CONTEXT_JSON, contextSnapshot.toJsonString());
+        }
+        intent.putExtra(EXTRA_INITIAL_TAB, TAB_PILGRIM);
+        if (prefillPrompt != null && !prefillPrompt.trim().isEmpty()) {
+            intent.putExtra(EXTRA_PREFILL_PROMPT, prefillPrompt.trim());
+        }
         context.startActivity(intent);
     }
 
@@ -250,6 +267,11 @@ public class AgentAssistantActivity extends AppCompatActivity {
                     }
                 }
         );
+
+        String prefillPrompt = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_PREFILL_PROMPT);
+        if (prefillPrompt != null && !prefillPrompt.trim().isEmpty() && controller != null) {
+            controller.prefillComposerInput(prefillPrompt);
+        }
 
         if (layoutSidebar != null) {
             sidebarController = new AgentSidebarController(

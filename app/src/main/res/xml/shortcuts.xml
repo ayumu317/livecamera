@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_camera_identify"
+        android:enabled="true"
+        android:icon="@drawable/ic_camera_shutter"
+        android:shortcutShortLabel="@string/shortcut_camera_short"
+        android:shortcutLongLabel="@string/shortcut_camera_long">
+        <intent
+            android:action="com.example.livecamera.action.QUICK_LAUNCH"
+            android:targetPackage="com.example.livecamera"
+            android:targetClass="com.example.livecamera.MainActivity">
+            <extra
+                android:name="extra_quick_launch_target"
+                android:value="camera" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_pilgrim_diary"
+        android:enabled="true"
+        android:icon="@drawable/ic_diary_book"
+        android:shortcutShortLabel="@string/shortcut_diary_short"
+        android:shortcutLongLabel="@string/shortcut_diary_long">
+        <intent
+            android:action="com.example.livecamera.action.QUICK_LAUNCH"
+            android:targetPackage="com.example.livecamera"
+            android:targetClass="com.example.livecamera.MainActivity">
+            <extra
+                android:name="extra_quick_launch_target"
+                android:value="diary" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_pilgrim_agent"
+        android:enabled="true"
+        android:icon="@drawable/ic_agent_compass"
+        android:shortcutShortLabel="@string/shortcut_agent_short"
+        android:shortcutLongLabel="@string/shortcut_agent_long">
+        <intent
+            android:action="com.example.livecamera.action.QUICK_LAUNCH"
+            android:targetPackage="com.example.livecamera"
+            android:targetClass="com.example.livecamera.MainActivity">
+            <extra
+                android:name="extra_quick_launch_target"
+                android:value="agent" />
+        </intent>
+    </shortcut>
+</shortcuts>
