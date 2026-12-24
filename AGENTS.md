@@ -85,3 +85,13 @@ The 4 largest Android UI/controller files have been structurally modularized int
 - `MyPaWorkspaceController.java` delegates dialogs and task/action/approval card binding to `MyPaDialogsHelper.java` and `MyPaCardBinder.java`.
 
 See Section Twelve of `docs/2026-11-25-ui-anime-visual-redesign.md` for the full module responsibility map before editing these areas.
+
+## Mobile OS Integration Handoff (2026-12-24, Stage 1: S1–S3)
+
+Android system-level integrations added across S1–S3 (zero background polling, zero Room schema changes, all existing `MainActivity` reflection contracts preserved):
+
+- **S1 (Quick Entry & Share)**: `ShareIntentHelper.java` (`ACTION_SEND` image/text + `ACTION_QUICK_LAUNCH`), `PilgrimQuickTileService.java` (Quick Settings Tile), `PilgrimShortcutHelper.java` + `res/xml/shortcuts.xml` (static/dynamic/pinned shortcuts), `RecentScreenshotDetector.java` (foreground-only 90s screenshot pill).
+- **S2 (4×2 Glass Home Widget)**: `PilgrimWidgetStateHelper.java`, `PilgrimAppWidgetProvider.java`, `res/layout/widget_pilgrim_journey.xml`, `res/xml/pilgrim_app_widget_info.xml` (event-driven refresh on diary/recognition/travel/theme changes; strictly RemoteViews-safe).
+- **S3 (Departure Companion, Calendar & EXIF)**: `DepartureNotificationHelper.java` + `DepartureNotificationReceiver.java` (ongoing lockscreen progress notification with quick check-in/nav), `TravelCalendarExportHelper.java` (zero-permission `CalendarContract.Events` export), `PhotoExifMetadataHelper.java` (Android 15 `ACCESS_MEDIA_LOCATION` + `MediaStore.setRequireOriginal` GPS EXIF assist & `<300m` nearby check-in banner).
+
+See Sections Thirteen–Fifteen of `docs/2026-11-25-ui-anime-visual-redesign.md` for full details and instrumentation test suites (`MobileIntegrationS1Test`, `MobileIntegrationS2Test`, `MobileIntegrationS3Test`).

@@ -159,6 +159,16 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvShareBannerSub;
     private MaterialButton btnShareBannerIdentify;
     private TextView btnShareBannerDismiss;
+    private MaterialCardView cardPhotoExifBanner;
+    private TextView tvPhotoExifTitle;
+    private TextView tvPhotoExifSub;
+    private MaterialButton btnPhotoExifOpenMap;
+    private MaterialButton btnPhotoExifCheckin;
+    private TextView btnPhotoExifDismiss;
+    @Nullable
+    private PhotoExifMetadataHelper.ExifPhotoInfo currentPhotoExifInfo;
+    @Nullable
+    private PhotoExifMetadataHelper.NearbyStopMatch currentPhotoExifNearbyMatch;
     private LinearLayout layoutActionButtons;
     private MaterialButton btnOpenCamera;
     private MaterialButton btnOpenGallery;
@@ -258,6 +268,10 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> galleryLauncher;
     private ActivityResultLauncher<Uri> cameraLauncher;
     private ActivityResultLauncher<String> cameraPermissionLauncher;
+    private ActivityResultLauncher<String> mediaLocationPermissionLauncher;
+    private boolean requestedMediaLocationThisSession;
+    @Nullable
+    private Uri lastExternalPhotoSourceUri;
     private ActivityResultLauncher<String[]> locationPermissionLauncher;
     private ActivityResultLauncher<Intent> ghostCameraLauncher;
     @Nullable
@@ -745,6 +759,32 @@ public class MainActivity extends AppCompatActivity {
                 hideShareConfirmBanner();
             });
         }
+        cardPhotoExifBanner = findOptionalViewByName("cardPhotoExifBanner");
+        tvPhotoExifTitle = findOptionalViewByName("tvPhotoExifTitle");
+        tvPhotoExifSub = findOptionalViewByName("tvPhotoExifSub");
+        btnPhotoExifOpenMap = findOptionalViewByName("btnPhotoExifOpenMap");
+        btnPhotoExifCheckin = findOptionalViewByName("btnPhotoExifCheckin");
+        btnPhotoExifDismiss = findOptionalViewByName("btnPhotoExifDismiss");
+        if (btnPhotoExifOpenMap != null) {
+            UiMotionHelper.attachSpringPress(btnPhotoExifOpenMap);
+            btnPhotoExifOpenMap.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openPhotoExifLocationOnMap();
+            });
+        }
+        if (btnPhotoExifCheckin != null) {
+            UiMotionHelper.attachSpringPress(btnPhotoExifCheckin);
+            btnPhotoExifCheckin.setOnClickListener(view -> {
+                UiMotionHelper.confirm(view);
+                checkinMatchedPhotoExifStop();
+            });
+        }
+        if (btnPhotoExifDismiss != null) {
+            btnPhotoExifDismiss.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                hidePhotoExifBanner();
+            });
+        }
         layoutActionButtons = findViewById(R.id.layoutActionButtons);
         btnOpenCamera = findViewById(R.id.btn_camera);
         btnOpenGallery = findViewById(R.id.btn_gallery);
@@ -1042,6 +1082,15 @@ public class MainActivity extends AppCompatActivity {
         cameraPermissionLauncher = registerForActivityResult(
                 new ActivityResultContracts.RequestPermission(),
                 this::handleCameraPermissionResult
+        );
+
+        mediaLocationPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                granted -> {
+                    if (Boolean.TRUE.equals(granted) && selectedImageUri != null) {
+                        inspectPhotoExifAsync(selectedImageUri, lastExternalPhotoSourceUri);
+                    }
+                }
         );
 
         locationPermissionLauncher = registerForActivityResult(
@@ -2315,6 +2364,7 @@ public class MainActivity extends AppCompatActivity {
         MainMediaBitmapHelper.logUriInfo("Gallery image selected", uri);
         resetForNewImageSelection();
         renderSelectedImage(uri);
+        inspectPhotoExifAsync(uri);
     }
 
     private void handleCameraResult(Boolean success) {
@@ -2326,6 +2376,7 @@ public class MainActivity extends AppCompatActivity {
             pendingCameraFile = null;
             resetForNewImageSelection();
             renderSelectedImage(cameraUri);
+            inspectPhotoExifAsync(cameraUri);
             return;
         }
         Log.i(TAG, "Camera capture cancelled or failed");
@@ -2394,6 +2445,7 @@ public class MainActivity extends AppCompatActivity {
         clearCurrentResultSnapshot();
         clearCurrentCandidateState();
         hideShareConfirmBanner();
+        hidePhotoExifBanner();
         hideRecentScreenshotBanner();
         btnStartMatch.setEnabled(true);
         tvResultSummary.setText(DEFAULT_RESULT_HINT);
@@ -8075,6 +8127,32 @@ public class MainActivity extends AppCompatActivity {
         if (btnShareBannerDismiss != null) {
             btnShareBannerDismiss.setTextColor(palette.textSecondary);
         }
+        if (cardPhotoExifBanner != null) {
+            cardPhotoExifBanner.setCardBackgroundColor(palette.surfaceElevated);
+            cardPhotoExifBanner.setStrokeColor(withAlpha(palette.primary, palette.isDark ? 120 : 88));
+            cardPhotoExifBanner.setStrokeWidth(dp(1));
+            cardPhotoExifBanner.setCardElevation(0f);
+        }
+        if (tvPhotoExifTitle != null) {
+            tvPhotoExifTitle.setTextColor(palette.textPrimary);
+        }
+        if (tvPhotoExifSub != null) {
+            tvPhotoExifSub.setTextColor(palette.textSecondary);
+        }
+        if (btnPhotoExifOpenMap != null) {
+            btnPhotoExifOpenMap.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btnPhotoExifOpenMap.setStrokeColor(ColorStateList.valueOf(withAlpha(palette.primary, palette.isDark ? 120 : 88)));
+            btnPhotoExifOpenMap.setStrokeWidth(dp(1));
+            int mapBtnFg = palette.isDark ? palette.textPrimary : palette.primaryButtonBg;
+            btnPhotoExifOpenMap.setTextColor(mapBtnFg);
+            btnPhotoExifOpenMap.setIconTint(ColorStateList.valueOf(mapBtnFg));
+        }
+        if (btnPhotoExifCheckin != null) {
+            AppThemeStyler.stylePrimaryFilledButton(btnPhotoExifCheckin, palette);
+        }
+        if (btnPhotoExifDismiss != null) {
+            btnPhotoExifDismiss.setTextColor(palette.textSecondary);
+        }
     }
 
     private void handleIncomingSystemIntent(@Nullable Intent intent) {
@@ -8138,6 +8216,8 @@ public class MainActivity extends AppCompatActivity {
                 MainMediaBitmapHelper.logUriInfo("System shared image loaded", effectiveUri);
                 resetForNewImageSelection();
                 renderSelectedImage(effectiveUri);
+                lastExternalPhotoSourceUri = sharedUri;
+                inspectPhotoExifAsync(effectiveUri, sharedUri);
                 if (autoIdentify) {
                     hideShareConfirmBanner();
                     recognitionUiHandler.postDelayed(() -> {
@@ -8166,6 +8246,156 @@ public class MainActivity extends AppCompatActivity {
     private void hideShareConfirmBanner() {
         if (cardShareConfirmBanner != null) {
             cardShareConfirmBanner.setVisibility(View.GONE);
+        }
+    }
+
+    private void inspectPhotoExifAsync(@Nullable Uri uri) {
+        lastExternalPhotoSourceUri = uri;
+        inspectPhotoExifAsync(uri, null);
+    }
+
+    private void inspectPhotoExifAsync(@Nullable Uri uri, @Nullable Uri originalSourceUri) {
+        if (uri == null || cardPhotoExifBanner == null) {
+            hidePhotoExifBanner();
+            return;
+        }
+        final Context appContext = getApplicationContext();
+        final Uri targetUri = uri;
+        final Uri sourceForFallback = originalSourceUri;
+        backgroundExecutor.execute(() -> {
+            PhotoExifMetadataHelper.ExifPhotoInfo exifInfo =
+                    PhotoExifMetadataHelper.extractFromUri(appContext, targetUri, sourceForFallback);
+            PhotoExifMetadataHelper.NearbyStopMatch nearbyMatch = null;
+            if (exifInfo != null && exifInfo.hasLocation && exifInfo.isValid()) {
+                nearbyMatch = PhotoExifMetadataHelper.findNearestUncheckedStopForActivePlan(
+                        appContext,
+                        exifInfo.latitude,
+                        exifInfo.longitude,
+                        PhotoExifMetadataHelper.DEFAULT_NEARBY_RADIUS_METERS
+                );
+            }
+            final PhotoExifMetadataHelper.NearbyStopMatch resolvedMatch = nearbyMatch;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (!targetUri.equals(selectedImageUri)) {
+                    return;
+                }
+                if (exifInfo == null || !exifInfo.hasLocation || !exifInfo.isValid()) {
+                    hidePhotoExifBanner();
+                    maybeRequestMediaLocationPermissionForExif(sourceForFallback != null ? sourceForFallback : targetUri);
+                    return;
+                }
+                showPhotoExifBanner(exifInfo, resolvedMatch);
+            });
+        });
+    }
+
+    private void maybeRequestMediaLocationPermissionForExif(@Nullable Uri uri) {
+        if (uri == null || requestedMediaLocationThisSession || mediaLocationPermissionLauncher == null) {
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            return;
+        }
+        if (PhotoExifMetadataHelper.hasMediaLocationPermission(this)) {
+            return;
+        }
+        if (!"content".equalsIgnoreCase(uri.getScheme())) {
+            return;
+        }
+        String authority = uri.getAuthority();
+        if (authority != null && authority.startsWith(getPackageName())) {
+            return;
+        }
+        requestedMediaLocationThisSession = true;
+        mediaLocationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION);
+    }
+
+    private void showPhotoExifBanner(
+            @NonNull PhotoExifMetadataHelper.ExifPhotoInfo exifInfo,
+            @Nullable PhotoExifMetadataHelper.NearbyStopMatch nearbyMatch
+    ) {
+        if (cardPhotoExifBanner == null) {
+            return;
+        }
+        currentPhotoExifInfo = exifInfo;
+        currentPhotoExifNearbyMatch = nearbyMatch;
+        if (tvPhotoExifTitle != null) {
+            if (nearbyMatch != null && !isBlank(nearbyMatch.stopName)) {
+                tvPhotoExifTitle.setText("距离「" + nearbyMatch.stopName + "」约 " + nearbyMatch.distanceMeters + "m");
+            } else {
+                tvPhotoExifTitle.setText("照片自带拍摄坐标");
+            }
+        }
+        if (tvPhotoExifSub != null) {
+            tvPhotoExifSub.setText(PhotoExifMetadataHelper.formatCoordinateSubtitle(
+                    exifInfo.latitude,
+                    exifInfo.longitude,
+                    exifInfo.capturedTimeDisplay
+            ));
+        }
+        if (btnPhotoExifCheckin != null) {
+            btnPhotoExifCheckin.setVisibility(nearbyMatch != null ? View.VISIBLE : View.GONE);
+        }
+        applyMobileIntegrationBannerThemes(AppThemeStyler.paletteForKey(this, colorTheme));
+        cardPhotoExifBanner.setVisibility(View.VISIBLE);
+    }
+
+    private void hidePhotoExifBanner() {
+        currentPhotoExifInfo = null;
+        currentPhotoExifNearbyMatch = null;
+        if (btnPhotoExifCheckin != null) {
+            btnPhotoExifCheckin.setVisibility(View.GONE);
+        }
+        if (cardPhotoExifBanner != null) {
+            cardPhotoExifBanner.setVisibility(View.GONE);
+        }
+    }
+
+    private void openPhotoExifLocationOnMap() {
+        PhotoExifMetadataHelper.ExifPhotoInfo info = currentPhotoExifInfo;
+        if (info == null || !info.isValid()) {
+            return;
+        }
+        String label = (currentPhotoExifNearbyMatch != null && !isBlank(currentPhotoExifNearbyMatch.stopName))
+                ? currentPhotoExifNearbyMatch.stopName
+                : "照片拍摄位置";
+        Uri geoUri = PhotoExifMetadataHelper.buildGeoUri(info.latitude, info.longitude, label);
+        Intent mapIntent = new Intent(Intent.ACTION_VIEW, geoUri);
+        try {
+            startActivity(mapIntent);
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "No map app available to open geo uri: " + geoUri, e);
+            showToast("未检测到可用的地图应用，照片坐标：" + String.format(Locale.US, "%.4f, %.4f", info.latitude, info.longitude));
+        }
+    }
+
+    private void checkinMatchedPhotoExifStop() {
+        PhotoExifMetadataHelper.NearbyStopMatch match = currentPhotoExifNearbyMatch;
+        if (match == null || match.planId <= 0 || isBlank(match.stopKey)) {
+            if (btnPhotoExifCheckin != null) {
+                btnPhotoExifCheckin.setVisibility(View.GONE);
+            }
+            return;
+        }
+        boolean checked = DepartureNotificationHelper.markStopCheckedAndSync(
+                this,
+                match.planId,
+                match.stopKey
+        );
+        if (checked) {
+            currentPhotoExifNearbyMatch = null;
+            if (btnPhotoExifCheckin != null) {
+                btnPhotoExifCheckin.setVisibility(View.GONE);
+            }
+            if (tvPhotoExifTitle != null) {
+                tvPhotoExifTitle.setText("已完成「" + match.stopName + "」巡礼打卡");
+            }
+            showToast("已为「" + match.stopName + "」完成巡礼打卡");
+        } else {
+            showToast("打卡同步失败，请稍后在行程页面重试");
         }
     }
 
@@ -8254,6 +8484,8 @@ public class MainActivity extends AppCompatActivity {
                 selectedImageUri = effectiveUri;
                 resetForNewImageSelection();
                 renderSelectedImage(effectiveUri);
+                lastExternalPhotoSourceUri = sourceUri;
+                inspectPhotoExifAsync(effectiveUri, sourceUri);
                 showShareConfirmBanner("已载入最近截屏");
             });
         });

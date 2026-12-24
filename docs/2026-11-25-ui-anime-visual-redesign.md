@@ -572,3 +572,19 @@
    - `SettingsActivity` / `activity_settings.xml` 在「手机系统联动」新增 `rowAddHomeWidget`（「4×2 晴空桌面小组件 · 添加到桌面」），切换主题时同步刷新桌面卡片。
    - 在 `MainActivity`（保存识图快照、保存打卡记录、切换主题）、`PilgrimDiaryActivity`（加载/删除日记并同步 `saveDiarySummarySnapshot`）与 `TravelPlanActivity`（更新出发打卡进度）接入事件驱动刷新。
 3. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `35 suites / 222 tests / 0 failures`；`PJZ110` 全量 12 套仪器化测试（含 `MobileIntegrationS2Test` 3/3）`OK (34 tests)` + 真机桌面手测通过。
+
+---
+
+## 十五、2026-12-24 手机系统级深度联动 · Stage 3（Batch S3）
+
+本轮完成并经真机（`PJZ110` / Android 15）实测验收 **Batch S3（行中实时伴随 & 原生生态联动）**，至此 **Stage 1（手机系统级深度联动 S1–S3）** 全量收官：
+
+1. **S3-A｜出发模式锁屏/通知栏伴随卡片**
+   - 新增 `DepartureNotificationHelper.java`（配套 `DepartureNotificationHelperTest` 8/8）与 `DepartureNotificationReceiver.java`（`exported="false"`）：低打扰静音渠道 `pilgrim_departure_companion`（锁屏可见），展示路线名、`进度 X/Y`、进度条与`下一站`，支持通知栏直操 **「去导航」**、**「已打卡→下一站」**（自动写回 `TravelDepartureHelper` 并同步更新通知、快捷方式与桌面小组件）及 **「结束伴随」**；全站完成后自动切换为非常驻完成通知。
+   - `TravelPlanActivity` 工具栏新增「行中通知」按钮，按需申请 `POST_NOTIFICATIONS`（启动零弹窗），并在 `onResume()` 自动同步通知栏打卡后的最新状态。
+2. **S3-B｜一键写入手机系统日历（零日历权限）**
+   - 新增 `TravelCalendarExportHelper.java`（配套 `TravelCalendarExportHelperTest` 6/6）：构造标准 `Intent.ACTION_INSERT`（`CalendarContract.Events.CONTENT_URI`），预填行程标题、起止日期、首站地点与有序站点清单，免权限直达系统原生新建日程页（天然接入 ColorOS 日程提醒与流体云）。
+3. **S3-C｜相册原图 EXIF 拍摄坐标 & 时间自动联动（兼容 Android 15 Scoped Storage）**
+   - 新增 `PhotoExifMetadataHelper.java`（配套 `PhotoExifMetadataHelperTest` 7/7）：声明 `ACCESS_MEDIA_LOCATION` 并使用 `MediaStore.setRequireOriginal` + Photo Picker / DocumentsUI / OEM 相册（文件名+大小）回溯解析未脱敏 GPS EXIF 与拍摄时间；`ShareIntentHelper.copySharedImageToPrivateCache` 同步保留原图流 EXIF 字节。
+   - `MainActivity` / `activity_main.xml` 新增默认隐藏的 `cardPhotoExifBanner`：选中或分享含 GPS 坐标的实拍原图时自动弹出「照片自带拍摄坐标 · 看地图」（无 GPS 的动漫截图保持隐藏零打扰）；若距离活跃路线未打卡点 `<300m`，直接提示距离并支持 **「一键打卡」**。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `38 suites / 243 tests / 0 failures`；`PJZ110` 真机全量 13 套仪器化测试（含 `MobileIntegrationS3Test` 3/3）`OK (37 tests)` + Android 15 原图 EXIF 修复后回归 `OK (11 tests)` + 真机手测通过。

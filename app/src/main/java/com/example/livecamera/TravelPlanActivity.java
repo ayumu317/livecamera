@@ -1,7 +1,9 @@
 package com.example.livecamera;
 
+import android.Manifest;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -11,6 +13,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputFilter;
@@ -32,6 +35,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -111,6 +116,8 @@ public class TravelPlanActivity extends AppCompatActivity {
     private MaterialButton btnSortByNearest;
     private MaterialButton btnResetStopOrder;
     private MaterialButton btnPinPlanShortcut;
+    private MaterialButton btnToggleCompanionNotification;
+    private MaterialButton btnExportSystemCalendar;
     private LinearLayout layoutTravelTimeline;
     private LinearLayout layoutTravelTimelineEmpty;
     private ImageView ivTimelineEmptyPin;
@@ -141,6 +148,15 @@ public class TravelPlanActivity extends AppCompatActivity {
     private boolean hasCurrentPlaceLatitude;
     private boolean hasCurrentPlaceLongitude;
 
+    private final ActivityResultLauncher<String> notificationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (Boolean.TRUE.equals(granted)) {
+                    activateCompanionNotificationForCurrentPlan();
+                } else {
+                    showToast("未开启通知权限，无法在通知栏显示行中伴随进度");
+                }
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -164,8 +180,10 @@ public class TravelPlanActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         String activeThemeKey = AppThemeStyler.getSavedThemeKey(this);
+        boolean themeChanged = false;
         if (!activeThemeKey.equals(lastThemeKey)) {
             lastThemeKey = activeThemeKey;
+            themeChanged = true;
             applyThemeStyling();
             updatePlanSelectionHighlight();
             if (currentOverview != null) {
@@ -178,6 +196,8 @@ public class TravelPlanActivity extends AppCompatActivity {
             lastLoggedInState = currentLoggedIn;
             lastUserId = currentUserId;
             loadTravelPlans();
+        } else if (!themeChanged && currentOverview != null) {
+            renderStopTimeline(currentDisplayedStops, AppThemeStyler.resolvePalette(this));
         }
     }
 
@@ -276,6 +296,8 @@ public class TravelPlanActivity extends AppCompatActivity {
         btnSortByNearest = findViewById(R.id.btnSortByNearest);
         btnResetStopOrder = findViewById(R.id.btnResetStopOrder);
         btnPinPlanShortcut = findViewById(R.id.btnPinPlanShortcut);
+        btnToggleCompanionNotification = findViewById(R.id.btnToggleCompanionNotification);
+        btnExportSystemCalendar = findViewById(R.id.btnExportSystemCalendar);
         layoutTravelTimeline = findViewById(R.id.layoutTravelTimeline);
         layoutTravelTimelineEmpty = findViewById(R.id.layoutTravelTimelineEmpty);
         ivTimelineEmptyPin = findViewById(R.id.ivTimelineEmptyPin);
@@ -300,6 +322,20 @@ public class TravelPlanActivity extends AppCompatActivity {
             btnPinPlanShortcut.setOnClickListener(view -> {
                 UiMotionHelper.confirm(view);
                 pinCurrentPlanToHomeScreen();
+            });
+        }
+        if (btnToggleCompanionNotification != null) {
+            UiMotionHelper.attachSpringPress(btnToggleCompanionNotification);
+            btnToggleCompanionNotification.setOnClickListener(view -> {
+                UiMotionHelper.confirm(view);
+                handleCompanionNotificationToggle();
+            });
+        }
+        if (btnExportSystemCalendar != null) {
+            UiMotionHelper.attachSpringPress(btnExportSystemCalendar);
+            btnExportSystemCalendar.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                exportCurrentPlanToSystemCalendar();
             });
         }
 
@@ -438,6 +474,15 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (btnResetStopOrder != null) {
             styleOutlinePillButton(btnResetStopOrder, palette);
+        }
+        if (btnPinPlanShortcut != null) {
+            styleOutlinePillButton(btnPinPlanShortcut, palette);
+        }
+        if (btnToggleCompanionNotification != null) {
+            updateCompanionNotificationButton(palette);
+        }
+        if (btnExportSystemCalendar != null) {
+            styleOutlinePillButton(btnExportSystemCalendar, palette);
         }
 
         tvDetailSummaryLabel.setTextColor(palette.primary);
@@ -817,6 +862,14 @@ public class TravelPlanActivity extends AppCompatActivity {
             if (layoutDepartureProgressBlock != null) {
                 layoutDepartureProgressBlock.setVisibility(View.GONE);
             }
+            if (selectedPlanId > 0 && currentOverview != null && currentOverview.getPlan() != null) {
+                DepartureNotificationHelper.savePlanStopsSnapshot(
+                        this,
+                        selectedPlanId,
+                        valueOrDefault(currentOverview.getPlan().getPlanName(), "巡礼行程"),
+                        new ArrayList<>()
+                );
+            }
             layoutTravelTimeline.setVisibility(View.GONE);
             layoutTravelTimelineEmpty.setVisibility(View.VISIBLE);
             styleInsetContainer(layoutTravelTimelineEmpty, palette);
@@ -1064,10 +1117,15 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         boolean canSortByNearest = TravelDepartureHelper.countStopsWithCoordinates(stops) >= 2;
         boolean hasCustomOrder = departureHelper.hasCustomOrder(selectedPlanId);
-        boolean canPinShortcut = selectedPlanId > 0
+        boolean hasSelectedPlan = selectedPlanId > 0
                 && currentOverview != null
-                && currentOverview.getPlan() != null
+                && currentOverview.getPlan() != null;
+        boolean canPinShortcut = hasSelectedPlan
                 && PilgrimShortcutHelper.isPinShortcutSupported(this);
+        boolean canToggleCompanion = hasSelectedPlan && !stops.isEmpty();
+        boolean canExportCalendar = hasSelectedPlan;
+
+        syncCurrentPlanShortcut(stops, summary);
 
         if (btnSortByNearest != null) {
             btnSortByNearest.setVisibility(canSortByNearest ? View.VISIBLE : View.GONE);
@@ -1087,12 +1145,25 @@ public class TravelPlanActivity extends AppCompatActivity {
                 styleOutlinePillButton(btnPinPlanShortcut, palette);
             }
         }
+        if (btnToggleCompanionNotification != null) {
+            btnToggleCompanionNotification.setVisibility(canToggleCompanion ? View.VISIBLE : View.GONE);
+            if (canToggleCompanion) {
+                updateCompanionNotificationButton(palette);
+            }
+        }
+        if (btnExportSystemCalendar != null) {
+            btnExportSystemCalendar.setVisibility(canExportCalendar ? View.VISIBLE : View.GONE);
+            if (canExportCalendar) {
+                styleOutlinePillButton(btnExportSystemCalendar, palette);
+            }
+        }
         if (layoutDepartureRouteTools != null) {
             layoutDepartureRouteTools.setVisibility(
-                    (canSortByNearest || hasCustomOrder || canPinShortcut) ? View.VISIBLE : View.GONE
+                    (canSortByNearest || hasCustomOrder || canPinShortcut || canToggleCompanion || canExportCalendar)
+                            ? View.VISIBLE
+                            : View.GONE
             );
         }
-        syncCurrentPlanShortcut(stops, summary);
         return summary;
     }
 
@@ -1111,6 +1182,12 @@ public class TravelPlanActivity extends AppCompatActivity {
                 break;
             }
         }
+        List<DepartureNotificationHelper.StopEntry> stopEntries =
+                DepartureNotificationHelper.fromAttractions(stops);
+        DepartureNotificationHelper.savePlanStopsSnapshot(this, selectedPlanId, planName, stopEntries);
+        if (DepartureNotificationHelper.isCompanionActiveForPlan(this, selectedPlanId)) {
+            DepartureNotificationHelper.showOrUpdateNotification(this, selectedPlanId, planName, stopEntries);
+        }
         PilgrimShortcutHelper.syncActiveTravelPlanShortcut(
                 this,
                 selectedPlanId,
@@ -1120,6 +1197,94 @@ public class TravelPlanActivity extends AppCompatActivity {
                 summary.totalCount
         );
         PilgrimAppWidgetProvider.requestRefresh(this);
+    }
+
+    private void updateCompanionNotificationButton(@NonNull AppThemeStyler.Palette palette) {
+        if (btnToggleCompanionNotification == null) {
+            return;
+        }
+        boolean active = selectedPlanId > 0
+                && DepartureNotificationHelper.isCompanionActiveForPlan(this, selectedPlanId);
+        btnToggleCompanionNotification.setText(active ? "关闭行中通知" : "行中通知");
+        if (active) {
+            styleCreatePlanPillButton(btnToggleCompanionNotification, palette);
+        } else {
+            styleOutlinePillButton(btnToggleCompanionNotification, palette);
+        }
+    }
+
+    private void handleCompanionNotificationToggle() {
+        if (selectedPlanId <= 0 || currentOverview == null || currentOverview.getPlan() == null) {
+            showToast("请先选择一条待出行路线");
+            return;
+        }
+        if (DepartureNotificationHelper.isCompanionActiveForPlan(this, selectedPlanId)) {
+            DepartureNotificationHelper.stopCompanion(this);
+            updateCompanionNotificationButton(AppThemeStyler.resolvePalette(this));
+            showToast("已关闭行中伴随通知");
+            return;
+        }
+        if (!DepartureNotificationHelper.hasNotificationPermission(this)
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+            return;
+        }
+        activateCompanionNotificationForCurrentPlan();
+    }
+
+    private void activateCompanionNotificationForCurrentPlan() {
+        if (selectedPlanId <= 0 || currentOverview == null || currentOverview.getPlan() == null) {
+            return;
+        }
+        String planName = valueOrDefault(currentOverview.getPlan().getPlanName(), "巡礼行程");
+        List<DepartureNotificationHelper.StopEntry> stopEntries =
+                DepartureNotificationHelper.fromAttractions(currentDisplayedStops);
+        boolean posted = DepartureNotificationHelper.showOrUpdateNotification(
+                this,
+                selectedPlanId,
+                planName,
+                stopEntries
+        );
+        updateCompanionNotificationButton(AppThemeStyler.resolvePalette(this));
+        if (!posted) {
+            showToast("未开启通知权限，无法在通知栏显示行中伴随进度");
+        } else if (DepartureNotificationHelper.isCompanionActiveForPlan(this, selectedPlanId)) {
+            showToast("已开启行中伴随通知，可在通知栏快捷打卡");
+        } else {
+            showToast("本路线已全部打卡完成");
+        }
+    }
+
+    private void exportCurrentPlanToSystemCalendar() {
+        if (selectedPlanId <= 0 || currentOverview == null || currentOverview.getPlan() == null) {
+            showToast("请先选择一条待出行路线");
+            return;
+        }
+        TourTravelPlanResult plan = currentOverview.getPlan();
+        List<DepartureNotificationHelper.StopEntry> stopEntries =
+                DepartureNotificationHelper.fromAttractions(currentDisplayedStops);
+        String summaryText = !isBlank(plan.getDestinationSummary())
+                ? plan.getDestinationSummary()
+                : plan.getDescription();
+        Intent calendarIntent = TravelCalendarExportHelper.buildInsertEventIntent(
+                plan.getPlanName(),
+                resolveCalendarExportDestination(plan),
+                plan.getStartDate(),
+                plan.getEndDate(),
+                summaryText,
+                stopEntries
+        );
+        try {
+            startActivity(calendarIntent);
+        } catch (ActivityNotFoundException e) {
+            showToast("未检测到系统日历应用");
+        }
+    }
+
+    @NonNull
+    private String resolveCalendarExportDestination(@NonNull TourTravelPlanResult plan) {
+        String formatted = formatDetailDestination(plan);
+        return "目的地待定".equals(formatted) ? "" : formatted;
     }
 
     private void pinCurrentPlanToHomeScreen() {

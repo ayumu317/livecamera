@@ -302,7 +302,7 @@ public final class ShareIntentHelper {
             File captureDir = MainMediaBitmapHelper.getPrivateCaptureDirectory(context);
             targetFile = File.createTempFile("shared_", ".jpg", captureDir);
             long totalCopied = 0L;
-            try (InputStream inputStream = resolver.openInputStream(sourceUri);
+            try (InputStream inputStream = PhotoExifMetadataHelper.openBestEffortOriginalInputStream(context, sourceUri);
                  FileOutputStream outputStream = new FileOutputStream(targetFile)) {
                 if (inputStream == null) {
                     MainMediaBitmapHelper.deleteFileQuietly(targetFile);
