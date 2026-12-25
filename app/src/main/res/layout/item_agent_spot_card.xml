@@ -185,6 +185,32 @@
                     app:strokeWidth="1dp"
                     tools:ignore="HardcodedText" />
             </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAgentSpotGhostCamera"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:layout_marginTop="6dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="32dp"
+                android:paddingHorizontal="8dp"
+                android:text="叠影拍同款"
+                android:textAllCaps="false"
+                android:textColor="@color/brand_primary"
+                android:textSize="11.5sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/chip_brand_background"
+                app:cornerRadius="12dp"
+                app:elevation="0dp"
+                app:icon="@drawable/ic_camera_shutter"
+                app:iconGravity="textStart"
+                app:iconPadding="4dp"
+                app:iconSize="13dp"
+                app:iconTint="@color/brand_primary"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp"
+                tools:ignore="HardcodedText" />
         </LinearLayout>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

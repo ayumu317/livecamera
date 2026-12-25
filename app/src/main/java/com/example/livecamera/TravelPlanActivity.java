@@ -986,6 +986,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             View viewStopActionDivider = nodeView.findViewById(R.id.viewStopActionDivider);
             TextView btnStopActionNavigate = nodeView.findViewById(R.id.btnStopActionNavigate);
             TextView btnStopActionRecognize = nodeView.findViewById(R.id.btnStopActionRecognize);
+            TextView btnStopActionGhostCamera = nodeView.findViewById(R.id.btnStopActionGhostCamera);
             TextView btnStopActionAskAgent = nodeView.findViewById(R.id.btnStopActionAskAgent);
 
             topLine.setBackgroundColor(railColor);
@@ -1125,6 +1126,14 @@ public class TravelPlanActivity extends AppCompatActivity {
                 btnStopActionRecognize.setOnClickListener(view -> {
                     UiMotionHelper.tick(view);
                     openOnSiteRecognition();
+                });
+            }
+            if (btnStopActionGhostCamera != null) {
+                styleStopQuickActionPill(btnStopActionGhostCamera, false, palette);
+                UiMotionHelper.attachSpringPress(btnStopActionGhostCamera);
+                btnStopActionGhostCamera.setOnClickListener(view -> {
+                    UiMotionHelper.tick(view);
+                    openGhostCameraForStop(attraction);
                 });
             }
             if (btnStopActionAskAgent != null) {
@@ -1592,6 +1601,29 @@ public class TravelPlanActivity extends AppCompatActivity {
         Intent intent = new Intent(this, MainActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(intent);
+    }
+
+    private void openGhostCameraForStop(@NonNull TourTravelAttractionResult stop) {
+        String stopTitle = valueOrDefault(stop.getAttractionName(), "巡礼机位拍摄");
+        String address = trimOrEmpty(stop.getAddress());
+        String planName = (currentOverview != null && currentOverview.getPlan() != null)
+                ? trimOrEmpty(currentOverview.getPlan().getPlanName())
+                : "";
+        String subtitle;
+        if (!address.isEmpty() && !planName.isEmpty()) {
+            subtitle = address + " · " + planName;
+        } else if (!address.isEmpty()) {
+            subtitle = address;
+        } else {
+            subtitle = planName;
+        }
+        Intent cameraIntent = new Intent(this, GhostOverlayCameraActivity.class);
+        cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_TITLE, stopTitle);
+        if (!subtitle.isEmpty()) {
+            cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, subtitle);
+        }
+        cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_OPEN_IN_HOME_ON_CAPTURE, true);
+        startActivity(cameraIntent);
     }
 
     private void applyStopCheckedVisuals(

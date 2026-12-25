@@ -605,3 +605,20 @@
    - 新增 `MediaStoreSaveHelper.java`（配套 `MediaStoreSaveHelperTest` 4/4）：免存储权限直写 Android 系统相册 `Pictures/巡礼相机` 专集，并统一赋能 `PilgrimPostcardGenerator` 与 `SceneCompareExportHelper`。
    - 新增 `PilgrimLongImageGenerator.java`（配套 `PilgrimLongImageGeneratorTest` 5/5）与 `PilgrimLongImageSheet.java` / `dialog_pilgrim_long_image_sheet.xml`：支持从手帐与待出行路线一键渲染含真实地图底图、KPI、拍立得时间轴/编号站点清单的 `1080px` 竖版长图，支持滚动预览、直存系统相册与 `FileProvider` 分享。
 4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `42 suites / 263 tests / 0 failures`；`PJZ110` 真机全量 14 套仪器化测试（含 `Stage2FootprintVisualizationTest` 3/3 真机弹出长图预览抽屉测试与 `DiaryPresentationTest`）`OK (40 tests)` + 真机手测通过。
+
+---
+
+## 十七、2026-12-25 Stage 3：识图工作流 2.0 & 全场景传感器叠影相机
+
+本轮完成并经真机（`PJZ110` / Android 15）实测验收 **Stage 3**，打通识图前裁剪、多图连识及手机传感器辅助拍同款全链路：
+
+1. **3A｜识图前「自动去黑边 + 四边自由裁剪」**
+   - 新增 `DeletterboxCropHelper.java`（配套 `DeletterboxCropHelperTest` 9/9）：纯算法检测上下/左右视频黑边（带暗图防误裁保护，有效区恒 `>=35%`）并支持 EXIF 方向保留的高清私有裁剪输出。
+   - 新增 `CropFrameOverlayView.java` 与 `ImageCropBottomSheet.java` / `dialog_image_crop_sheet.xml`：支持「一键去黑边」「还原全图」与四边/四角自由拖拽；首页取景框右上角在载入图片后自动浮现 `btnCropPreviewImage`（「裁剪去黑边」）。
+2. **3B｜多图排队连识 + 系统多图分享（`ACTION_SEND_MULTIPLE`）**
+   - 新增 `BatchIdentifyQueueHelper.java`（配套 `BatchIdentifyQueueHelperTest` 3/3）：支持最多 6 张队列状态流转与每张识别结果缓存。
+   - `AndroidManifest.xml` 与 `ShareIntentHelper.java` 新增 `ACTION_SEND_MULTIPLE`（`image/*`）解析（`Kind.SHARED_IMAGE_BATCH`）；`MainActivity` / `activity_main.xml` 接入相册多选（`GetMultipleContents`）、横向队列条 `cardBatchQueueStrip` 与稳态串行自动推进（450ms 间隔），保留全部反射契约。
+3. **3C｜幽灵叠影相机 2.0（传感器水平仪 / 罗盘 / 音量键快门）& 高频 1 键入口**
+   - 新增 `GhostCameraSensorHelper.java`（配套 `GhostCameraSensorHelperTest` 6/6）与 `GhostHorizonLevelView.java`：仅在前台注册 `SensorManager`，提供 `±1.5°` 端平变绿与微刻度触觉反馈的电子水平仪、8 方位中文实时罗盘及音量 + / - 物理快门键，支持无原画实景水平仪拍摄与 `EXTRA_OPEN_IN_HOME_ON_CAPTURE` 拍完归档《巡礼相机》并带图回首页。
+   - 入口全场景打通：首页「开始识别」下方双胶囊 `layoutHomeQuickTools`（`水平仪拍摄` | `多图连识`）、结果页原片参考卡左下角 `btnResultGhostCamera`（`◎ 叠影拍同款`）、左侧抽屉 `nav_ghost_camera`（`水平仪 / 叠影相机`）、巡礼助手点位轮播卡（`AgentSpotCarouselBinder`）与待出行路线站点卡（`TravelPlanActivity`）。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `45 suites / 281 tests / 0 failures`；`PJZ110` 真机全量 15 套仪器化测试（含 `Stage3WorkflowAndCameraTest` 3/3）`OK (43 tests)` + 首页 3 入口优化回归 `OK (9 tests)` + 真机手测通过。

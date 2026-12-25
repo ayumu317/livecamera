@@ -17,7 +17,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Parses incoming Android system share intents (ACTION_SEND image/text) and
@@ -46,6 +51,7 @@ public final class ShareIntentHelper {
         public enum Kind {
             NONE,
             SHARED_IMAGE,
+            SHARED_IMAGE_BATCH,
             SHARED_TEXT,
             QUICK_LAUNCH
         }
@@ -55,6 +61,8 @@ public final class ShareIntentHelper {
         @Nullable
         public final Uri sharedImageUri;
         @NonNull
+        public final List<Uri> sharedImageUris;
+        @NonNull
         public final String sharedTextPrompt;
         @NonNull
         public final String quickLaunchTarget;
@@ -63,12 +71,18 @@ public final class ShareIntentHelper {
         private ParsedIncomingIntent(
                 @NonNull Kind kind,
                 @Nullable Uri sharedImageUri,
+                @Nullable List<Uri> sharedImageUris,
                 @NonNull String sharedTextPrompt,
                 @NonNull String quickLaunchTarget,
                 int travelPlanId
         ) {
             this.kind = kind;
             this.sharedImageUri = sharedImageUri;
+            if (sharedImageUris == null || sharedImageUris.isEmpty()) {
+                this.sharedImageUris = Collections.emptyList();
+            } else {
+                this.sharedImageUris = Collections.unmodifiableList(new ArrayList<>(sharedImageUris));
+            }
             this.sharedTextPrompt = sharedTextPrompt;
             this.quickLaunchTarget = quickLaunchTarget;
             this.travelPlanId = travelPlanId;
@@ -76,22 +90,34 @@ public final class ShareIntentHelper {
 
         @NonNull
         public static ParsedIncomingIntent none() {
-            return new ParsedIncomingIntent(Kind.NONE, null, "", "", 0);
+            return new ParsedIncomingIntent(Kind.NONE, null, Collections.emptyList(), "", "", 0);
         }
 
         @NonNull
         public static ParsedIncomingIntent sharedImage(@NonNull Uri uri) {
-            return new ParsedIncomingIntent(Kind.SHARED_IMAGE, uri, "", "", 0);
+            return new ParsedIncomingIntent(Kind.SHARED_IMAGE, uri, Collections.singletonList(uri), "", "", 0);
+        }
+
+        @NonNull
+        public static ParsedIncomingIntent sharedImageBatch(@NonNull List<Uri> uris) {
+            List<Uri> clean = new ArrayList<>();
+            for (Uri uri : uris) {
+                if (uri != null) {
+                    clean.add(uri);
+                }
+            }
+            Uri first = clean.isEmpty() ? null : clean.get(0);
+            return new ParsedIncomingIntent(Kind.SHARED_IMAGE_BATCH, first, clean, "", "", 0);
         }
 
         @NonNull
         public static ParsedIncomingIntent sharedText(@NonNull String prompt) {
-            return new ParsedIncomingIntent(Kind.SHARED_TEXT, null, prompt, "", 0);
+            return new ParsedIncomingIntent(Kind.SHARED_TEXT, null, Collections.emptyList(), prompt, "", 0);
         }
 
         @NonNull
         public static ParsedIncomingIntent quickLaunch(@NonNull String target, int travelPlanId) {
-            return new ParsedIncomingIntent(Kind.QUICK_LAUNCH, null, "", target, Math.max(0, travelPlanId));
+            return new ParsedIncomingIntent(Kind.QUICK_LAUNCH, null, Collections.emptyList(), "", target, Math.max(0, travelPlanId));
         }
     }
 
@@ -224,6 +250,19 @@ public final class ShareIntentHelper {
             }
         }
 
+        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            String mimeType = intent.getType();
+            if (mimeType == null || isShareImageMime(mimeType)) {
+                List<Uri> sharedUris = extractSharedImageUris(intent, BatchIdentifyQueueHelper.MAX_BATCH_SIZE);
+                if (sharedUris.size() == 1) {
+                    return ParsedIncomingIntent.sharedImage(sharedUris.get(0));
+                }
+                if (sharedUris.size() >= 2) {
+                    return ParsedIncomingIntent.sharedImageBatch(sharedUris);
+                }
+            }
+        }
+
         if (Intent.ACTION_SEND.equals(action)) {
             String mimeType = intent.getType();
             Uri sharedImage = extractSharedImageUri(intent);
@@ -279,6 +318,52 @@ public final class ShareIntentHelper {
             }
         }
         return null;
+    }
+
+    @NonNull
+    public static List<Uri> extractSharedImageUris(@Nullable Intent intent, int maxCount) {
+        List<Uri> result = new ArrayList<>();
+        if (intent == null || maxCount <= 0) {
+            return result;
+        }
+        Set<String> seen = new HashSet<>();
+        ArrayList<Uri> streamUris;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            streamUris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+        } else {
+            @SuppressWarnings("deprecation")
+            ArrayList<Uri> legacyUris = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            streamUris = legacyUris;
+        }
+        if (streamUris != null) {
+            for (Uri uri : streamUris) {
+                if (result.size() >= maxCount) {
+                    break;
+                }
+                if (uri != null) {
+                    String key = uri.toString();
+                    if (key != null && !key.trim().isEmpty() && seen.add(key.trim())) {
+                        result.add(uri);
+                    }
+                }
+            }
+        }
+        if (result.size() < maxCount) {
+            ClipData clipData = intent.getClipData();
+            if (clipData != null && clipData.getItemCount() > 0) {
+                for (int i = 0; i < clipData.getItemCount() && result.size() < maxCount; i++) {
+                    ClipData.Item item = clipData.getItemAt(i);
+                    Uri uri = item != null ? item.getUri() : null;
+                    if (uri != null) {
+                        String key = uri.toString();
+                        if (key != null && !key.trim().isEmpty() && seen.add(key.trim())) {
+                            result.add(uri);
+                        }
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     /**

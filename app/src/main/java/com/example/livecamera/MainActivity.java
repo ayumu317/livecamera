@@ -169,6 +169,26 @@ public class MainActivity extends AppCompatActivity {
     private PhotoExifMetadataHelper.ExifPhotoInfo currentPhotoExifInfo;
     @Nullable
     private PhotoExifMetadataHelper.NearbyStopMatch currentPhotoExifNearbyMatch;
+    private MaterialButton btnCropPreviewImage;
+    private View layoutHomeQuickTools;
+    private MaterialButton btnHomeGhostCamera;
+    private MaterialButton btnBatchIdentifyPick;
+    private View btnResultGhostCamera;
+    private MaterialCardView cardBatchQueueStrip;
+    private TextView tvBatchQueueStatus;
+    private MaterialButton btnBatchStartAll;
+    private TextView btnBatchClear;
+    private LinearLayout layoutBatchQueueThumbs;
+    private final BatchIdentifyQueueHelper batchQueue = new BatchIdentifyQueueHelper();
+    private final Map<String, ParsedResult> batchResultCache = new LinkedHashMap<>();
+    private final Map<String, BatchCachedDisplay> batchDisplayCache = new LinkedHashMap<>();
+    private boolean batchAutoRunning;
+    @Nullable
+    private String activeBatchIdentifyItemId;
+    private boolean lastRecognitionEndedWithError;
+    @Nullable
+    private String lastRecognitionErrorMessage;
+    private final Runnable batchAdvanceRunnable = this::advanceBatchQueueToNextPending;
     private LinearLayout layoutActionButtons;
     private MaterialButton btnOpenCamera;
     private MaterialButton btnOpenGallery;
@@ -266,6 +286,7 @@ public class MainActivity extends AppCompatActivity {
     private int currentWorkInfoPriority = WORK_INFO_PRIORITY_EMPTY;
 
     private ActivityResultLauncher<String> galleryLauncher;
+    private ActivityResultLauncher<String> multiGalleryLauncher;
     private ActivityResultLauncher<Uri> cameraLauncher;
     private ActivityResultLauncher<String> cameraPermissionLauncher;
     private ActivityResultLauncher<String> mediaLocationPermissionLauncher;
@@ -514,6 +535,43 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private static final class BatchCachedDisplay {
+        @NonNull final ResultMode resultMode;
+        @NonNull final String chipState;
+        @NonNull final String chipConfidence;
+        @NonNull final String title;
+        @NonNull final String location;
+        @NonNull final String summary;
+        @NonNull final String domesticAddress;
+        @NonNull final String domesticIntro;
+        @Nullable final String referenceUrl;
+        @Nullable final ParsedResult parsedResult;
+
+        BatchCachedDisplay(
+                @NonNull ResultMode resultMode,
+                @NonNull String chipState,
+                @NonNull String chipConfidence,
+                @NonNull String title,
+                @NonNull String location,
+                @NonNull String summary,
+                @NonNull String domesticAddress,
+                @NonNull String domesticIntro,
+                @Nullable String referenceUrl,
+                @Nullable ParsedResult parsedResult
+        ) {
+            this.resultMode = resultMode;
+            this.chipState = chipState;
+            this.chipConfidence = chipConfidence;
+            this.title = title;
+            this.location = location;
+            this.summary = summary;
+            this.domesticAddress = domesticAddress;
+            this.domesticIntro = domesticIntro;
+            this.referenceUrl = referenceUrl;
+            this.parsedResult = parsedResult;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -650,7 +708,9 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         recognitionLoading = false;
+        batchAutoRunning = false;
         recognitionUiHandler.removeCallbacks(recognitionWaitTick);
+        recognitionUiHandler.removeCallbacks(batchAdvanceRunnable);
         stopScanlineIndicator();
         stopIdleViewfinderAnimations();
         stopReferenceCompareHintPulse();
@@ -785,6 +845,68 @@ public class MainActivity extends AppCompatActivity {
                 hidePhotoExifBanner();
             });
         }
+        btnCropPreviewImage = findOptionalViewByName("btnCropPreviewImage");
+        if (btnCropPreviewImage != null) {
+            UiMotionHelper.attachSpringPress(btnCropPreviewImage);
+            btnCropPreviewImage.setOnClickListener(view -> {
+                if (selectedImageUri == null || recognitionLoading) {
+                    return;
+                }
+                UiMotionHelper.tick(view);
+                openImageCropSheet();
+            });
+        }
+        layoutHomeQuickTools = findOptionalViewByName("layoutHomeQuickTools");
+        btnHomeGhostCamera = findOptionalViewByName("btnHomeGhostCamera");
+        if (btnHomeGhostCamera != null) {
+            UiMotionHelper.attachSpringPress(btnHomeGhostCamera);
+            btnHomeGhostCamera.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openGhostCameraFromHome(false);
+            });
+        }
+        btnResultGhostCamera = findOptionalViewByName("btnResultGhostCamera");
+        if (btnResultGhostCamera != null) {
+            UiMotionHelper.attachSpringPress(btnResultGhostCamera);
+            btnResultGhostCamera.setOnClickListener(view -> {
+                UiMotionHelper.confirm(view);
+                openGhostCameraFromHome(true);
+            });
+        }
+        btnBatchIdentifyPick = findOptionalViewByName("btnBatchIdentifyPick");
+        if (btnBatchIdentifyPick != null) {
+            UiMotionHelper.attachSpringPress(btnBatchIdentifyPick);
+            btnBatchIdentifyPick.setOnClickListener(view -> {
+                if (recognitionLoading) {
+                    return;
+                }
+                UiMotionHelper.tick(view);
+                launchMultiGalleryPicker();
+            });
+        }
+        cardBatchQueueStrip = findOptionalViewByName("cardBatchQueueStrip");
+        tvBatchQueueStatus = findOptionalViewByName("tvBatchQueueStatus");
+        btnBatchStartAll = findOptionalViewByName("btnBatchStartAll");
+        btnBatchClear = findOptionalViewByName("btnBatchClear");
+        layoutBatchQueueThumbs = findOptionalViewByName("layoutBatchQueueThumbs");
+        if (btnBatchStartAll != null) {
+            UiMotionHelper.attachSpringPress(btnBatchStartAll);
+            btnBatchStartAll.setOnClickListener(view -> {
+                UiMotionHelper.confirm(view);
+                if (batchAutoRunning) {
+                    stopBatchAutoRun(true);
+                } else {
+                    startBatchAutoRun();
+                }
+            });
+        }
+        if (btnBatchClear != null) {
+            btnBatchClear.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                clearBatchQueue(false);
+                showToast("已清空多图连识队列");
+            });
+        }
         layoutActionButtons = findViewById(R.id.layoutActionButtons);
         btnOpenCamera = findViewById(R.id.btn_camera);
         btnOpenGallery = findViewById(R.id.btn_gallery);
@@ -907,6 +1029,8 @@ public class MainActivity extends AppCompatActivity {
             tvDesc.setText(DEFAULT_DESC_HINT);
         }
         refreshRecentRecognitionStrip();
+        updateCropPreviewButtonVisibility();
+        updateBatchEntryButtonVisibility();
     }
 
     private void restoreState(Bundle savedInstanceState) {
@@ -931,6 +1055,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void initListeners() {
         btnOpenGallery.setOnClickListener(view -> galleryLauncher.launch("image/*"));
+        btnOpenGallery.setOnLongClickListener(view -> {
+            UiMotionHelper.tick(view);
+            launchMultiGalleryPicker();
+            return true;
+        });
         btnOpenCamera.setOnClickListener(view -> openCamera());
         btnStartMatch.setOnClickListener(view -> startIdentifyFlow());
         if (btnDrawerMenu != null) {
@@ -951,6 +1080,8 @@ public class MainActivity extends AppCompatActivity {
                     AgentAssistantActivity.launchMyPa(this);
                 } else if (itemId == R.id.nav_diary) {
                     openPilgrimDiary();
+                } else if (itemId == R.id.nav_ghost_camera) {
+                    openGhostCameraFromHome(false);
                 } else if (itemId == R.id.nav_pick_image) {
                     galleryLauncher.launch("image/*");
                 } else if (itemId == R.id.nav_settings) {
@@ -1072,6 +1203,11 @@ public class MainActivity extends AppCompatActivity {
         galleryLauncher = registerForActivityResult(
                 new ActivityResultContracts.GetContent(),
                 this::handleGalleryResult
+        );
+
+        multiGalleryLauncher = registerForActivityResult(
+                new ActivityResultContracts.GetMultipleContents(),
+                this::handleMultiGalleryResult
         );
 
         cameraLauncher = registerForActivityResult(
@@ -2358,6 +2494,7 @@ public class MainActivity extends AppCompatActivity {
             updateLoadingState(false);
             return;
         }
+        clearBatchQueue(false);
         pendingCameraImageUri = null;
         pendingCameraFile = null;
         selectedImageUri = uri;
@@ -2370,6 +2507,7 @@ public class MainActivity extends AppCompatActivity {
     private void handleCameraResult(Boolean success) {
         Uri cameraUri = pendingCameraImageUri;
         if (Boolean.TRUE.equals(success) && cameraUri != null) {
+            clearBatchQueue(false);
             selectedImageUri = cameraUri;
             MainMediaBitmapHelper.logUriInfo("Camera image captured", cameraUri);
             pendingCameraImageUri = null;
@@ -2453,6 +2591,8 @@ public class MainActivity extends AppCompatActivity {
             tvDesc.setText(DEFAULT_DESC_HINT);
         }
         refreshRecentRecognitionStrip();
+        updateCropPreviewButtonVisibility();
+        updateBatchEntryButtonVisibility();
     }
 
     private void renderSelectedImage(Uri imageUri) {
@@ -2537,8 +2677,22 @@ public class MainActivity extends AppCompatActivity {
         hideShareConfirmBanner();
         hideRecentScreenshotBanner();
         clearManualCorrectionContext();
+        lastRecognitionEndedWithError = false;
+        lastRecognitionErrorMessage = null;
         showProcessingPlaceholder();
         updateLoadingState(true);
+        if (!batchQueue.isEmpty()) {
+            BatchIdentifyQueueHelper.QueueItem activeItem = batchQueue.getActiveItem();
+            if (activeItem != null && activeItem.imageUri != null && activeItem.imageUri.equals(selectedImageUri)) {
+                activeBatchIdentifyItemId = activeItem.id;
+                batchQueue.markRunning(batchQueue.getActiveIndex());
+                renderBatchQueueStrip();
+            } else {
+                activeBatchIdentifyItemId = null;
+            }
+        } else {
+            activeBatchIdentifyItemId = null;
+        }
         lastParsedResult = null;
         lastDoubaoUsageStats = null;
         lastDoubaoModelId = null;
@@ -6475,6 +6629,8 @@ public class MainActivity extends AppCompatActivity {
             Log.e(TAG, message, exception);
         }
         runSafelyOnUiThread(() -> {
+            lastRecognitionEndedWithError = true;
+            lastRecognitionErrorMessage = message;
             updateLoadingState(false, true);
             if (showToast) {
                 showToast(message);
@@ -6568,11 +6724,13 @@ public class MainActivity extends AppCompatActivity {
         updateNavigateButtonState();
         updateNextStepHint();
         refreshRecentRecognitionStrip();
+        updateBatchEntryButtonVisibility();
     }
 
     private void showProcessingPlaceholder() {
         switchResultMode(ResultMode.NONE);
         cardResult.setVisibility(View.VISIBLE);
+        updateBatchEntryButtonVisibility();
         hideRecentRecognitionStrip();
         chipResultState.setText("识别中");
         chipConfidence.setText("请稍候");
@@ -6623,8 +6781,13 @@ public class MainActivity extends AppCompatActivity {
             stopScanlineIndicator(smoothExit);
             if (wasLoading) {
                 animateResultCardReveal();
+                if (activeBatchIdentifyItemId != null) {
+                    recognitionUiHandler.post(this::onBatchItemRecognitionSettled);
+                }
             }
         }
+        updateCropPreviewButtonVisibility();
+        updateBatchEntryButtonVisibility();
     }
 
     private void updateGlassScanStageText(long seconds) {
@@ -6991,6 +7154,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void resetUI() {
+        stopBatchAutoRun(false);
+        activeBatchIdentifyItemId = null;
         beginNewSearchGeneration();
         if (doubaoVisionClient != null) {
             doubaoVisionClient.cancelAll();
@@ -7062,6 +7227,8 @@ public class MainActivity extends AppCompatActivity {
         btnOpenCamera.setVisibility(View.VISIBLE);
         btnOpenGallery.setVisibility(View.VISIBLE);
         refreshRecentRecognitionStrip();
+        updateCropPreviewButtonVisibility();
+        updateBatchEntryButtonVisibility();
         Log.d(TAG, "Preview UI state updated, hasLoadedImage=" + hasLoadedImage
                 + ", actionButtonsVisibility=" + layoutActionButtons.getVisibility());
     }
@@ -8153,6 +8320,56 @@ public class MainActivity extends AppCompatActivity {
         if (btnPhotoExifDismiss != null) {
             btnPhotoExifDismiss.setTextColor(palette.textSecondary);
         }
+        if (btnCropPreviewImage != null) {
+            btnCropPreviewImage.setBackgroundTintList(null);
+            btnCropPreviewImage.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    999,
+                    palette.isDark ? Color.parseColor("#CC141B30") : Color.parseColor("#E8FFFFFF"),
+                    withAlpha(palette.primary, palette.isDark ? 150 : 110),
+                    withAlpha(Color.WHITE, palette.isDark ? 65 : 220)
+            ));
+            btnCropPreviewImage.setTextColor(palette.isDark ? Color.WHITE : palette.textPrimary);
+        }
+        if (btnHomeGhostCamera != null) {
+            btnHomeGhostCamera.setBackgroundTintList(null);
+            btnHomeGhostCamera.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    14,
+                    palette.isDark ? Color.parseColor("#B01A2240") : withAlpha(palette.surfaceElevated, 235),
+                    withAlpha(palette.stroke, palette.isDark ? 190 : 215),
+                    withAlpha(Color.WHITE, palette.isDark ? 45 : 190)
+            ));
+            btnHomeGhostCamera.setTextColor(palette.textBody);
+            btnHomeGhostCamera.setIconTint(ColorStateList.valueOf(palette.primary));
+        }
+        if (btnBatchIdentifyPick != null) {
+            btnBatchIdentifyPick.setBackgroundTintList(null);
+            btnBatchIdentifyPick.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    14,
+                    palette.isDark ? Color.parseColor("#B01A2240") : withAlpha(palette.surfaceElevated, 235),
+                    withAlpha(palette.stroke, palette.isDark ? 190 : 215),
+                    withAlpha(Color.WHITE, palette.isDark ? 45 : 190)
+            ));
+            btnBatchIdentifyPick.setTextColor(palette.textBody);
+            btnBatchIdentifyPick.setIconTint(ColorStateList.valueOf(palette.primary));
+        }
+        if (cardBatchQueueStrip != null) {
+            cardBatchQueueStrip.setCardBackgroundColor(palette.surfaceElevated);
+            cardBatchQueueStrip.setStrokeColor(withAlpha(palette.primary, palette.isDark ? 120 : 88));
+            cardBatchQueueStrip.setStrokeWidth(dp(1));
+            cardBatchQueueStrip.setCardElevation(0f);
+        }
+        if (tvBatchQueueStatus != null) {
+            tvBatchQueueStatus.setTextColor(palette.textPrimary);
+        }
+        if (btnBatchStartAll != null) {
+            AppThemeStyler.stylePrimaryFilledButton(btnBatchStartAll, palette);
+        }
+        if (btnBatchClear != null) {
+            btnBatchClear.setTextColor(palette.textSecondary);
+        }
     }
 
     private void handleIncomingSystemIntent(@Nullable Intent intent) {
@@ -8189,6 +8406,16 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        if (parsed.kind == ShareIntentHelper.ParsedIncomingIntent.Kind.SHARED_IMAGE_BATCH
+                && !parsed.sharedImageUris.isEmpty()) {
+            loadBatchImageUris(
+                    parsed.sharedImageUris,
+                    true,
+                    ShareIntentHelper.isAutoIdentifyOnShareEnabled(this)
+            );
+            return;
+        }
+
         if (parsed.kind == ShareIntentHelper.ParsedIncomingIntent.Kind.SHARED_IMAGE
                 && parsed.sharedImageUri != null) {
             handleSharedImageUri(parsed.sharedImageUri);
@@ -8210,6 +8437,7 @@ public class MainActivity extends AppCompatActivity {
                     showToast("无法读取分享的图片，请重试或从相册选择");
                     return;
                 }
+                clearBatchQueue(false);
                 pendingCameraImageUri = null;
                 pendingCameraFile = null;
                 selectedImageUri = effectiveUri;
@@ -8230,6 +8458,543 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         });
+    }
+
+    private void updateCropPreviewButtonVisibility() {
+        if (btnCropPreviewImage == null) {
+            return;
+        }
+        boolean visible = hasLoadedPreviewImage && !recognitionLoading && selectedImageUri != null;
+        btnCropPreviewImage.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    private void updateBatchEntryButtonVisibility() {
+        boolean resultVisible = cardResult != null && cardResult.getVisibility() == View.VISIBLE;
+        boolean visible = batchQueue.isEmpty() && !recognitionLoading && !resultVisible;
+        if (layoutHomeQuickTools != null) {
+            layoutHomeQuickTools.setVisibility(visible ? View.VISIBLE : View.GONE);
+        } else if (btnBatchIdentifyPick != null) {
+            btnBatchIdentifyPick.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void openGhostCameraFromHome(boolean preferCurrentReference) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        Intent intent = new Intent(this, GhostOverlayCameraActivity.class);
+        String refUrl = preferCurrentReference
+                ? chooseFirstNonBlank(currentReferenceUrl, confirmedReferenceUrl)
+                : "";
+        if (!isBlank(refUrl)) {
+            intent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_URL, refUrl);
+        }
+        String spotTitle = preferCurrentReference
+                ? chooseFirstNonBlank(
+                        confirmedSpotName,
+                        confirmedLocationName,
+                        lastParsedResult != null ? lastParsedResult.locationName : null,
+                        "叠影实拍取景"
+                )
+                : "水平仪巡礼相机";
+        String spotSub = preferCurrentReference
+                ? chooseFirstNonBlank(confirmedAnimeName, currentAnimeName, "端平水平仪 · 按音量键快门")
+                : "端平水平仪 · 实时罗盘 · 按音量键快门";
+        intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_TITLE, spotTitle);
+        intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, spotSub);
+        if (preferCurrentReference && ghostCameraLauncher != null && selectedImageUri != null) {
+            ghostCameraLauncher.launch(intent);
+        } else {
+            intent.putExtra(GhostOverlayCameraActivity.EXTRA_OPEN_IN_HOME_ON_CAPTURE, true);
+            startActivity(intent);
+        }
+    }
+
+    private void openImageCropSheet() {
+        if (selectedImageUri == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        ImageCropBottomSheet.show(this, selectedImageUri, croppedUri -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            selectedImageUri = croppedUri;
+            if (!batchQueue.isEmpty()) {
+                int activeIdx = batchQueue.getActiveIndex();
+                BatchIdentifyQueueHelper.QueueItem activeItem = batchQueue.getActiveItem();
+                if (activeItem != null) {
+                    batchResultCache.remove(activeItem.id);
+                    batchDisplayCache.remove(activeItem.id);
+                    batchQueue.replaceItemUri(activeIdx, croppedUri);
+                    renderBatchQueueStrip();
+                }
+            }
+            resetForNewImageSelectionKeepBatch();
+            renderSelectedImage(croppedUri);
+            showToast("已应用裁剪，可直接开始识别");
+        });
+    }
+
+    private void launchMultiGalleryPicker() {
+        if (multiGalleryLauncher == null) {
+            return;
+        }
+        showToast("请选择最多 " + BatchIdentifyQueueHelper.MAX_BATCH_SIZE + " 张图片加入连识队列");
+        multiGalleryLauncher.launch("image/*");
+    }
+
+    private void handleMultiGalleryResult(@Nullable List<Uri> uris) {
+        if (uris == null || uris.isEmpty()) {
+            showToast("已取消多图选择");
+            return;
+        }
+        if (uris.size() == 1) {
+            handleGalleryResult(uris.get(0));
+            return;
+        }
+        loadBatchImageUris(uris, false, false);
+    }
+
+    private void loadBatchImageUris(
+            @NonNull List<Uri> sourceUris,
+            boolean fromSystemShare,
+            boolean autoStartBatch
+    ) {
+        final Context appContext = getApplicationContext();
+        final boolean truncated = sourceUris.size() > BatchIdentifyQueueHelper.MAX_BATCH_SIZE;
+        final List<Uri> cappedSources = new ArrayList<>();
+        for (Uri uri : sourceUris) {
+            if (uri != null && cappedSources.size() < BatchIdentifyQueueHelper.MAX_BATCH_SIZE) {
+                cappedSources.add(uri);
+            }
+        }
+        if (cappedSources.isEmpty()) {
+            showToast("未读取到可用图片");
+            return;
+        }
+        backgroundExecutor.execute(() -> {
+            List<Uri> materialized = new ArrayList<>();
+            for (Uri uri : cappedSources) {
+                Uri copied = ShareIntentHelper.copySharedImageToPrivateCache(appContext, uri);
+                Uri effective = copied != null ? copied : uri;
+                if (MainMediaBitmapHelper.canOpenImageUri(appContext, effective)) {
+                    materialized.add(effective);
+                }
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (materialized.isEmpty()) {
+                    showToast("无法读取所选图片，请重试");
+                    return;
+                }
+                if (materialized.size() == 1) {
+                    clearBatchQueue(false);
+                    selectedImageUri = materialized.get(0);
+                    resetForNewImageSelection();
+                    renderSelectedImage(selectedImageUri);
+                    inspectPhotoExifAsync(selectedImageUri);
+                    if (fromSystemShare) {
+                        showShareConfirmBanner("已从系统分享载入图片");
+                    }
+                    return;
+                }
+                stopBatchAutoRun(false);
+                activeBatchIdentifyItemId = null;
+                batchResultCache.clear();
+                batchDisplayCache.clear();
+                int added = batchQueue.setBatch(materialized);
+                if (added <= 0) {
+                    showToast("未读取到可用图片");
+                    return;
+                }
+                selectBatchQueueItem(0, false);
+                renderBatchQueueStrip();
+                String prefix = fromSystemShare ? "已从系统分享加入 " : "已加入 ";
+                String suffix = truncated
+                        ? " 张图片（最多保留 " + BatchIdentifyQueueHelper.MAX_BATCH_SIZE + " 张）"
+                        : " 张图片到连识队列";
+                showToast(prefix + added + suffix);
+                if (autoStartBatch) {
+                    recognitionUiHandler.postDelayed(() -> {
+                        if (!isFinishing() && !isDestroyed() && !batchQueue.isEmpty()) {
+                            startBatchAutoRun();
+                        }
+                    }, 260L);
+                }
+            });
+        });
+    }
+
+    private void resetForNewImageSelectionKeepBatch() {
+        clearManualCorrectionContext();
+        beginNewSearchGeneration();
+        clearLocationRoutingState();
+        clearResultDisplay();
+        updateLoadingState(false);
+        updatePreviewUi(false);
+        clearCurrentResultSnapshot();
+        clearCurrentCandidateState();
+        hideShareConfirmBanner();
+        hidePhotoExifBanner();
+        hideRecentScreenshotBanner();
+        btnStartMatch.setEnabled(true);
+        tvResultSummary.setText(DEFAULT_RESULT_HINT);
+        if (tvDesc != null) {
+            tvDesc.setText(DEFAULT_DESC_HINT);
+        }
+        refreshRecentRecognitionStrip();
+    }
+
+    private void startBatchAutoRun() {
+        if (batchQueue.isEmpty()) {
+            return;
+        }
+        if (recognitionLoading) {
+            batchAutoRunning = true;
+            renderBatchQueueStrip();
+            return;
+        }
+        BatchIdentifyQueueHelper.QueueItem activeItem = batchQueue.getActiveItem();
+        if (activeItem == null || activeItem.status != BatchIdentifyQueueHelper.ItemStatus.PENDING) {
+            int nextIndex = batchQueue.findNextPendingIndex();
+            if (nextIndex < 0) {
+                showToast("队列中的图片已全部识别完成");
+                renderBatchQueueStrip();
+                return;
+            }
+            selectBatchQueueItem(nextIndex, false);
+        }
+        batchAutoRunning = true;
+        renderBatchQueueStrip();
+        startIdentifyFlow();
+    }
+
+    private void stopBatchAutoRun(boolean showFeedback) {
+        boolean wasRunning = batchAutoRunning;
+        batchAutoRunning = false;
+        recognitionUiHandler.removeCallbacks(batchAdvanceRunnable);
+        renderBatchQueueStrip();
+        if (showFeedback && wasRunning) {
+            showToast("已停止连续识别队列");
+        }
+    }
+
+    private void clearBatchQueue(boolean resetPreview) {
+        batchAutoRunning = false;
+        activeBatchIdentifyItemId = null;
+        recognitionUiHandler.removeCallbacks(batchAdvanceRunnable);
+        batchQueue.clear();
+        batchResultCache.clear();
+        batchDisplayCache.clear();
+        renderBatchQueueStrip();
+        if (resetPreview) {
+            resetUI();
+        }
+    }
+
+    private void selectBatchQueueItem(int index, boolean restoreCachedResult) {
+        if (!batchQueue.selectIndex(index)) {
+            return;
+        }
+        BatchIdentifyQueueHelper.QueueItem item = batchQueue.getActiveItem();
+        if (item == null || item.imageUri == null) {
+            return;
+        }
+        pendingCameraImageUri = null;
+        pendingCameraFile = null;
+        selectedImageUri = item.imageUri;
+        resetForNewImageSelectionKeepBatch();
+        renderSelectedImage(item.imageUri);
+        inspectPhotoExifAsync(item.imageUri);
+        if (restoreCachedResult && item.status == BatchIdentifyQueueHelper.ItemStatus.DONE) {
+            restoreBatchCachedDisplay(item);
+        }
+        renderBatchQueueStrip();
+    }
+
+    private void onBatchThumbnailClicked(int index) {
+        if (recognitionLoading) {
+            showToast("当前图片正在识别中，请稍候");
+            return;
+        }
+        if (batchAutoRunning) {
+            stopBatchAutoRun(false);
+        }
+        selectBatchQueueItem(index, true);
+    }
+
+    private void onBatchItemRecognitionSettled() {
+        String settledId = activeBatchIdentifyItemId;
+        activeBatchIdentifyItemId = null;
+        if (settledId == null || batchQueue.isEmpty()) {
+            batchAutoRunning = false;
+            renderBatchQueueStrip();
+            return;
+        }
+        int itemIndex = batchQueue.findIndexById(settledId);
+        if (itemIndex < 0) {
+            batchAutoRunning = false;
+            renderBatchQueueStrip();
+            return;
+        }
+        if (lastRecognitionEndedWithError) {
+            batchQueue.markFailed(
+                    itemIndex,
+                    chooseFirstNonBlank(lastRecognitionErrorMessage, "识别失败")
+            );
+        } else {
+            String title = chooseFirstNonBlank(
+                    currentAnimeName,
+                    tvAnimeTitle != null && tvAnimeTitle.getText() != null ? tvAnimeTitle.getText().toString() : null,
+                    lastParsedResult != null ? lastParsedResult.animeTitle : null,
+                    "已识别"
+            );
+            String location = chooseFirstNonBlank(
+                    currentLocation,
+                    tvLocationName != null && tvLocationName.getText() != null ? tvLocationName.getText().toString() : null,
+                    lastParsedResult != null ? lastParsedResult.locationName : null
+            );
+            batchQueue.markDone(itemIndex, title, location);
+            if (lastParsedResult != null) {
+                batchResultCache.put(settledId, lastParsedResult);
+            }
+            batchDisplayCache.put(settledId, captureCurrentBatchDisplay());
+        }
+        renderBatchQueueStrip();
+        if (batchAutoRunning && !isFinishing() && !isDestroyed()) {
+            if (batchQueue.hasPending()) {
+                recognitionUiHandler.removeCallbacks(batchAdvanceRunnable);
+                recognitionUiHandler.postDelayed(batchAdvanceRunnable, 450L);
+            } else {
+                batchAutoRunning = false;
+                renderBatchQueueStrip();
+                showToast("多图队列识别已完成（" + batchQueue.countCompleted() + "/" + batchQueue.size() + "）");
+            }
+        }
+    }
+
+    private void advanceBatchQueueToNextPending() {
+        if (!batchAutoRunning || isFinishing() || isDestroyed() || recognitionLoading) {
+            return;
+        }
+        int nextIndex = batchQueue.findNextPendingIndex();
+        if (nextIndex < 0) {
+            batchAutoRunning = false;
+            renderBatchQueueStrip();
+            return;
+        }
+        selectBatchQueueItem(nextIndex, false);
+        startIdentifyFlow();
+    }
+
+    @NonNull
+    private BatchCachedDisplay captureCurrentBatchDisplay() {
+        String chipStateText = chipResultState != null && chipResultState.getText() != null
+                ? chipResultState.getText().toString()
+                : "识别完成";
+        String chipConfText = chipConfidence != null && chipConfidence.getText() != null
+                ? chipConfidence.getText().toString()
+                : "队列结果";
+        String titleText = chooseFirstNonBlank(
+                tvAnimeTitle != null && tvAnimeTitle.getText() != null ? tvAnimeTitle.getText().toString() : null,
+                currentAnimeName,
+                "识别结果"
+        );
+        String locText = chooseFirstNonBlank(
+                tvLocationName != null && tvLocationName.getText() != null ? tvLocationName.getText().toString() : null,
+                currentLocation
+        );
+        String summaryText = chooseFirstNonBlank(
+                tvResultSummary != null && tvResultSummary.getText() != null ? tvResultSummary.getText().toString() : null,
+                currentDesc
+        );
+        String domAddr = tvDomesticAddress != null && tvDomesticAddress.getText() != null
+                ? tvDomesticAddress.getText().toString()
+                : "";
+        String domIntro = tvDomesticIntro != null && tvDomesticIntro.getText() != null
+                ? tvDomesticIntro.getText().toString()
+                : "";
+        ResultMode mode = currentResultMode != ResultMode.NONE
+                ? currentResultMode
+                : (lastParsedResult != null && lastParsedResult.isDomestic ? ResultMode.DOMESTIC : ResultMode.OVERSEAS);
+        return new BatchCachedDisplay(
+                mode,
+                chipStateText,
+                chipConfText,
+                titleText,
+                locText,
+                summaryText,
+                domAddr,
+                domIntro,
+                currentReferenceUrl,
+                lastParsedResult
+        );
+    }
+
+    private void restoreBatchCachedDisplay(@NonNull BatchIdentifyQueueHelper.QueueItem item) {
+        BatchCachedDisplay cached = batchDisplayCache.get(item.id);
+        ParsedResult parsed = batchResultCache.get(item.id);
+        if (cached == null && parsed == null && isBlank(item.summaryTitle)) {
+            return;
+        }
+        lastParsedResult = cached != null && cached.parsedResult != null ? cached.parsedResult : parsed;
+        ResultMode mode = cached != null
+                ? cached.resultMode
+                : (parsed != null && parsed.isDomestic ? ResultMode.DOMESTIC : ResultMode.OVERSEAS);
+        switchResultMode(mode);
+        cardResult.setVisibility(View.VISIBLE);
+        chipResultState.setText(cached != null && !isBlank(cached.chipState) ? cached.chipState : "队列结果");
+        chipConfidence.setText(cached != null && !isBlank(cached.chipConfidence) ? cached.chipConfidence : "已完成");
+        String title = cached != null
+                ? cached.title
+                : chooseFirstNonBlank(item.summaryTitle, parsed != null ? parsed.animeTitle : null, "已识别");
+        String location = cached != null
+                ? cached.location
+                : chooseFirstNonBlank(item.summaryLocation, parsed != null ? parsed.locationName : null);
+        String summary = cached != null
+                ? cached.summary
+                : chooseFirstNonBlank(parsed != null ? parsed.summary : null, DEFAULT_RESULT_HINT);
+        tvAnimeTitle.setText(title);
+        if (mode == ResultMode.DOMESTIC) {
+            tvLocationName.setVisibility(View.GONE);
+            if (tvDomesticAddress != null) {
+                tvDomesticAddress.setText(chooseFirstNonBlank(
+                        cached != null ? cached.domesticAddress : null,
+                        location,
+                        "地址待确认"
+                ));
+            }
+            if (tvDomesticIntro != null) {
+                tvDomesticIntro.setText(chooseFirstNonBlank(
+                        cached != null ? cached.domesticIntro : null,
+                        summary
+                ));
+            }
+        } else {
+            tvLocationName.setVisibility(isBlank(location) ? View.GONE : View.VISIBLE);
+            tvLocationName.setText(location);
+            tvResultSummary.setText(summary);
+        }
+        String refUrl = cached != null ? cached.referenceUrl : null;
+        updateCurrentResultSnapshot(title, location, summary, refUrl);
+        updateBatchEntryButtonVisibility();
+    }
+
+    private void renderBatchQueueStrip() {
+        if (cardBatchQueueStrip == null) {
+            return;
+        }
+        if (batchQueue.isEmpty()) {
+            cardBatchQueueStrip.setVisibility(View.GONE);
+            if (layoutBatchQueueThumbs != null) {
+                layoutBatchQueueThumbs.removeAllViews();
+            }
+            updateBatchEntryButtonVisibility();
+            return;
+        }
+        cardBatchQueueStrip.setVisibility(View.VISIBLE);
+        updateBatchEntryButtonVisibility();
+        if (tvBatchQueueStatus != null) {
+            tvBatchQueueStatus.setText(batchQueue.formatProgressLabel());
+        }
+        if (btnBatchStartAll != null) {
+            btnBatchStartAll.setText(batchAutoRunning ? "停止队列" : "连续识别");
+            btnBatchStartAll.setEnabled(batchAutoRunning || batchQueue.hasPending());
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(this, colorTheme);
+        applyMobileIntegrationBannerThemes(palette);
+        if (layoutBatchQueueThumbs == null) {
+            return;
+        }
+        layoutBatchQueueThumbs.removeAllViews();
+        List<BatchIdentifyQueueHelper.QueueItem> queueItems = batchQueue.getItems();
+        int activeIdx = batchQueue.getActiveIndex();
+        int thumbSize = dp(56);
+        int gapPx = dp(8);
+        int cornerPx = dp(12);
+        for (int i = 0; i < queueItems.size(); i++) {
+            final int position = i;
+            BatchIdentifyQueueHelper.QueueItem item = queueItems.get(i);
+            boolean isActive = (i == activeIdx);
+
+            FrameLayout slot = new FrameLayout(this);
+            LinearLayout.LayoutParams slotLp = new LinearLayout.LayoutParams(thumbSize, thumbSize);
+            if (i < queueItems.size() - 1) {
+                slotLp.setMarginEnd(gapPx);
+            }
+            slot.setLayoutParams(slotLp);
+            int padPx = dp(2);
+            slot.setPadding(padPx, padPx, padPx, padPx);
+
+            android.graphics.drawable.GradientDrawable borderBg = new android.graphics.drawable.GradientDrawable();
+            borderBg.setCornerRadius(cornerPx);
+            borderBg.setColor(palette.placeholderBg);
+            borderBg.setStroke(
+                    dp(isActive ? 2 : 1),
+                    isActive ? palette.primary : withAlpha(palette.stroke, palette.isDark ? 190 : 210)
+            );
+            slot.setBackground(borderBg);
+
+            ShapeableImageView thumb = new ShapeableImageView(this);
+            thumb.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setShapeAppearanceModel(
+                    thumb.getShapeAppearanceModel().toBuilder()
+                            .setAllCornerSizes(dp(10))
+                            .build()
+            );
+            if (item.imageUri != null) {
+                Glide.with(this)
+                        .load(item.imageUri)
+                        .override(128, 128)
+                        .centerCrop()
+                        .into(thumb);
+            }
+            slot.addView(thumb);
+
+            TextView badge = new TextView(this);
+            FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+            );
+            badgeLp.bottomMargin = dp(3);
+            badge.setLayoutParams(badgeLp);
+            badge.setIncludeFontPadding(false);
+            badge.setTextSize(9.5f);
+            badge.setTextColor(Color.WHITE);
+            badge.setPadding(dp(5), dp(1), dp(5), dp(1));
+
+            android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
+            badgeBg.setCornerRadius(dp(999));
+            if (item.status == BatchIdentifyQueueHelper.ItemStatus.DONE) {
+                badge.setText("✓");
+                badgeBg.setColor(Color.parseColor("#D910B981"));
+            } else if (item.status == BatchIdentifyQueueHelper.ItemStatus.FAILED) {
+                badge.setText("!");
+                badgeBg.setColor(Color.parseColor("#D9EF4444"));
+            } else if (item.status == BatchIdentifyQueueHelper.ItemStatus.RUNNING) {
+                badge.setText("识别中");
+                badgeBg.setColor(withAlpha(palette.primaryButtonBg, 230));
+            } else {
+                badge.setText("待识");
+                badgeBg.setColor(Color.parseColor("#B30F172A"));
+            }
+            badge.setBackground(badgeBg);
+            slot.addView(badge);
+
+            UiMotionHelper.attachSpringPress(slot);
+            slot.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                onBatchThumbnailClicked(position);
+            });
+            layoutBatchQueueThumbs.addView(slot);
+        }
     }
 
     private void showShareConfirmBanner(@NonNull String title) {
@@ -8479,6 +9244,7 @@ public class MainActivity extends AppCompatActivity {
                 if (isFinishing() || isDestroyed()) {
                     return;
                 }
+                clearBatchQueue(false);
                 pendingCameraImageUri = null;
                 pendingCameraFile = null;
                 selectedImageUri = effectiveUri;
@@ -8500,6 +9266,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         hideRecentRecognitionStrip();
+        clearBatchQueue(false);
         boolean photoRestored = false;
         if (!snapshot.photoUri.isEmpty()) {
             try {
