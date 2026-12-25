@@ -588,3 +588,20 @@
    - 新增 `PhotoExifMetadataHelper.java`（配套 `PhotoExifMetadataHelperTest` 7/7）：声明 `ACCESS_MEDIA_LOCATION` 并使用 `MediaStore.setRequireOriginal` + Photo Picker / DocumentsUI / OEM 相册（文件名+大小）回溯解析未脱敏 GPS EXIF 与拍摄时间；`ShareIntentHelper.copySharedImageToPrivateCache` 同步保留原图流 EXIF 字节。
    - `MainActivity` / `activity_main.xml` 新增默认隐藏的 `cardPhotoExifBanner`：选中或分享含 GPS 坐标的实拍原图时自动弹出「照片自带拍摄坐标 · 看地图」（无 GPS 的动漫截图保持隐藏零打扰）；若距离活跃路线未打卡点 `<300m`，直接提示距离并支持 **「一键打卡」**。
 4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `38 suites / 243 tests / 0 failures`；`PJZ110` 真机全量 13 套仪器化测试（含 `MobileIntegrationS3Test` 3/3）`OK (37 tests)` + Android 15 原图 EXIF 修复后回归 `OK (11 tests)` + 真机手测通过。
+
+---
+
+## 十六、2026-12-25 Stage 2：巡礼足迹可视化 & 1080px 路书/战绩长图 + 系统相册直存
+
+本轮完成并经真机（`PJZ110` / Android 15）多轮实测验收 **Stage 2**，严格保护 `DiaryPresentationTest` 列表与文案契约且零 Room Schema 改动：
+
+1. **2A｜1:1 Web Mercator 真实地图底图 + 立体路线拓扑画布**
+   - 新增 `RouteMapTileLoader.java`：内置 `isInMainlandChina` 与标准 Krasovsky `wgs84ToGcj02` 纠偏，基于现有 `OkHttp` + 内存/磁盘瓦片缓存（`cacheDir/map_tiles`）异步拼接真实街道底图（中国大陆高德街道瓦片、海外 Carto Voyager/Dark + OSM 兜底；离线自动回退分层等高线底纹）。
+   - 新增 `RouteTopologyHelper.java` 与 `RouteTopologyCanvasView.java`（配套 `RouteTopologyHelperTest` 8/8）：使用 `EPSG:3857` 精确 1:1 投影消除画布宽高拉伸，渲染立体投影编号定位钉、高对比毛玻璃站名胶囊、带方向箭头与分段距离胶囊的路线连线、真实比例尺与指北针；无坐标记录诚实呈现为「时间脉络」卡。
+   - 双场景挂载：`PilgrimDiaryActivity`（护照下可折叠「足迹路线拓扑」卡 + 后台 EXIF GPS 自动升级）与 `TravelPlanActivity`（出发工具条「路线拓扑」展开面板）。
+2. **2B｜手帐月度时间轴筛选**
+   - 新增 `PilgrimTimelineHelper.java`（配套 `PilgrimTimelineHelperTest` 3/3），在 `PilgrimDiaryActivity` 筛选栏下自动聚合月份胶囊并与原有类型/搜索筛选无缝协同。
+3. **2C｜1080px 战绩/路书长图 + 系统相册《巡礼相机》统一归档**
+   - 新增 `MediaStoreSaveHelper.java`（配套 `MediaStoreSaveHelperTest` 4/4）：免存储权限直写 Android 系统相册 `Pictures/巡礼相机` 专集，并统一赋能 `PilgrimPostcardGenerator` 与 `SceneCompareExportHelper`。
+   - 新增 `PilgrimLongImageGenerator.java`（配套 `PilgrimLongImageGeneratorTest` 5/5）与 `PilgrimLongImageSheet.java` / `dialog_pilgrim_long_image_sheet.xml`：支持从手帐与待出行路线一键渲染含真实地图底图、KPI、拍立得时间轴/编号站点清单的 `1080px` 竖版长图，支持滚动预览、直存系统相册与 `FileProvider` 分享。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `42 suites / 263 tests / 0 failures`；`PJZ110` 真机全量 14 套仪器化测试（含 `Stage2FootprintVisualizationTest` 3/3 真机弹出长图预览抽屉测试与 `DiaryPresentationTest`）`OK (40 tests)` + 真机手测通过。

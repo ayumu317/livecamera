@@ -95,3 +95,9 @@ Android system-level integrations added across S1–S3 (zero background polling,
 - **S3 (Departure Companion, Calendar & EXIF)**: `DepartureNotificationHelper.java` + `DepartureNotificationReceiver.java` (ongoing lockscreen progress notification with quick check-in/nav), `TravelCalendarExportHelper.java` (zero-permission `CalendarContract.Events` export), `PhotoExifMetadataHelper.java` (Android 15 `ACCESS_MEDIA_LOCATION` + `MediaStore.setRequireOriginal` GPS EXIF assist & `<300m` nearby check-in banner).
 
 See Sections Thirteen–Fifteen of `docs/2026-11-25-ui-anime-visual-redesign.md` for full details and instrumentation test suites (`MobileIntegrationS1Test`, `MobileIntegrationS2Test`, `MobileIntegrationS3Test`).
+
+## Stage 2 Footprint Topology & Long-Image Export Handoff (2026-12-25)
+
+- **Route Topology & Map Backdrop**: `RouteMapTileLoader.java` (AMap w/ `wgs84ToGcj02` in Mainland China, Carto Voyager/Dark + OSM overseas, offline contour fallback), `RouteTopologyHelper.java` (`EPSG:3857` 1:1 Web Mercator projection + shared Canvas renderer), `RouteTopologyCanvasView.java` (interactive tap-to-inspect view mounted in `PilgrimDiaryActivity` & `TravelPlanActivity`).
+- **Monthly Timeline & System Album**: `PilgrimTimelineHelper.java` (monthly diary filter chips preserving `DiaryPresentationTest`), `MediaStoreSaveHelper.java` (zero-permission save into `Pictures/巡礼相机` shared across postcards, compare diptychs, and long images).
+- **1080px Long-Image Souvenirs**: `PilgrimLongImageGenerator.java` & `PilgrimLongImageSheet.java` (`dialog_pilgrim_long_image_sheet.xml`) supporting Diary achievement & Travel roadbook exports with embedded map backdrop. See Section Sixteen of `docs/2026-11-25-ui-anime-visual-redesign.md` and `Stage2FootprintVisualizationTest`.

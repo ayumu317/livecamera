@@ -115,9 +115,17 @@ public class TravelPlanActivity extends AppCompatActivity {
     private LinearLayout layoutDepartureRouteTools;
     private MaterialButton btnSortByNearest;
     private MaterialButton btnResetStopOrder;
+    private MaterialButton btnTogglePlanTopology;
+    private MaterialButton btnExportPlanLongImage;
     private MaterialButton btnPinPlanShortcut;
     private MaterialButton btnToggleCompanionNotification;
     private MaterialButton btnExportSystemCalendar;
+    private LinearLayout layoutTravelTopologyPanel;
+    private RouteTopologyCanvasView viewTravelTopologyCanvas;
+    private TextView tvTravelTopologyHint;
+    private boolean travelTopologyExpanded = false;
+    @Nullable
+    private RouteTopologyHelper.TopologyModel activeTravelTopologyModel;
     private LinearLayout layoutTravelTimeline;
     private LinearLayout layoutTravelTimelineEmpty;
     private ImageView ivTimelineEmptyPin;
@@ -295,9 +303,14 @@ public class TravelPlanActivity extends AppCompatActivity {
         layoutDepartureRouteTools = findViewById(R.id.layoutDepartureRouteTools);
         btnSortByNearest = findViewById(R.id.btnSortByNearest);
         btnResetStopOrder = findViewById(R.id.btnResetStopOrder);
+        btnTogglePlanTopology = findViewById(R.id.btnTogglePlanTopology);
+        btnExportPlanLongImage = findViewById(R.id.btnExportPlanLongImage);
         btnPinPlanShortcut = findViewById(R.id.btnPinPlanShortcut);
         btnToggleCompanionNotification = findViewById(R.id.btnToggleCompanionNotification);
         btnExportSystemCalendar = findViewById(R.id.btnExportSystemCalendar);
+        layoutTravelTopologyPanel = findViewById(R.id.layoutTravelTopologyPanel);
+        viewTravelTopologyCanvas = findViewById(R.id.viewTravelTopologyCanvas);
+        tvTravelTopologyHint = findViewById(R.id.tvTravelTopologyHint);
         layoutTravelTimeline = findViewById(R.id.layoutTravelTimeline);
         layoutTravelTimelineEmpty = findViewById(R.id.layoutTravelTimelineEmpty);
         ivTimelineEmptyPin = findViewById(R.id.ivTimelineEmptyPin);
@@ -315,6 +328,38 @@ public class TravelPlanActivity extends AppCompatActivity {
             btnResetStopOrder.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 resetCurrentStopsOrder();
+            });
+        }
+        if (btnTogglePlanTopology != null) {
+            UiMotionHelper.attachSpringPress(btnTogglePlanTopology);
+            btnTogglePlanTopology.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                toggleTravelTopologyPanel();
+            });
+        }
+        if (btnExportPlanLongImage != null) {
+            UiMotionHelper.attachSpringPress(btnExportPlanLongImage);
+            btnExportPlanLongImage.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openTravelPlanLongImageSheet();
+            });
+        }
+        if (viewTravelTopologyCanvas != null) {
+            viewTravelTopologyCanvas.setOnNodeSelectedListener((nodeIndex, stop) -> {
+                if (tvTravelTopologyHint == null || stop == null) {
+                    return;
+                }
+                int displayNum = (activeTravelTopologyModel != null
+                        && activeTravelTopologyModel.nodes != null
+                        && nodeIndex >= 0
+                        && nodeIndex < activeTravelTopologyModel.nodes.size())
+                        ? activeTravelTopologyModel.nodes.get(nodeIndex).displayNumber
+                        : (nodeIndex + 1);
+                String statusLabel = stop.completed ? "✓ 已打卡" : "待打卡";
+                String hint = !isBlank(stop.sublabel)
+                        ? ("#" + displayNum + " · " + stop.label + " · " + statusLabel + " · " + stop.sublabel)
+                        : ("#" + displayNum + " · " + stop.label + " · " + statusLabel);
+                tvTravelTopologyHint.setText(hint);
             });
         }
         if (btnPinPlanShortcut != null) {
@@ -475,6 +520,12 @@ public class TravelPlanActivity extends AppCompatActivity {
         if (btnResetStopOrder != null) {
             styleOutlinePillButton(btnResetStopOrder, palette);
         }
+        if (btnTogglePlanTopology != null) {
+            updateToggleTopologyButtonStyle(palette);
+        }
+        if (btnExportPlanLongImage != null) {
+            styleOutlinePillButton(btnExportPlanLongImage, palette);
+        }
         if (btnPinPlanShortcut != null) {
             styleOutlinePillButton(btnPinPlanShortcut, palette);
         }
@@ -483,6 +534,12 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (btnExportSystemCalendar != null) {
             styleOutlinePillButton(btnExportSystemCalendar, palette);
+        }
+        if (tvTravelTopologyHint != null) {
+            tvTravelTopologyHint.setTextColor(palette.textSecondary);
+        }
+        if (viewTravelTopologyCanvas != null && activeTravelTopologyModel != null) {
+            viewTravelTopologyCanvas.setTopologyModel(activeTravelTopologyModel, palette);
         }
 
         tvDetailSummaryLabel.setTextColor(palette.primary);
@@ -764,6 +821,11 @@ public class TravelPlanActivity extends AppCompatActivity {
     private void showDetailLoadingState() {
         currentServerStops = new ArrayList<>();
         currentDisplayedStops = new ArrayList<>();
+        activeTravelTopologyModel = null;
+        travelTopologyExpanded = false;
+        if (layoutTravelTopologyPanel != null) {
+            layoutTravelTopologyPanel.setVisibility(View.GONE);
+        }
         tvDetailPlanStatus.setVisibility(View.GONE);
         layoutDetailOverviewHeader.setVisibility(View.GONE);
         layoutTimelineHeader.setVisibility(View.GONE);
@@ -779,6 +841,11 @@ public class TravelPlanActivity extends AppCompatActivity {
     private void showDetailFallbackText(@NonNull String message) {
         currentServerStops = new ArrayList<>();
         currentDisplayedStops = new ArrayList<>();
+        activeTravelTopologyModel = null;
+        travelTopologyExpanded = false;
+        if (layoutTravelTopologyPanel != null) {
+            layoutTravelTopologyPanel.setVisibility(View.GONE);
+        }
         tvDetailPlanStatus.setVisibility(View.GONE);
         layoutDetailOverviewHeader.setVisibility(View.GONE);
         layoutTimelineHeader.setVisibility(View.GONE);
@@ -859,6 +926,10 @@ public class TravelPlanActivity extends AppCompatActivity {
         tvTimelineStopCount.setTextColor(palette.textSecondary);
 
         if (attractions.isEmpty()) {
+            activeTravelTopologyModel = null;
+            if (layoutTravelTopologyPanel != null) {
+                layoutTravelTopologyPanel.setVisibility(View.GONE);
+            }
             if (layoutDepartureProgressBlock != null) {
                 layoutDepartureProgressBlock.setVisibility(View.GONE);
             }
@@ -1120,12 +1191,14 @@ public class TravelPlanActivity extends AppCompatActivity {
         boolean hasSelectedPlan = selectedPlanId > 0
                 && currentOverview != null
                 && currentOverview.getPlan() != null;
+        boolean canShowTopologyTools = !stops.isEmpty();
         boolean canPinShortcut = hasSelectedPlan
                 && PilgrimShortcutHelper.isPinShortcutSupported(this);
         boolean canToggleCompanion = hasSelectedPlan && !stops.isEmpty();
         boolean canExportCalendar = hasSelectedPlan;
 
         syncCurrentPlanShortcut(stops, summary);
+        refreshTravelTopologyView(stops, palette);
 
         if (btnSortByNearest != null) {
             btnSortByNearest.setVisibility(canSortByNearest ? View.VISIBLE : View.GONE);
@@ -1137,6 +1210,18 @@ public class TravelPlanActivity extends AppCompatActivity {
             btnResetStopOrder.setVisibility(hasCustomOrder ? View.VISIBLE : View.GONE);
             if (hasCustomOrder) {
                 styleOutlinePillButton(btnResetStopOrder, palette);
+            }
+        }
+        if (btnTogglePlanTopology != null) {
+            btnTogglePlanTopology.setVisibility(canShowTopologyTools ? View.VISIBLE : View.GONE);
+            if (canShowTopologyTools) {
+                updateToggleTopologyButtonStyle(palette);
+            }
+        }
+        if (btnExportPlanLongImage != null) {
+            btnExportPlanLongImage.setVisibility(canShowTopologyTools ? View.VISIBLE : View.GONE);
+            if (canShowTopologyTools) {
+                styleOutlinePillButton(btnExportPlanLongImage, palette);
             }
         }
         if (btnPinPlanShortcut != null) {
@@ -1159,12 +1244,137 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (layoutDepartureRouteTools != null) {
             layoutDepartureRouteTools.setVisibility(
-                    (canSortByNearest || hasCustomOrder || canPinShortcut || canToggleCompanion || canExportCalendar)
+                    (canSortByNearest
+                            || hasCustomOrder
+                            || canShowTopologyTools
+                            || canPinShortcut
+                            || canToggleCompanion
+                            || canExportCalendar)
                             ? View.VISIBLE
                             : View.GONE
             );
         }
         return summary;
+    }
+
+    private void toggleTravelTopologyPanel() {
+        if (currentDisplayedStops.isEmpty()) {
+            return;
+        }
+        travelTopologyExpanded = !travelTopologyExpanded;
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        updateToggleTopologyButtonStyle(palette);
+        if (layoutTravelTopologyPanel != null) {
+            layoutTravelTopologyPanel.animate().cancel();
+            if (travelTopologyExpanded) {
+                refreshTravelTopologyView(currentDisplayedStops, palette);
+                layoutTravelTopologyPanel.setVisibility(View.VISIBLE);
+                UiMotionHelper.softFadeSlideIn(layoutTravelTopologyPanel, dp(6));
+            } else {
+                layoutTravelTopologyPanel.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    private void updateToggleTopologyButtonStyle(@NonNull AppThemeStyler.Palette palette) {
+        if (btnTogglePlanTopology == null) {
+            return;
+        }
+        btnTogglePlanTopology.setText(travelTopologyExpanded ? "收起拓扑" : "路线拓扑");
+        if (travelTopologyExpanded) {
+            styleCreatePlanPillButton(btnTogglePlanTopology, palette);
+        } else {
+            styleOutlinePillButton(btnTogglePlanTopology, palette);
+        }
+    }
+
+    private void refreshTravelTopologyView(
+            @NonNull List<TourTravelAttractionResult> stops,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (stops.isEmpty()) {
+            activeTravelTopologyModel = null;
+            if (layoutTravelTopologyPanel != null) {
+                layoutTravelTopologyPanel.setVisibility(View.GONE);
+            }
+            return;
+        }
+        List<RouteTopologyHelper.TopologyStop> topologyStops = buildTravelTopologyStops(stops);
+        activeTravelTopologyModel = RouteTopologyHelper.buildModel(topologyStops);
+        if (viewTravelTopologyCanvas != null) {
+            viewTravelTopologyCanvas.setTopologyModel(activeTravelTopologyModel, palette);
+            viewTravelTopologyCanvas.setSelectedNodeIndex(-1);
+        }
+        if (tvTravelTopologyHint != null) {
+            tvTravelTopologyHint.setTextColor(palette.textSecondary);
+            if (activeTravelTopologyModel != null && !activeTravelTopologyModel.isEmpty()) {
+                tvTravelTopologyHint.setText(
+                        activeTravelTopologyModel.modeBadgeText
+                                + " · "
+                                + activeTravelTopologyModel.spanBadgeText
+                                + " · 轻触拓扑节点查看站点详情"
+                );
+            } else {
+                tvTravelTopologyHint.setText("轻触拓扑节点查看站点顺序与打卡状态");
+            }
+        }
+        if (layoutTravelTopologyPanel != null) {
+            layoutTravelTopologyPanel.setVisibility(travelTopologyExpanded ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    @NonNull
+    private List<RouteTopologyHelper.TopologyStop> buildTravelTopologyStops(
+            @NonNull List<TourTravelAttractionResult> stops
+    ) {
+        List<RouteTopologyHelper.TopologyStop> result = new ArrayList<>(stops.size());
+        for (int i = 0; i < stops.size(); i++) {
+            TourTravelAttractionResult stop = stops.get(i);
+            if (stop == null) {
+                continue;
+            }
+            String id = TravelDepartureHelper.buildStopKey(stop);
+            String label = valueOrDefault(stop.getAttractionName(), "未命名站点");
+            String sublabel = !isBlank(stop.getAddress())
+                    ? stop.getAddress().trim()
+                    : trimOrEmpty(stop.getDescription());
+            boolean hasCoords = TravelDepartureHelper.hasValidCoordinates(stop);
+            double lat = (hasCoords && stop.getLatitude() != null) ? stop.getLatitude() : Double.NaN;
+            double lng = (hasCoords && stop.getLongitude() != null) ? stop.getLongitude() : Double.NaN;
+            boolean checked = departureHelper != null
+                    && selectedPlanId > 0
+                    && departureHelper.isStopChecked(selectedPlanId, stop);
+            result.add(new RouteTopologyHelper.TopologyStop(
+                    id,
+                    label,
+                    sublabel,
+                    lat,
+                    lng,
+                    hasCoords,
+                    checked,
+                    0L
+            ));
+        }
+        return result;
+    }
+
+    private void openTravelPlanLongImageSheet() {
+        if (currentDisplayedStops.isEmpty()) {
+            showToast("当前计划暂无站点可生成路书长图");
+            return;
+        }
+        String planTitle = "巡礼出行计划";
+        String planMeta = "共 " + currentDisplayedStops.size() + " 站";
+        if (currentOverview != null && currentOverview.getPlan() != null) {
+            TourTravelPlanResult plan = currentOverview.getPlan();
+            planTitle = valueOrDefault(plan.getPlanName(), "巡礼出行计划");
+            String dest = formatDetailDestination(plan);
+            String dates = formatDetailDates(plan);
+            planMeta = dest + " · " + dates;
+        }
+        List<RouteTopologyHelper.TopologyStop> topologyStops = buildTravelTopologyStops(currentDisplayedStops);
+        RouteTopologyHelper.TopologyModel model = RouteTopologyHelper.buildModel(topologyStops);
+        PilgrimLongImageSheet.showForTravelPlan(this, planTitle, planMeta, topologyStops, model);
     }
 
     private void syncCurrentPlanShortcut(
