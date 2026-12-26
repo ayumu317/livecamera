@@ -23,6 +23,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
@@ -70,6 +74,40 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
 
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final List<PilgrimRecord> currentRecords = new ArrayList<>();
+    @Nullable
+    private PendingDeleteState pendingDeleteState;
+    private boolean backupTaskRunning;
+
+    private static final class PendingDeleteState {
+        final PilgrimRecord record;
+        final int originalIndex;
+        boolean settled;
+
+        PendingDeleteState(@NonNull PilgrimRecord record, int originalIndex) {
+            this.record = record;
+            this.originalIndex = originalIndex;
+        }
+    }
+
+    private final ActivityResultLauncher<String> createBackupZipLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument(PilgrimBackupRestoreHelper.MIME_TYPE_ZIP),
+                    uri -> {
+                        if (uri != null) {
+                            performDiaryBackupExport(uri);
+                        }
+                    }
+            );
+
+    private final ActivityResultLauncher<String[]> openBackupZipLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.OpenDocument(),
+                    uri -> {
+                        if (uri != null) {
+                            performDiaryBackupRestore(uri);
+                        }
+                    }
+            );
 
     private View layoutDiaryHeader;
     private View layoutDiaryTools;
@@ -155,10 +193,26 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onPause() {
+        AppFeedbackBarHelper.dismissActive(this, true);
+        flushPendingDeleteNow();
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        topologyGeneration++;
+        AppFeedbackBarHelper.dismissActive(this, true);
+        flushPendingDeleteNow();
         clearDiaryRecordImages();
         super.onDestroy();
-        backgroundExecutor.shutdownNow();
+        backgroundExecutor.shutdown();
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        UiMotionHelper.applyBackTransition(this);
     }
 
     private void applyWindowInsets() {
@@ -464,6 +518,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void loadRecords() {
+        flushPendingDeleteNow();
         diaryLoadFailed = false;
         showLoading(true);
         backgroundExecutor.execute(() -> {
@@ -1662,33 +1717,112 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         );
     }
 
+    private void flushPendingDeleteNow() {
+        PendingDeleteState state = pendingDeleteState;
+        if (state == null || state.settled) {
+            pendingDeleteState = null;
+            return;
+        }
+        state.settled = true;
+        pendingDeleteState = null;
+        AppFeedbackBarHelper.dismissActive(this, false);
+        commitRecordDeletion(state.record);
+    }
+
     private void deleteRecord(PilgrimRecord record) {
-        backgroundExecutor.execute(() -> {
+        if (record == null) {
+            return;
+        }
+        flushPendingDeleteNow();
+        int originalIndex = currentRecords.indexOf(record);
+        if (originalIndex < 0) {
+            for (int i = 0; i < currentRecords.size(); i++) {
+                PilgrimRecord item = currentRecords.get(i);
+                if (item != null && item.id == record.id && record.id > 0) {
+                    originalIndex = i;
+                    break;
+                }
+            }
+        }
+        if (originalIndex < 0) {
+            return;
+        }
+
+        currentRecords.remove(originalIndex);
+        renderRecords(new ArrayList<>(currentRecords));
+
+        final PendingDeleteState state = new PendingDeleteState(record, originalIndex);
+        pendingDeleteState = state;
+        String displayTitle = chooseFirstNonBlank(record.animeName, record.locationName, "巡礼日记");
+        AppFeedbackBarHelper.showUndo(
+                this,
+                "已移出「" + displayTitle + "」",
+                "撤销",
+                AppFeedbackBarHelper.DEFAULT_UNDO_DURATION_MS,
+                () -> {
+                    if (state.settled) {
+                        return;
+                    }
+                    state.settled = true;
+                    if (pendingDeleteState == state) {
+                        pendingDeleteState = null;
+                    }
+                    int insertIndex = Math.max(0, Math.min(state.originalIndex, currentRecords.size()));
+                    currentRecords.add(insertIndex, state.record);
+                    renderRecords(new ArrayList<>(currentRecords));
+                    AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            "已恢复这条巡礼日记",
+                            AppFeedbackBarHelper.Tone.SUCCESS
+                    );
+                },
+                () -> {
+                    if (state.settled) {
+                        return;
+                    }
+                    state.settled = true;
+                    if (pendingDeleteState == state) {
+                        pendingDeleteState = null;
+                    }
+                    commitRecordDeletion(state.record);
+                }
+        );
+    }
+
+    private void commitRecordDeletion(@NonNull PilgrimRecord record) {
+        final android.content.Context appContext = getApplicationContext();
+        Runnable deleteTask = () -> {
             try {
-                AppDatabase.getInstance(PilgrimDiaryActivity.this)
+                AppDatabase.getInstance(appContext)
                         .pilgrimDao()
                         .deleteById(record.id);
                 deletePrivateDiaryImage(record.localImageUri);
-                List<PilgrimRecord> remainingRecords = AppDatabase.getInstance(PilgrimDiaryActivity.this)
+                List<PilgrimRecord> remainingRecords = AppDatabase.getInstance(appContext)
                         .pilgrimDao()
                         .getAllRecordsByNewest();
                 syncDiarySummaryToWidget(remainingRecords);
-                runSafelyOnUiThread(() -> {
-                    Toast.makeText(PilgrimDiaryActivity.this, "已删除这条日记", Toast.LENGTH_SHORT).show();
-                    loadRecords();
-                });
             } catch (Exception e) {
-                runSafelyOnUiThread(() -> Toast.makeText(
+                runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
                         PilgrimDiaryActivity.this,
                         "删除失败，请稍后重试",
-                        Toast.LENGTH_SHORT
-                ).show());
+                        AppFeedbackBarHelper.Tone.ERROR
+                ));
             }
-        });
+        };
+        if (backgroundExecutor.isShutdown()) {
+            new Thread(deleteTask, "diary-delete-commit").start();
+        } else {
+            try {
+                backgroundExecutor.execute(deleteTask);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                new Thread(deleteTask, "diary-delete-commit").start();
+            }
+        }
     }
 
     private void syncDiarySummaryToWidget(List<PilgrimRecord> records) {
         try {
+            android.content.Context appContext = getApplicationContext();
             PilgrimPassportHelper.PassportStats stats = PilgrimPassportHelper.computeStats(records);
             PilgrimRecord latestRecord = null;
             if (records != null) {
@@ -1704,7 +1838,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             String latestLocation = latestRecord == null ? "" : chooseFirstNonBlank(latestRecord.locationName, "");
             String latestPhotoUri = latestRecord == null ? "" : chooseFirstNonBlank(latestRecord.localImageUri, "");
             PilgrimWidgetStateHelper.saveDiarySummarySnapshot(
-                    this,
+                    appContext,
                     stats.totalCheckIns,
                     stats.uniqueWorksCount,
                     stats.latestTitle,
@@ -1712,7 +1846,8 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     latestPhotoUri,
                     stats.latestTimestamp
             );
-            PilgrimAppWidgetProvider.requestRefresh(this);
+            PilgrimPolaroidWidgetHelper.savePolaroidEntries(appContext, records);
+            PilgrimAppWidgetProvider.requestRefresh(appContext);
         } catch (Exception ignored) {
             // Never disrupt diary rendering when syncing home widget
         }
@@ -1747,29 +1882,156 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     }
 
     private void showExportActionSheet() {
-        if (currentRecords.isEmpty()) {
-            Toast.makeText(this, "暂无可导出的日记", Toast.LENGTH_SHORT).show();
-            return;
-        }
         AppThemeStyler.showChoiceBottomSheet(
                 this,
-                "导出巡礼手帐",
-                "生成高清竖版战绩长图或导出归档数据文件",
-                new String[] {"生成巡礼战绩长图", "导出手帐数据文件"},
+                "导出与备份巡礼手帐",
+                "生成高清竖版战绩长图、导出归档或进行完整 ZIP 备份恢复",
+                new String[] {"生成巡礼战绩长图", "导出手帐数据文件", "完整备份与恢复 (.zip)"},
                 new String[] {
                         "直存系统相册「巡礼相机」或分享高清竖版手帐长图",
-                        "导出原本的巡礼记录归档文件以便备份分享"
+                        "导出原本的巡礼记录归档文件以便备份分享",
+                        "打包文字与实拍图，支持跨机无损去重恢复"
                 },
-                new String[] {"long_image", "data_file"},
+                new String[] {"long_image", "data_file", "backup_zip"},
                 "",
                 selected -> {
                     if ("long_image".equals(selected)) {
                         openDiaryLongImageSheet();
+                    } else if ("backup_zip".equals(selected)) {
+                        openBackupRestoreSheet();
                     } else {
                         showExportFormatDialog();
                     }
                 }
         );
+    }
+
+    private void openBackupRestoreSheet() {
+        flushPendingDeleteNow();
+        final android.content.Context appContext = getApplicationContext();
+        final int fallbackRecordCount = currentRecords.size();
+        backgroundExecutor.execute(() -> {
+            int totalRecords = fallbackRecordCount;
+            int localPhotoCount = 0;
+            try {
+                PilgrimBackupRestoreHelper.LocalDiaryBackupStats stats =
+                        PilgrimBackupRestoreHelper.inspectLocalStats(appContext);
+                if (stats != null) {
+                    totalRecords = stats.totalRecords;
+                    localPhotoCount = stats.localPhotoCount;
+                }
+            } catch (Exception ignored) {
+                // Fall back to in-memory count
+            }
+            final int finalTotalRecords = totalRecords;
+            final int finalLocalPhotoCount = localPhotoCount;
+            runSafelyOnUiThread(() -> PilgrimBackupSheet.show(
+                    PilgrimDiaryActivity.this,
+                    finalTotalRecords,
+                    finalLocalPhotoCount,
+                    new PilgrimBackupSheet.Callbacks() {
+                        @Override
+                        public void onRequestExportZip() {
+                            launchBackupZipCreate();
+                        }
+
+                        @Override
+                        public void onRequestImportBackup() {
+                            launchBackupZipOpen();
+                        }
+                    }
+            ));
+        });
+    }
+
+    private void launchBackupZipCreate() {
+        try {
+            String filename = PilgrimBackupRestoreHelper.buildDefaultBackupFilename(System.currentTimeMillis());
+            createBackupZipLauncher.launch(filename);
+        } catch (Exception e) {
+            AppFeedbackBarHelper.show(this, "未找到可用的系统文件保存器", AppFeedbackBarHelper.Tone.ERROR);
+        }
+    }
+
+    private void launchBackupZipOpen() {
+        try {
+            openBackupZipLauncher.launch(PilgrimBackupRestoreHelper.OPEN_BACKUP_MIME_TYPES);
+        } catch (Exception e) {
+            AppFeedbackBarHelper.show(this, "未找到可用的系统文件选择器", AppFeedbackBarHelper.Tone.ERROR);
+        }
+    }
+
+    private void performDiaryBackupExport(@NonNull Uri targetUri) {
+        if (backupTaskRunning) {
+            AppFeedbackBarHelper.show(this, "正在处理备份任务，请稍候", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        flushPendingDeleteNow();
+        backupTaskRunning = true;
+        AppFeedbackBarHelper.show(this, "正在打包日记与实拍照片…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        final android.content.Context appContext = getApplicationContext();
+        backgroundExecutor.execute(() -> {
+            try {
+                PilgrimBackupRestoreHelper.ExportSummary summary =
+                        PilgrimBackupRestoreHelper.exportToUri(appContext, targetUri);
+                runSafelyOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            "已备份 " + summary.recordCount + " 篇日记（含 " + summary.photoCount + " 张照片）",
+                            AppFeedbackBarHelper.Tone.SUCCESS
+                    );
+                });
+            } catch (Exception e) {
+                String detail = e.getMessage();
+                String errorMsg = isBlank(detail) ? "备份导出失败，请稍后重试" : ("备份导出失败：" + detail.trim());
+                runSafelyOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            errorMsg,
+                            AppFeedbackBarHelper.Tone.ERROR
+                    );
+                });
+            }
+        });
+    }
+
+    private void performDiaryBackupRestore(@NonNull Uri sourceUri) {
+        if (backupTaskRunning) {
+            AppFeedbackBarHelper.show(this, "正在处理备份任务，请稍候", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        flushPendingDeleteNow();
+        backupTaskRunning = true;
+        AppFeedbackBarHelper.show(this, "正在校验并恢复备份档案…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        final android.content.Context appContext = getApplicationContext();
+        backgroundExecutor.execute(() -> {
+            try {
+                PilgrimBackupRestoreHelper.RestoreSummary summary =
+                        PilgrimBackupRestoreHelper.restoreFromUri(appContext, sourceUri);
+                runSafelyOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    loadRecords();
+                    AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            "恢复完成：新增 " + summary.importedCount + " 篇（跳过重复 " + summary.skippedDuplicates + " 篇）",
+                            AppFeedbackBarHelper.Tone.SUCCESS
+                    );
+                });
+            } catch (Exception e) {
+                String detail = e.getMessage();
+                String errorMsg = isBlank(detail) ? "备份恢复失败，请确认文件格式有效" : ("备份恢复失败：" + detail.trim());
+                runSafelyOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            errorMsg,
+                            AppFeedbackBarHelper.Tone.ERROR
+                    );
+                });
+            }
+        });
     }
 
     private void openDiaryLongImageSheet() {
@@ -2043,7 +2305,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         pbDiaryLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
         tvDiaryLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
         if (btnExportDiary != null) {
-            btnExportDiary.setEnabled(!loading && !currentRecords.isEmpty());
+            btnExportDiary.setEnabled(!loading);
         }
         if (loading) {
             cardDiaryEmpty.setVisibility(View.GONE);
@@ -2055,7 +2317,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         if (btnExportDiary == null) {
             return;
         }
-        btnExportDiary.setEnabled(!currentRecords.isEmpty());
+        btnExportDiary.setEnabled(true);
     }
 
     private String formatTimestamp(long timestamp) {

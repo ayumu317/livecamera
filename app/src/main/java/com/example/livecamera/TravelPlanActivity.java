@@ -5,6 +5,7 @@ import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -15,9 +16,12 @@ import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -40,6 +44,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -60,6 +65,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     public static final String EXTRA_PLACE_LATITUDE = "extra_place_latitude";
     public static final String EXTRA_PLACE_LONGITUDE = "extra_place_longitude";
     public static final String EXTRA_PLAN_ID = "extra_plan_id";
+    private static final long ONSITE_RADAR_REFRESH_INTERVAL_MS = 25_000L;
 
     private enum EmptyMode {
         LOGGED_OUT,
@@ -70,6 +76,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     private TourAuthSession authSession;
     private TourInfoApiClient tourInfoApiClient;
     private TravelDepartureHelper departureHelper;
+    private NativeLocationHelper nativeLocationHelper;
 
     private View layoutTravelPlanHeader;
     private View scrollTravelPlanContent;
@@ -119,11 +126,32 @@ public class TravelPlanActivity extends AppCompatActivity {
     private MaterialButton btnExportPlanLongImage;
     private MaterialButton btnPinPlanShortcut;
     private MaterialButton btnToggleCompanionNotification;
+    private MaterialButton btnToggleOnsiteRadar;
     private MaterialButton btnExportSystemCalendar;
     private LinearLayout layoutTravelTopologyPanel;
     private RouteTopologyCanvasView viewTravelTopologyCanvas;
     private TextView tvTravelTopologyHint;
+    private MaterialCardView cardTravelOnsiteRadar;
+    private TextView tvOnsiteRadarTitle;
+    private TextView tvOnsiteRadarSubtitle;
+    private MaterialButton btnOnsiteRadarRefresh;
+    private LinearLayout layoutOnsiteRadarActions;
+    private MaterialButton btnOnsiteRadarShoot;
+    private MaterialButton btnOnsiteRadarCheckIn;
     private boolean travelTopologyExpanded = false;
+    private boolean onsiteRadarActive = false;
+    private boolean onsiteRadarLocating = false;
+    private boolean activityResumed = false;
+    private final Handler onsiteRadarHandler = new Handler(Looper.getMainLooper());
+    @Nullable
+    private TravelOnsiteRadarHelper.RadarSnapshot currentRadarSnapshot;
+    @Nullable
+    private String onsiteRadarStatusMessage;
+    private final Runnable onsiteRadarRefreshRunnable = () -> {
+        if (onsiteRadarActive && activityResumed && !isFinishing() && !isDestroyed()) {
+            requestOnsiteRadarLocationFix(false);
+        }
+    };
     @Nullable
     private RouteTopologyHelper.TopologyModel activeTravelTopologyModel;
     private LinearLayout layoutTravelTimeline;
@@ -165,6 +193,19 @@ public class TravelPlanActivity extends AppCompatActivity {
                 }
             });
 
+    private final ActivityResultLauncher<String[]> locationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), grantMap -> {
+                boolean fineGranted = grantMap != null
+                        && Boolean.TRUE.equals(grantMap.get(Manifest.permission.ACCESS_FINE_LOCATION));
+                boolean coarseGranted = grantMap != null
+                        && Boolean.TRUE.equals(grantMap.get(Manifest.permission.ACCESS_COARSE_LOCATION));
+                if (fineGranted || coarseGranted || hasForegroundLocationPermission()) {
+                    startOnsiteRadar();
+                } else {
+                    showToast("未授予定位权限，无法开启现场近点雷达");
+                }
+            });
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -173,6 +214,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         authSession = new TourAuthSession(this);
         tourInfoApiClient = TourManagementBackendConfig.newClient(this);
         departureHelper = new TravelDepartureHelper(this);
+        nativeLocationHelper = new NativeLocationHelper(this);
         readCurrentPlaceExtras();
         bindViews();
         applyWindowInsets();
@@ -187,6 +229,7 @@ public class TravelPlanActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         String activeThemeKey = AppThemeStyler.getSavedThemeKey(this);
         boolean themeChanged = false;
         if (!activeThemeKey.equals(lastThemeKey)) {
@@ -205,13 +248,37 @@ public class TravelPlanActivity extends AppCompatActivity {
             lastUserId = currentUserId;
             loadTravelPlans();
         } else if (!themeChanged && currentOverview != null) {
+            reevaluateRadarSnapshotForCurrentPlan();
             renderStopTimeline(currentDisplayedStops, AppThemeStyler.resolvePalette(this));
+        }
+        if (onsiteRadarActive) {
+            if (hasForegroundLocationPermission()) {
+                requestOnsiteRadarLocationFix(false);
+            } else {
+                stopOnsiteRadar(false);
+            }
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        activityResumed = false;
+        onsiteRadarHandler.removeCallbacks(onsiteRadarRefreshRunnable);
+        onsiteRadarLocating = false;
+        if (nativeLocationHelper != null) {
+            nativeLocationHelper.stop();
         }
     }
 
     @Override
     protected void onDestroy() {
+        AppFeedbackBarHelper.dismissActive(this, false);
         super.onDestroy();
+        onsiteRadarHandler.removeCallbacksAndMessages(null);
+        if (nativeLocationHelper != null) {
+            nativeLocationHelper.stop();
+        }
         if (progressBarAnimator != null) {
             progressBarAnimator.cancel();
             progressBarAnimator = null;
@@ -219,6 +286,12 @@ public class TravelPlanActivity extends AppCompatActivity {
         if (tourInfoApiClient != null) {
             tourInfoApiClient.cancelAll();
         }
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        UiMotionHelper.applyBackTransition(this);
     }
 
     private void applyWindowInsets() {
@@ -307,10 +380,18 @@ public class TravelPlanActivity extends AppCompatActivity {
         btnExportPlanLongImage = findViewById(R.id.btnExportPlanLongImage);
         btnPinPlanShortcut = findViewById(R.id.btnPinPlanShortcut);
         btnToggleCompanionNotification = findViewById(R.id.btnToggleCompanionNotification);
+        btnToggleOnsiteRadar = findViewById(R.id.btnToggleOnsiteRadar);
         btnExportSystemCalendar = findViewById(R.id.btnExportSystemCalendar);
         layoutTravelTopologyPanel = findViewById(R.id.layoutTravelTopologyPanel);
         viewTravelTopologyCanvas = findViewById(R.id.viewTravelTopologyCanvas);
         tvTravelTopologyHint = findViewById(R.id.tvTravelTopologyHint);
+        cardTravelOnsiteRadar = findViewById(R.id.cardTravelOnsiteRadar);
+        tvOnsiteRadarTitle = findViewById(R.id.tvOnsiteRadarTitle);
+        tvOnsiteRadarSubtitle = findViewById(R.id.tvOnsiteRadarSubtitle);
+        btnOnsiteRadarRefresh = findViewById(R.id.btnOnsiteRadarRefresh);
+        layoutOnsiteRadarActions = findViewById(R.id.layoutOnsiteRadarActions);
+        btnOnsiteRadarShoot = findViewById(R.id.btnOnsiteRadarShoot);
+        btnOnsiteRadarCheckIn = findViewById(R.id.btnOnsiteRadarCheckIn);
         layoutTravelTimeline = findViewById(R.id.layoutTravelTimeline);
         layoutTravelTimelineEmpty = findViewById(R.id.layoutTravelTimelineEmpty);
         ivTimelineEmptyPin = findViewById(R.id.ivTimelineEmptyPin);
@@ -375,6 +456,33 @@ public class TravelPlanActivity extends AppCompatActivity {
                 UiMotionHelper.confirm(view);
                 handleCompanionNotificationToggle();
             });
+        }
+        if (btnToggleOnsiteRadar != null) {
+            UiMotionHelper.attachSpringPress(btnToggleOnsiteRadar);
+            btnToggleOnsiteRadar.setOnClickListener(view -> {
+                UiMotionHelper.confirm(view);
+                handleOnsiteRadarToggle();
+            });
+        }
+        if (btnOnsiteRadarRefresh != null) {
+            UiMotionHelper.attachSpringPress(btnOnsiteRadarRefresh);
+            btnOnsiteRadarRefresh.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                requestOnsiteRadarLocationFix(true);
+            });
+        }
+        if (btnOnsiteRadarShoot != null) {
+            UiMotionHelper.attachSpringPress(btnOnsiteRadarShoot);
+            btnOnsiteRadarShoot.setOnClickListener(view -> {
+                if (currentRadarSnapshot != null && currentRadarSnapshot.nearestUncheckedStop != null) {
+                    UiMotionHelper.tick(view);
+                    openGhostCameraForStop(currentRadarSnapshot.nearestUncheckedStop);
+                }
+            });
+        }
+        if (btnOnsiteRadarCheckIn != null) {
+            UiMotionHelper.attachSpringPress(btnOnsiteRadarCheckIn);
+            btnOnsiteRadarCheckIn.setOnClickListener(this::handleOnsiteRadarArrivalCheckIn);
         }
         if (btnExportSystemCalendar != null) {
             UiMotionHelper.attachSpringPress(btnExportSystemCalendar);
@@ -531,6 +639,12 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (btnToggleCompanionNotification != null) {
             updateCompanionNotificationButton(palette);
+        }
+        if (btnToggleOnsiteRadar != null) {
+            updateOnsiteRadarButton(palette);
+        }
+        if (cardTravelOnsiteRadar != null) {
+            renderOnsiteRadarCard(palette);
         }
         if (btnExportSystemCalendar != null) {
             styleOutlinePillButton(btnExportSystemCalendar, palette);
@@ -826,6 +940,9 @@ public class TravelPlanActivity extends AppCompatActivity {
         if (layoutTravelTopologyPanel != null) {
             layoutTravelTopologyPanel.setVisibility(View.GONE);
         }
+        if (cardTravelOnsiteRadar != null) {
+            cardTravelOnsiteRadar.setVisibility(View.GONE);
+        }
         tvDetailPlanStatus.setVisibility(View.GONE);
         layoutDetailOverviewHeader.setVisibility(View.GONE);
         layoutTimelineHeader.setVisibility(View.GONE);
@@ -845,6 +962,9 @@ public class TravelPlanActivity extends AppCompatActivity {
         travelTopologyExpanded = false;
         if (layoutTravelTopologyPanel != null) {
             layoutTravelTopologyPanel.setVisibility(View.GONE);
+        }
+        if (cardTravelOnsiteRadar != null) {
+            cardTravelOnsiteRadar.setVisibility(View.GONE);
         }
         tvDetailPlanStatus.setVisibility(View.GONE);
         layoutDetailOverviewHeader.setVisibility(View.GONE);
@@ -913,6 +1033,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             layoutDetailSummaryBlock.setVisibility(View.GONE);
         }
 
+        reevaluateRadarSnapshotForCurrentPlan();
         renderStopTimeline(currentDisplayedStops, palette);
         UiMotionHelper.softFadeSlideIn(layoutDetailOverviewHeader, dp(8));
     }
@@ -929,6 +1050,9 @@ public class TravelPlanActivity extends AppCompatActivity {
             activeTravelTopologyModel = null;
             if (layoutTravelTopologyPanel != null) {
                 layoutTravelTopologyPanel.setVisibility(View.GONE);
+            }
+            if (cardTravelOnsiteRadar != null) {
+                cardTravelOnsiteRadar.setVisibility(View.GONE);
             }
             if (layoutDepartureProgressBlock != null) {
                 layoutDepartureProgressBlock.setVisibility(View.GONE);
@@ -1017,8 +1141,34 @@ public class TravelPlanActivity extends AppCompatActivity {
             tvStopName.setTextColor(palette.textPrimary);
 
             boolean hasCoordinates = TravelDepartureHelper.hasValidCoordinates(attraction);
-            tvStopBadge.setText(hasCoordinates ? "含坐标" : "待前往");
-            styleStopBadge(tvStopBadge, hasCoordinates, palette);
+            TravelOnsiteRadarHelper.StopDistance liveDistance = (onsiteRadarActive && currentRadarSnapshot != null)
+                    ? currentRadarSnapshot.distancesByKey.get(TravelDepartureHelper.buildStopKey(attraction))
+                    : null;
+            if (liveDistance != null) {
+                tvStopBadge.setVisibility(View.GONE);
+                if (tvStopName.getParent() instanceof LinearLayout) {
+                    LinearLayout headerRow = (LinearLayout) tvStopName.getParent();
+                    TextView tvDistancePill = new TextView(this);
+                    tvDistancePill.setText(liveDistance.formattedBadge);
+                    tvDistancePill.setTextSize(10.5f);
+                    tvDistancePill.setTypeface(null, Typeface.BOLD);
+                    tvDistancePill.setIncludeFontPadding(false);
+                    tvDistancePill.setMaxLines(1);
+                    tvDistancePill.setEllipsize(TextUtils.TruncateAt.END);
+                    tvDistancePill.setPadding(dp(8), dp(3), dp(8), dp(3));
+                    styleOnsiteRadarDistanceBadge(tvDistancePill, liveDistance.withinArrivalRadius, palette);
+                    LinearLayout.LayoutParams distLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                    );
+                    distLp.setMarginStart(dp(8));
+                    headerRow.addView(tvDistancePill, distLp);
+                }
+            } else {
+                tvStopBadge.setVisibility(View.VISIBLE);
+                tvStopBadge.setText(hasCoordinates ? "含坐标" : "待前往");
+                styleStopBadge(tvStopBadge, hasCoordinates, palette);
+            }
 
             if (!isBlank(attraction.getAddress())) {
                 layoutStopAddress.setVisibility(View.VISIBLE);
@@ -1065,10 +1215,17 @@ public class TravelPlanActivity extends AppCompatActivity {
                     }
                     TravelDepartureHelper.ProgressSummary summary =
                             updateDepartureProgressSection(currentDisplayedStops, activePalette, true);
+                    if (onsiteRadarActive && currentRadarSnapshot != null) {
+                        reevaluateRadarSnapshotForCurrentPlan();
+                        renderOnsiteRadarCard(activePalette);
+                        updateOnsiteRadarButton(activePalette);
+                    }
                     if (nowChecked && summary != null && summary.isAllCompleted) {
                         UiMotionHelper.pulseMorph(tvDepartureProgressPill);
-                        showToast("本路线全部站点已完成打卡");
                     }
+                    String stopKey = TravelDepartureHelper.buildStopKey(attraction);
+                    String stopName = valueOrDefault(attraction.getAttractionName(), "当前站点");
+                    showStopCheckInUndoBar(selectedPlanId, stopKey, stopName, nowChecked);
                 });
             }
 
@@ -1204,10 +1361,12 @@ public class TravelPlanActivity extends AppCompatActivity {
         boolean canPinShortcut = hasSelectedPlan
                 && PilgrimShortcutHelper.isPinShortcutSupported(this);
         boolean canToggleCompanion = hasSelectedPlan && !stops.isEmpty();
+        boolean canShowOnsiteRadar = !stops.isEmpty();
         boolean canExportCalendar = hasSelectedPlan;
 
         syncCurrentPlanShortcut(stops, summary);
         refreshTravelTopologyView(stops, palette);
+        renderOnsiteRadarCard(palette);
 
         if (btnSortByNearest != null) {
             btnSortByNearest.setVisibility(canSortByNearest ? View.VISIBLE : View.GONE);
@@ -1245,6 +1404,12 @@ public class TravelPlanActivity extends AppCompatActivity {
                 updateCompanionNotificationButton(palette);
             }
         }
+        if (btnToggleOnsiteRadar != null) {
+            btnToggleOnsiteRadar.setVisibility(canShowOnsiteRadar ? View.VISIBLE : View.GONE);
+            if (canShowOnsiteRadar) {
+                updateOnsiteRadarButton(palette);
+            }
+        }
         if (btnExportSystemCalendar != null) {
             btnExportSystemCalendar.setVisibility(canExportCalendar ? View.VISIBLE : View.GONE);
             if (canExportCalendar) {
@@ -1258,6 +1423,7 @@ public class TravelPlanActivity extends AppCompatActivity {
                             || canShowTopologyTools
                             || canPinShortcut
                             || canToggleCompanion
+                            || canShowOnsiteRadar
                             || canExportCalendar)
                             ? View.VISIBLE
                             : View.GONE
@@ -1430,6 +1596,326 @@ public class TravelPlanActivity extends AppCompatActivity {
         } else {
             styleOutlinePillButton(btnToggleCompanionNotification, palette);
         }
+    }
+
+    private boolean hasForegroundLocationPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void handleOnsiteRadarToggle() {
+        if (onsiteRadarActive) {
+            stopOnsiteRadar(true);
+            return;
+        }
+        if (currentDisplayedStops.isEmpty()) {
+            showToast("当前计划暂无站点");
+            return;
+        }
+        if (!hasForegroundLocationPermission()) {
+            locationPermissionLauncher.launch(new String[] {
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+            });
+            return;
+        }
+        startOnsiteRadar();
+    }
+
+    private void startOnsiteRadar() {
+        onsiteRadarActive = true;
+        onsiteRadarStatusMessage = null;
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        updateOnsiteRadarButton(palette);
+        renderOnsiteRadarCard(palette);
+        if (cardTravelOnsiteRadar != null) {
+            UiMotionHelper.softFadeSlideIn(cardTravelOnsiteRadar, dp(6));
+        }
+        requestOnsiteRadarLocationFix(true);
+    }
+
+    private void stopOnsiteRadar(boolean showFeedbackToast) {
+        boolean wasActive = onsiteRadarActive || currentRadarSnapshot != null;
+        onsiteRadarActive = false;
+        onsiteRadarLocating = false;
+        onsiteRadarStatusMessage = null;
+        currentRadarSnapshot = null;
+        onsiteRadarHandler.removeCallbacks(onsiteRadarRefreshRunnable);
+        if (nativeLocationHelper != null) {
+            nativeLocationHelper.stop();
+        }
+        if (cardTravelOnsiteRadar != null) {
+            cardTravelOnsiteRadar.setVisibility(View.GONE);
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        updateOnsiteRadarButton(palette);
+        if (wasActive && !currentDisplayedStops.isEmpty()) {
+            renderStopTimeline(currentDisplayedStops, palette);
+        }
+        if (showFeedbackToast) {
+            showToast("已关闭现场近点雷达");
+        }
+    }
+
+    private void requestOnsiteRadarLocationFix(boolean showSearchingState) {
+        if (!onsiteRadarActive || isFinishing() || isDestroyed() || nativeLocationHelper == null) {
+            return;
+        }
+        onsiteRadarHandler.removeCallbacks(onsiteRadarRefreshRunnable);
+        if (!hasForegroundLocationPermission()) {
+            stopOnsiteRadar(false);
+            return;
+        }
+        onsiteRadarLocating = true;
+        if (showSearchingState && currentRadarSnapshot == null) {
+            onsiteRadarStatusMessage = null;
+        }
+        AppThemeStyler.Palette startPalette = AppThemeStyler.resolvePalette(this);
+        renderOnsiteRadarCard(startPalette);
+
+        nativeLocationHelper.startSingleLocation(new DeviceLocationProvider.LocationCallback() {
+            @Override
+            public void onSuccess(double latitude, double longitude, @Nullable String address) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !onsiteRadarActive) {
+                        return;
+                    }
+                    onsiteRadarLocating = false;
+                    onsiteRadarStatusMessage = null;
+                    java.util.Set<String> checkedKeys = departureHelper != null && selectedPlanId > 0
+                            ? departureHelper.getCheckedStopKeys(selectedPlanId)
+                            : java.util.Collections.emptySet();
+                    currentRadarSnapshot = TravelOnsiteRadarHelper.evaluate(
+                            latitude,
+                            longitude,
+                            currentDisplayedStops,
+                            checkedKeys,
+                            System.currentTimeMillis()
+                    );
+                    AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(TravelPlanActivity.this);
+                    if (!currentDisplayedStops.isEmpty()) {
+                        renderStopTimeline(currentDisplayedStops, palette);
+                    } else {
+                        renderOnsiteRadarCard(palette);
+                        updateOnsiteRadarButton(palette);
+                    }
+                    scheduleNextOnsiteRadarRefresh();
+                });
+            }
+
+            @Override
+            public void onFailure(@NonNull String reason) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || !onsiteRadarActive) {
+                        return;
+                    }
+                    onsiteRadarLocating = false;
+                    onsiteRadarStatusMessage = reason;
+                    renderOnsiteRadarCard(AppThemeStyler.resolvePalette(TravelPlanActivity.this));
+                    scheduleNextOnsiteRadarRefresh();
+                });
+            }
+        });
+    }
+
+    private void scheduleNextOnsiteRadarRefresh() {
+        onsiteRadarHandler.removeCallbacks(onsiteRadarRefreshRunnable);
+        if (onsiteRadarActive && activityResumed && !isFinishing() && !isDestroyed()) {
+            onsiteRadarHandler.postDelayed(onsiteRadarRefreshRunnable, ONSITE_RADAR_REFRESH_INTERVAL_MS);
+        }
+    }
+
+    private void reevaluateRadarSnapshotForCurrentPlan() {
+        if (!onsiteRadarActive || currentRadarSnapshot == null) {
+            return;
+        }
+        java.util.Set<String> checkedKeys = departureHelper != null && selectedPlanId > 0
+                ? departureHelper.getCheckedStopKeys(selectedPlanId)
+                : java.util.Collections.emptySet();
+        currentRadarSnapshot = TravelOnsiteRadarHelper.evaluate(
+                currentRadarSnapshot.userLatitude,
+                currentRadarSnapshot.userLongitude,
+                currentDisplayedStops,
+                checkedKeys,
+                currentRadarSnapshot.capturedAtMs
+        );
+    }
+
+    private void handleOnsiteRadarArrivalCheckIn(@NonNull View anchorView) {
+        if (currentRadarSnapshot == null
+                || !currentRadarSnapshot.hasArrivalMatch
+                || currentRadarSnapshot.nearestUncheckedStop == null
+                || departureHelper == null
+                || selectedPlanId <= 0) {
+            return;
+        }
+        TourTravelAttractionResult targetStop = currentRadarSnapshot.nearestUncheckedStop;
+        String stopKey = TravelDepartureHelper.buildStopKey(targetStop);
+        if (isBlank(stopKey)) {
+            return;
+        }
+        departureHelper.setStopChecked(selectedPlanId, stopKey, true);
+        UiMotionHelper.confirm(anchorView);
+        reevaluateRadarSnapshotForCurrentPlan();
+
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        renderStopTimeline(currentDisplayedStops, palette);
+        TravelDepartureHelper.ProgressSummary summary =
+                departureHelper.calculateProgress(selectedPlanId, currentDisplayedStops);
+        if (summary.isAllCompleted && tvDepartureProgressPill != null) {
+            UiMotionHelper.pulseMorph(tvDepartureProgressPill);
+        }
+        String stopName = valueOrDefault(targetStop.getAttractionName(), "当前站点");
+        showStopCheckInUndoBar(selectedPlanId, stopKey, stopName, true);
+    }
+
+    private void showStopCheckInUndoBar(
+            int planId,
+            @NonNull String stopKey,
+            @NonNull String stopName,
+            boolean checked
+    ) {
+        final boolean previousChecked = !checked;
+        AppFeedbackBarHelper.showUndo(
+                this,
+                checked ? "✓ 已打卡「" + stopName + "」" : "已取消打卡「" + stopName + "」",
+                "撤销",
+                AppFeedbackBarHelper.DEFAULT_UNDO_DURATION_MS,
+                () -> {
+                    if (departureHelper == null || planId <= 0 || isBlank(stopKey)) {
+                        return;
+                    }
+                    departureHelper.setStopChecked(planId, stopKey, previousChecked);
+                    if (selectedPlanId == planId) {
+                        AppThemeStyler.Palette revertPalette = AppThemeStyler.resolvePalette(this);
+                        if (onsiteRadarActive && currentRadarSnapshot != null) {
+                            reevaluateRadarSnapshotForCurrentPlan();
+                        }
+                        renderStopTimeline(currentDisplayedStops, revertPalette);
+                        if (onsiteRadarActive && currentRadarSnapshot != null) {
+                            renderOnsiteRadarCard(revertPalette);
+                            updateOnsiteRadarButton(revertPalette);
+                        }
+                    } else {
+                        PilgrimAppWidgetProvider.requestRefresh(this);
+                    }
+                },
+                null
+        );
+    }
+
+    private void updateOnsiteRadarButton(@NonNull AppThemeStyler.Palette palette) {
+        if (btnToggleOnsiteRadar == null) {
+            return;
+        }
+        btnToggleOnsiteRadar.setText(onsiteRadarActive ? "关闭雷达" : "近点雷达");
+        if (onsiteRadarActive && currentRadarSnapshot != null && currentRadarSnapshot.hasArrivalMatch) {
+            int emeraldText = emeraldTextColor(palette);
+            btnToggleOnsiteRadar.setBackgroundTintList(ColorStateList.valueOf(emeraldSoftBgColor(palette)));
+            btnToggleOnsiteRadar.setTextColor(emeraldText);
+            btnToggleOnsiteRadar.setIconTint(ColorStateList.valueOf(emeraldText));
+            btnToggleOnsiteRadar.setStrokeWidth(Math.max(1, dp(1)));
+            btnToggleOnsiteRadar.setStrokeColor(ColorStateList.valueOf(emeraldStrokeColor(palette)));
+            btnToggleOnsiteRadar.setRippleColor(ColorStateList.valueOf(withAlpha(emeraldSolidColor(palette), 42)));
+        } else if (onsiteRadarActive) {
+            styleCreatePlanPillButton(btnToggleOnsiteRadar, palette);
+        } else {
+            styleOutlinePillButton(btnToggleOnsiteRadar, palette);
+        }
+    }
+
+    private void renderOnsiteRadarCard(@NonNull AppThemeStyler.Palette palette) {
+        if (cardTravelOnsiteRadar == null) {
+            return;
+        }
+        if (!onsiteRadarActive || currentDisplayedStops.isEmpty()) {
+            cardTravelOnsiteRadar.setVisibility(View.GONE);
+            return;
+        }
+        cardTravelOnsiteRadar.setVisibility(View.VISIBLE);
+
+        boolean hasArrival = currentRadarSnapshot != null && currentRadarSnapshot.hasArrivalMatch;
+        if (hasArrival) {
+            cardTravelOnsiteRadar.setCardBackgroundColor(emeraldSoftBgColor(palette));
+            cardTravelOnsiteRadar.setStrokeColor(emeraldStrokeColor(palette));
+            cardTravelOnsiteRadar.setStrokeWidth(Math.max(2, dpFloat(1.5f)));
+        } else {
+            cardTravelOnsiteRadar.setCardBackgroundColor(palette.surface);
+            cardTravelOnsiteRadar.setStrokeColor(withAlpha(palette.stroke, palette.isDark ? 190 : 215));
+            cardTravelOnsiteRadar.setStrokeWidth(Math.max(1, dp(1)));
+        }
+
+        if (tvOnsiteRadarTitle != null && tvOnsiteRadarSubtitle != null) {
+            if (currentRadarSnapshot != null) {
+                tvOnsiteRadarTitle.setText(TravelOnsiteRadarHelper.buildBannerTitle(currentRadarSnapshot));
+                tvOnsiteRadarSubtitle.setText(TravelOnsiteRadarHelper.buildBannerSubtitle(currentRadarSnapshot));
+            } else if (!isBlank(onsiteRadarStatusMessage)) {
+                tvOnsiteRadarTitle.setText("近点雷达定位暂不可用");
+                tvOnsiteRadarSubtitle.setText(onsiteRadarStatusMessage.trim());
+            } else {
+                tvOnsiteRadarTitle.setText("近点雷达定位中...");
+                tvOnsiteRadarSubtitle.setText("正在前台获取当前位置，计算各站点实时距离");
+            }
+            tvOnsiteRadarTitle.setTextColor(hasArrival ? emeraldTextColor(palette) : palette.textPrimary);
+            tvOnsiteRadarSubtitle.setTextColor(hasArrival ? palette.textPrimary : palette.textSecondary);
+        }
+
+        if (btnOnsiteRadarRefresh != null) {
+            btnOnsiteRadarRefresh.setText(onsiteRadarLocating ? "定位中" : "刷新");
+            btnOnsiteRadarRefresh.setEnabled(!onsiteRadarLocating);
+            btnOnsiteRadarRefresh.setAlpha(onsiteRadarLocating ? 0.65f : 1f);
+            if (hasArrival) {
+                int emeraldText = emeraldTextColor(palette);
+                btnOnsiteRadarRefresh.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
+                btnOnsiteRadarRefresh.setTextColor(emeraldText);
+                btnOnsiteRadarRefresh.setStrokeWidth(Math.max(1, dp(1)));
+                btnOnsiteRadarRefresh.setStrokeColor(ColorStateList.valueOf(emeraldStrokeColor(palette)));
+            } else {
+                styleCreatePlanPillButton(btnOnsiteRadarRefresh, palette);
+            }
+        }
+
+        if (layoutOnsiteRadarActions != null) {
+            layoutOnsiteRadarActions.setVisibility(hasArrival ? View.VISIBLE : View.GONE);
+        }
+        if (hasArrival) {
+            if (btnOnsiteRadarShoot != null) {
+                int emeraldText = emeraldTextColor(palette);
+                btnOnsiteRadarShoot.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
+                btnOnsiteRadarShoot.setTextColor(emeraldText);
+                btnOnsiteRadarShoot.setStrokeWidth(Math.max(1, dp(1)));
+                btnOnsiteRadarShoot.setStrokeColor(ColorStateList.valueOf(emeraldStrokeColor(palette)));
+                btnOnsiteRadarShoot.setRippleColor(ColorStateList.valueOf(withAlpha(emeraldSolidColor(palette), 38)));
+            }
+            if (btnOnsiteRadarCheckIn != null) {
+                btnOnsiteRadarCheckIn.setBackgroundTintList(ColorStateList.valueOf(emeraldSolidColor(palette)));
+                btnOnsiteRadarCheckIn.setTextColor(emeraldSolidFgColor(palette));
+                btnOnsiteRadarCheckIn.setStrokeWidth(0);
+                btnOnsiteRadarCheckIn.setRippleColor(ColorStateList.valueOf(withAlpha(emeraldSolidFgColor(palette), 44)));
+            }
+        }
+    }
+
+    private void styleOnsiteRadarDistanceBadge(
+            @NonNull TextView badge,
+            boolean withinArrivalRadius,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        if (withinArrivalRadius) {
+            bg.setColor(emeraldSoftBgColor(palette));
+            bg.setStroke(Math.max(1, dp(1)), emeraldStrokeColor(palette));
+            badge.setTextColor(emeraldTextColor(palette));
+        } else {
+            bg.setColor(palette.softPrimaryBg);
+            bg.setStroke(Math.max(1, dp(1)), withAlpha(palette.primary, palette.isDark ? 96 : 64));
+            badge.setTextColor(softAccentTextColor(palette));
+        }
+        badge.setBackground(bg);
     }
 
     private void handleCompanionNotificationToggle() {
@@ -1847,6 +2333,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         currentOverview = null;
         currentServerStops = new ArrayList<>();
         currentDisplayedStops = new ArrayList<>();
+        stopOnsiteRadar(false);
         layoutTravelPlanList.removeAllViews();
         layoutTravelTimeline.removeAllViews();
         if (layoutDepartureProgressBlock != null) {

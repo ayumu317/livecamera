@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.OvershootInterpolator;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.google.android.material.button.MaterialButton;
 
@@ -236,7 +237,13 @@ public class AgentAssistantActivity extends AppCompatActivity {
         }
 
         String ctxJson = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_CONTEXT_JSON);
+        ExternalClueIntentHelper.ExternalIntentResult externalClue = ExternalClueIntentHelper.parseIntent(getIntent());
         TourAgentModels.AgentContextSnapshot ctx = TourAgentModels.AgentContextSnapshot.fromJsonString(ctxJson);
+        if ((ctxJson == null || ctxJson.trim().isEmpty())
+                && externalClue.kind == ExternalClueIntentHelper.ExternalIntentResult.Kind.GEO_URI
+                && (externalClue.hasCoordinates || !externalClue.contextLocationName.isEmpty())) {
+            ctx = buildGeoContextSnapshot(externalClue);
+        }
 
         controller = new AgentAssistantController(
                 this,
@@ -271,6 +278,13 @@ public class AgentAssistantActivity extends AppCompatActivity {
         String prefillPrompt = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_PREFILL_PROMPT);
         if (prefillPrompt != null && !prefillPrompt.trim().isEmpty() && controller != null) {
             controller.prefillComposerInput(prefillPrompt);
+            if (externalClue.kind == ExternalClueIntentHelper.ExternalIntentResult.Kind.NONE && layoutComposer != null) {
+                layoutComposer.post(() -> {
+                    if (!isFinishing() && !isDestroyed() && controller != null) {
+                        controller.notifyExternalClueLoaded("✦ 已载入外部分享线索");
+                    }
+                });
+            }
         }
 
         if (layoutSidebar != null) {
@@ -385,10 +399,91 @@ public class AgentAssistantActivity extends AppCompatActivity {
         applyWindowInsets(insetsTarget);
 
         String requestedTab = getIntent() == null ? TAB_PILGRIM : getIntent().getStringExtra(EXTRA_INITIAL_TAB);
-        selectTab(TAB_MY_PA.equals(requestedTab) ? TAB_MY_PA : TAB_PILGRIM);
+        if (externalClue.kind != ExternalClueIntentHelper.ExternalIntentResult.Kind.NONE) {
+            selectTab(TAB_PILGRIM);
+            applyExternalClueIntent(getIntent(), externalClue);
+        } else {
+            selectTab(TAB_MY_PA.equals(requestedTab) ? TAB_MY_PA : TAB_PILGRIM);
+        }
         refreshSidebar();
 
         ViewCompat.requestApplyInsets(insetsTarget);
+    }
+
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        ExternalClueIntentHelper.ExternalIntentResult externalClue = ExternalClueIntentHelper.parseIntent(intent);
+        if (externalClue.kind != ExternalClueIntentHelper.ExternalIntentResult.Kind.NONE) {
+            applyExternalClueIntent(intent, externalClue);
+            return;
+        }
+        String requestedTab = intent.getStringExtra(EXTRA_INITIAL_TAB);
+        if (requestedTab != null && !requestedTab.trim().isEmpty()) {
+            selectTab(TAB_MY_PA.equals(requestedTab) ? TAB_MY_PA : TAB_PILGRIM);
+        }
+        String prefillPrompt = intent.getStringExtra(EXTRA_PREFILL_PROMPT);
+        if (prefillPrompt != null && !prefillPrompt.trim().isEmpty() && controller != null) {
+            selectTab(TAB_PILGRIM);
+            controller.prefillComposerInput(prefillPrompt);
+            if (layoutComposer != null) {
+                layoutComposer.post(() -> {
+                    if (!isFinishing() && !isDestroyed() && controller != null) {
+                        controller.notifyExternalClueLoaded("✦ 已载入外部分享线索");
+                    }
+                });
+            }
+        }
+    }
+
+    @NonNull
+    private static TourAgentModels.AgentContextSnapshot buildGeoContextSnapshot(
+            @NonNull ExternalClueIntentHelper.ExternalIntentResult externalClue
+    ) {
+        return new TourAgentModels.AgentContextSnapshot(
+                "geo_intent",
+                "",
+                0,
+                externalClue.contextLocationName,
+                "",
+                externalClue.hasCoordinates ? externalClue.latitude : null,
+                externalClue.hasCoordinates ? externalClue.longitude : null,
+                0,
+                "",
+                null,
+                null,
+                "",
+                ""
+        );
+    }
+
+    private void applyExternalClueIntent(
+            @Nullable Intent intent,
+            @NonNull ExternalClueIntentHelper.ExternalIntentResult externalClue
+    ) {
+        if (externalClue.kind == ExternalClueIntentHelper.ExternalIntentResult.Kind.NONE
+                || externalClue.prefillPrompt.isEmpty()) {
+            return;
+        }
+        selectTab(TAB_PILGRIM);
+        if (controller != null) {
+            controller.prefillComposerInput(externalClue.prefillPrompt);
+        }
+        ExternalClueIntentHelper.markIntentHandled(intent);
+        String summary = externalClue.sourceSummary.isEmpty()
+                ? "已载入外部巡礼线索"
+                : externalClue.sourceSummary;
+        final String bannerText = "✦ " + summary;
+        if (layoutComposer != null) {
+            layoutComposer.post(() -> {
+                if (!isFinishing() && !isDestroyed() && controller != null) {
+                    controller.notifyExternalClueLoaded(bannerText);
+                }
+            });
+        } else if (controller != null) {
+            controller.notifyExternalClueLoaded(bannerText);
+        }
     }
 
     private void reserveHeaderActionClearance() {

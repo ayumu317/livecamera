@@ -364,6 +364,12 @@ public final class AgentAssistantController {
         }
     }
 
+    public void notifyExternalClueLoaded(@NonNull String bannerMessage) {
+        if (composerDockHelper != null && !bannerMessage.trim().isEmpty()) {
+            composerDockHelper.highlightComposerClueArrival(bannerMessage.trim());
+        }
+    }
+
     @Nullable
     public String getActiveSessionId() {
         return sessionId == null || sessionId.trim().isEmpty() ? null : sessionId;

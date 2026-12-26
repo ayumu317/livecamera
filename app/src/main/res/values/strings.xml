@@ -65,4 +65,8 @@
     <string name="shortcut_agent_long">打开巡礼助手规划路线</string>
     <string name="widget_pilgrim_label">巡礼手帐 · 晴空卡片</string>
     <string name="widget_pilgrim_description">在桌面查看巡礼足迹、出发打卡进度，并一键拍照识图</string>
+    <string name="process_text_agent_label">问巡礼助手</string>
+    <string name="geo_uri_agent_label">巡礼助手 · 查周边圣地</string>
+    <string name="widget_polaroid_label">圣地拍立得相框</string>
+    <string name="widget_polaroid_description">2×2 桌面相框轮播你的巡礼打卡照片，点一下换下一张</string>
 </resources>

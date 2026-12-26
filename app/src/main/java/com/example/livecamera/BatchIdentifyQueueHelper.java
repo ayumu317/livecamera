@@ -264,4 +264,31 @@ public final class BatchIdentifyQueueHelper {
         items.clear();
         activeIndex = -1;
     }
+
+    public void restoreSnapshot(@Nullable List<QueueItem> snapshotItems, int snapshotActiveIndex) {
+        items.clear();
+        activeIndex = -1;
+        if (snapshotItems == null || snapshotItems.isEmpty()) {
+            return;
+        }
+        for (QueueItem source : snapshotItems) {
+            if (items.size() >= MAX_BATCH_SIZE) {
+                break;
+            }
+            if (source == null) {
+                continue;
+            }
+            QueueItem copy = new QueueItem(source.id, source.imageUri, source.uriKey);
+            copy.status = source.status != null ? source.status : ItemStatus.PENDING;
+            copy.summaryTitle = source.summaryTitle != null ? source.summaryTitle : "";
+            copy.summaryLocation = source.summaryLocation != null ? source.summaryLocation : "";
+            copy.errorMessage = source.errorMessage != null ? source.errorMessage : "";
+            items.add(copy);
+        }
+        if (items.isEmpty()) {
+            activeIndex = -1;
+        } else {
+            activeIndex = Math.max(0, Math.min(snapshotActiveIndex, items.size() - 1));
+        }
+    }
 }

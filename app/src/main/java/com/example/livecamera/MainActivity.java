@@ -71,6 +71,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -706,6 +707,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        AppFeedbackBarHelper.dismissActive(this, false);
         super.onDestroy();
         recognitionLoading = false;
         batchAutoRunning = false;
@@ -903,8 +905,28 @@ public class MainActivity extends AppCompatActivity {
         if (btnBatchClear != null) {
             btnBatchClear.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
+                List<BatchIdentifyQueueHelper.QueueItem> itemsSnapshot = batchQueue.getItems();
+                int activeIdxSnapshot = batchQueue.getActiveIndex();
+                Map<String, ParsedResult> resultSnapshot = new HashMap<>(batchResultCache);
+                Map<String, BatchCachedDisplay> displaySnapshot = new HashMap<>(batchDisplayCache);
+                int clearedCount = batchQueue.size();
                 clearBatchQueue(false);
-                showToast("已清空多图连识队列");
+                if (clearedCount > 0) {
+                    AppFeedbackBarHelper.showUndo(
+                            this,
+                            "已清空 " + clearedCount + " 张待识队列",
+                            "撤销",
+                            AppFeedbackBarHelper.DEFAULT_UNDO_DURATION_MS,
+                            () -> {
+                                batchQueue.restoreSnapshot(itemsSnapshot, activeIdxSnapshot);
+                                batchResultCache.putAll(resultSnapshot);
+                                batchDisplayCache.putAll(displaySnapshot);
+                                selectBatchQueueItem(Math.max(0, activeIdxSnapshot), true);
+                                renderBatchQueueStrip();
+                            },
+                            null
+                    );
+                }
             });
         }
         layoutActionButtons = findViewById(R.id.layoutActionButtons);
@@ -1078,6 +1100,7 @@ public class MainActivity extends AppCompatActivity {
                     openAgentAssistant(false, "", "");
                 } else if (itemId == R.id.nav_my_pa) {
                     AgentAssistantActivity.launchMyPa(this);
+                    UiMotionHelper.applyForwardTransition(this);
                 } else if (itemId == R.id.nav_diary) {
                     openPilgrimDiary();
                 } else if (itemId == R.id.nav_ghost_camera) {
@@ -1744,10 +1767,12 @@ public class MainActivity extends AppCompatActivity {
     private void openSettingsPage() {
         refreshSettingsOnResume = true;
         startActivity(new Intent(this, SettingsActivity.class));
+        UiMotionHelper.applyForwardTransition(this);
     }
 
     private void openAccountPage() {
         startActivity(new Intent(this, AccountActivity.class));
+        UiMotionHelper.applyForwardTransition(this);
     }
 
     private void openTravelPlanPage() {
@@ -1779,6 +1804,7 @@ public class MainActivity extends AppCompatActivity {
             intent.putExtra(TravelPlanActivity.EXTRA_PLACE_LONGITUDE, currentNavigationTarget.longitude);
         }
         startActivity(intent);
+        UiMotionHelper.applyForwardTransition(this);
     }
 
     private void openAgentAssistant(
@@ -1849,6 +1875,7 @@ public class MainActivity extends AppCompatActivity {
             AgentAssistantSheet.show(this, snapshot);
         } else {
             AgentAssistantActivity.launch(this, snapshot);
+            UiMotionHelper.applyForwardTransition(this);
         }
     }
 
@@ -2559,6 +2586,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void openPilgrimDiary() {
         startActivity(new Intent(this, PilgrimDiaryActivity.class));
+        UiMotionHelper.applyForwardTransition(this);
     }
 
     private Uri createTempPhotoUri() throws IOException {
@@ -8395,6 +8423,7 @@ public class MainActivity extends AppCompatActivity {
                     travelIntent.putExtra(TravelPlanActivity.EXTRA_PLAN_ID, parsed.travelPlanId);
                 }
                 startActivity(travelIntent);
+                UiMotionHelper.applyForwardTransition(this);
             }
             return;
         }
@@ -8402,6 +8431,7 @@ public class MainActivity extends AppCompatActivity {
         if (parsed.kind == ShareIntentHelper.ParsedIncomingIntent.Kind.SHARED_TEXT) {
             if (!parsed.sharedTextPrompt.isEmpty()) {
                 AgentAssistantActivity.launchWithPrefillPrompt(this, null, parsed.sharedTextPrompt);
+                UiMotionHelper.applyForwardTransition(this);
             }
             return;
         }
@@ -9650,6 +9680,7 @@ public class MainActivity extends AppCompatActivity {
                             latestDiaryRecord == null ? "" : latestDiaryRecord.localImageUri,
                             diaryStats.latestTimestamp
                     );
+                    PilgrimPolaroidWidgetHelper.savePolaroidEntries(MainActivity.this, allRecords);
                 } catch (Exception ignored) {
                     // Never block diary save on widget snapshot sync
                 }

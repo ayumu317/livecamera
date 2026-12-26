@@ -93,21 +93,20 @@ public class PilgrimAppWidgetProvider extends AppWidgetProvider {
         Context safeContext = appContext != null ? appContext : context;
         try {
             AppWidgetManager manager = AppWidgetManager.getInstance(safeContext);
-            if (manager == null) {
-                return;
+            if (manager != null) {
+                ComponentName component = new ComponentName(safeContext, PilgrimAppWidgetProvider.class);
+                int[] widgetIds = manager.getAppWidgetIds(component);
+                if (widgetIds != null && widgetIds.length > 0) {
+                    PilgrimWidgetStateHelper.WidgetState state =
+                            PilgrimWidgetStateHelper.resolveCurrentState(safeContext);
+                    RemoteViews remoteViews = buildRemoteViews(safeContext, state);
+                    manager.updateAppWidget(widgetIds, remoteViews);
+                }
             }
-            ComponentName component = new ComponentName(safeContext, PilgrimAppWidgetProvider.class);
-            int[] widgetIds = manager.getAppWidgetIds(component);
-            if (widgetIds == null || widgetIds.length == 0) {
-                return;
-            }
-            PilgrimWidgetStateHelper.WidgetState state =
-                    PilgrimWidgetStateHelper.resolveCurrentState(safeContext);
-            RemoteViews remoteViews = buildRemoteViews(safeContext, state);
-            manager.updateAppWidget(widgetIds, remoteViews);
         } catch (Exception e) {
             Log.w(TAG, "Unable to request widget refresh", e);
         }
+        PilgrimPolaroidWidgetProvider.requestRefresh(safeContext);
     }
 
     public static boolean isPinWidgetSupported(@Nullable Context context) {
