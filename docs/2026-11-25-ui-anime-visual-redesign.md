@@ -428,3 +428,217 @@
 - **可滚动通用选择抽屉（`AppThemeStyler.java`）**：
   - 新增 `createSheetScrollContainer(...)` 将 `showChoiceBottomSheet` 与 `showColorThemeBottomSheet` 选项卡片包裹进 `NestedScrollView`（保持公开方法签名不变），解决 6 个以上选项（如在线识图模型列表）在小屏或大字号下可能裁切的问题，并开放 `presentBottomSheet(...)` 为 `public`。
 - **补丁验证**：`scripts\scan-secrets.ps1 -Mode WorkingTree`、`.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest` 全部 **`BUILD SUCCESSFUL`**；全量静态与布局代码核查通过（本轮 `adb devices` 未检测到 `PJZ110` 连接，待下次连接真机后执行 `adb install -r -t` 同步安装）。
+
+---
+
+## 十一、2026-12-19 五批次体验升级总览
+
+在严格遵守零后端 API 破坏性变更、零 Room 数据库结构改动、全量保留既有 `androidTest` 视图契约与 5 套主题（`default` / `mint` / `warm` / `dark` / `system`）对比度规范的前提下，围绕“圣地拍摄—手帐沉淀—行程出发—助手协同—全局交互收口”主链路完成了五批次系统性体验升级。
+
+### 1. 五批次核心能力与交互升级
+
+1. **批 1：同框对照台 2.0 与巡礼纪念卡多模板 2.0**
+   - **同框对照台 2.0（`SceneCompareView`、`SceneCompareExportHelper`、`GhostOverlayCameraActivity`、`dialog_scene_compare.xml`、`activity_ghost_overlay_camera.xml`、`MainActivity`）**：
+     - 实拍图层新增双指缩放（`0.85x–2.2x`）与焦点平移微调对齐，单指拉帘/叠图拖拽与双指手势互不冲突，底部工具条条件展示 `复位对齐` 胶囊；
+     - 新增 `1440px` 高清对照图导出引擎（支持拉帘同框、上下双联、左右双联 3 种构图与 5 主题自适应配色），一键保存相册（`MediaStore`）或拉起系统分享（`FileProvider`）；
+     - 新增 `GhostOverlayCameraActivity` 原画叠层实拍相机（`Camera2` + `TextureView`，支持 `15%–85%` 原画透明度调节、九宫格辅助线、镜像翻转与权限/无相机优雅降级），拍摄完成后直接回填对照台实时比对。
+   - **巡礼纪念卡多模板 2.0（`PilgrimPostcardGenerator`、`PilgrimPostcardSheet`、`dialog_pilgrim_postcard_sheet.xml`、`PilgrimDiaryActivity`）**：
+     - 新增 4 套主题自适应纪念卡模板（晴空拍立得 / 胶片票根 / 日系集章车票 / 星夜黑金），保留原有 `generatePostcardPng(Context, PilgrimRecord)` 签名向后兼容；
+     - 新增 `PilgrimPostcardSheet` 交互预览抽屉（`540×720` 轻量异步实时预览、4 模板横向切换、`显示地点`/`显示解说`/`显示日期` 开关、保存相册与分享纪念卡双操作）。
+2. **批 2：手帐护照统计卡、原图缩放灯箱与待出行出发模式**
+   - **手帐护照与详情增强（`PilgrimPassportHelper`、`dialog_photo_lightbox.xml`、`activity_pilgrim_diary.xml`、`dialog_pilgrim_record_detail.xml`、`PilgrimDiaryActivity`）**：
+     - 在 `scrollDiaryContent` 内新增可折叠「巡礼护照」统计卡（总打卡 / 已点亮作品 / 足迹地点、动漫与国内分布、按频次排序的横向作品印章胶囊，点击即刻筛选，折叠态持久化且筛选/网格模式自动收起）；
+     - 详情页实拍图接入全屏深色缩放灯箱（双指 `1×–3×` 缩放、双击放大、拖拽平移与底部说明栏），并补充「地图导航」「问巡礼助手」快捷操作行。
+   - **待出行出发模式（`TravelDepartureHelper`、`activity_travel_plan.xml`、`item_travel_stop_node.xml`、`TravelPlanActivity`）**：
+     - 新增按路线隔离的本地站点打卡与排序持久化，时间轴顶部展示 `已打卡 X / Y 站` 进度条、`按距离顺路`（基于坐标最近邻贪心排序，无坐标站点顺延末尾）与 `重置顺序`；
+     - 每个站点卡片新增 `打卡 / ✓ 已打卡` 切换胶囊、`↑`/`↓` 上下调序按钮及 `地图导航` / `现场识图` / `问助手` 三联快捷栏。
+3. **批 3：巡礼助手实拍上下文与轨迹聚合、「我的 PA」驾驶舱升级**
+   - **巡礼助手上下文与轨迹聚合（`AgentTraceSummaryHelper`、`view_agent_workspace.xml`、`AgentAssistantController`）**：
+     - 携带实拍图进入助手时在上下文栏展示 `28dp` 圆角缩略图；
+     - 将零散步骤收敛为紧凑可折叠 `Trace` 聚合轨迹卡片（运行中带呼吸圆点与实时摘要，回答完成后自动折叠、支持旋转箭头展开回看）。
+   - **「我的 PA」驾驶舱与弹窗收口（`MyPaCockpitHelper`、`view_my_pa_workspace.xml`、`item_my_pa_task_card.xml`、`item_my_pa_action_card.xml`、`item_my_pa_approval_box.xml`、`MyPaWorkspaceController`）**：
+     - 在线状态卡内新增 3 项 KPI 摘要条（进行中 / 待确认 / 派单中，存在待确认项时琥珀色高亮且点击平滑定位），配对在线状态圆点接入轻量呼吸脉动；
+     - 任务卡与派单卡统一展示 4 阶段中文进度（`已排队` → `执行中` → `待确认` → `已完成`），并将停止任务/解绑设备两处原生 `AlertDialog` 收口为统一主题 `BottomSheetDialog`。
+4. **批 4：首页取景空态氛围、「最近识别」回看条与全 APP 弹窗统一收口**
+   - **首页空态升级与最近识别回看（`RecentRecognitionHelper`、`illustration_journey_auto.xml`、`illustration_journey_domestic.xml`、`strings.xml`、`activity_main.xml`、`MainActivity`）**：
+     - 优化自动/国内模式空态矢量插画在 5 套主题（含夜巡深色）下的通透层次，补充随模式切换的空态引导副文案（载图后自动隐藏，严格守住 `PreviewPresentationTest` 尺寸契约）；
+     - 取景卡片下方新增 `surface_inset` 风格「最近识别」快捷回看条（缩略图 + 摘要 + 相对时间 + `回看 ›`），持久化最近一次识别记录并支持安全回看。
+   - **全 APP 残留 `AlertDialog` 清零（`AppThemeStyler`、`MainActivity`、`PilgrimDiaryActivity`、`SettingsActivity`）**：
+     - `AppThemeStyler` 新增统一 `showConfirmBottomSheet(...)`（28dp 圆角顶栏、拖拽手柄、破坏性操作警示标签与等宽双按钮）；
+     - 清零 `MainActivity`、`PilgrimDiaryActivity`、`SettingsActivity` 与 `MyPaWorkspaceController` 中全部残留 `AlertDialog` / `MaterialAlertDialogBuilder`，全应用统一为 5 主题自适应 `BottomSheetDialog`。
+5. **批 5：长手帐图库性能巡检、360dp 窄屏/大字号防截断与全量实机验收**
+   - 针对长手帐列表与原图/纪念卡预览链路执行图片下采样解码与内存占用优化；
+   - 覆盖 `360dp` 窄屏与系统大字号场景开展按钮、胶囊与多行文案防截断巡检；
+   - 执行密钥扫描、Debug 构建、JVM 单元测试全量回归与真机仪器化 UI 验收。
+
+### 2. 文件变更清单（批 1–4 代码与测试资产）
+
+**新增主代码与布局（11 个）：**
+- `app/src/main/java/com/example/livecamera/SceneCompareExportHelper.java`
+- `app/src/main/java/com/example/livecamera/GhostOverlayCameraActivity.java`
+- `app/src/main/java/com/example/livecamera/PilgrimPostcardSheet.java`
+- `app/src/main/java/com/example/livecamera/PilgrimPassportHelper.java`
+- `app/src/main/java/com/example/livecamera/TravelDepartureHelper.java`
+- `app/src/main/java/com/example/livecamera/AgentTraceSummaryHelper.java`
+- `app/src/main/java/com/example/livecamera/MyPaCockpitHelper.java`
+- `app/src/main/java/com/example/livecamera/RecentRecognitionHelper.java`
+- `app/src/main/res/layout/activity_ghost_overlay_camera.xml`
+- `app/src/main/res/layout/dialog_pilgrim_postcard_sheet.xml`
+- `app/src/main/res/layout/dialog_photo_lightbox.xml`
+
+**新增 JVM 单元测试（7 个）：**
+- `app/src/test/java/com/example/livecamera/SceneCompareExportTest.java`
+- `app/src/test/java/com/example/livecamera/PilgrimPostcardGeneratorTest.java`
+- `app/src/test/java/com/example/livecamera/PilgrimPassportHelperTest.java`
+- `app/src/test/java/com/example/livecamera/TravelDepartureHelperTest.java`
+- `app/src/test/java/com/example/livecamera/AgentTraceSummaryHelperTest.java`
+- `app/src/test/java/com/example/livecamera/MyPaCockpitHelperTest.java`
+- `app/src/test/java/com/example/livecamera/RecentRecognitionHelperTest.java`
+
+**主要修改文件（24 个）：**
+- Java：`AppThemeStyler.java`、`MainActivity.java`、`SceneCompareView.java`、`PilgrimPostcardGenerator.java`、`PilgrimDiaryActivity.java`、`TravelPlanActivity.java`、`SettingsActivity.java`、`AgentAssistantController.java`、`MyPaWorkspaceController.java`
+- 布局与配置：`AndroidManifest.xml`、`activity_main.xml`、`activity_pilgrim_diary.xml`、`activity_travel_plan.xml`、`dialog_pilgrim_record_detail.xml`、`dialog_scene_compare.xml`、`item_travel_stop_node.xml`、`view_agent_workspace.xml`、`view_my_pa_workspace.xml`、`item_my_pa_task_card.xml`、`item_my_pa_action_card.xml`、`item_my_pa_approval_box.xml`、`illustration_journey_auto.xml`、`illustration_journey_domestic.xml`、`strings.xml`
+
+### 3. Codex 交接提示与契约保护
+
+- **零破坏性变更**：未修改 Room 表结构（`PilgrimRecord` 等）及既有服务端接口契约；出发模式打卡/排序与最近识别回看均采用轻量本地 `SharedPreferences` 持久化。
+- **既有测试契约全量保留**：`PreviewPresentationTest`（取景容器等高）、`GlassScanPresentationTest`、`ResultPresentationTest`（`cardResult` 父级链与解说折展）、`SceneReferencePresentationTest`、`DiaryPresentationTest`（`layoutDiaryRecords` 仅容纳记录行、详情与删除按钮文案）、`AccountSettingsPresentationTest`、`AgentAssistantPresentationTest` 均保持兼容。
+- **弹窗规范统一**：后续新增确认或选择弹窗请统一复用 `AppThemeStyler.showConfirmBottomSheet` / `showChoiceBottomSheet` / `applyToBottomSheet` + `presentBottomSheet`，避免重新引入原生 `AlertDialog`。
+
+---
+
+## 十二、2026-12-19 核心大文件模块化索引
+
+为降低后续维护与 Codex 检索成本，本轮对 4 个超长核心 Java 文件实施零功能删减、零行为变更的包级模块化拆分（均位于 `app/src/main/java/com/example/livecamera/`）。后续定位或迭代对应功能时，可直接按以下职责索引跳转，无需在单体大文件中通篇排查。
+
+### 1. 模块化拆分与职责索引表
+
+| 模块群（主文件行数变化） | 文件名（包内路径） | 行数 | 职责定位 |
+| --- | --- | --- | --- |
+| **`PilgrimV01Sheets` 模块群**<br>`5287 → 311`（`-94.1%`） | `PilgrimV01Sheets.java` | 311 | 公开 Facade 门面：保留全部 16 个 `TAG_*` 常量、所有回调/监听接口与 13 个 `public static` 入口签名并转发至各子抽屉。 |
+| | `PilgrimSheetUiKit.java` | 619 | 5 主题 Material 3 抽屉公共 UI 组件、语义配色、`MAIN_HANDLER` 与草稿/Activity 生命周期工具。 |
+| | `PilgrimWorkCandidateSheet.java` | 609 | 作品候选确认（已核验/未核验分组、记忆偏好）与手动纠偏抽屉。 |
+| | `PilgrimLayeredGuideSheet.java` | 528 | 分层导览抽屉与按需深度解析（`explain_detail` + `SceneEvidence` 场景证据卡）。 |
+| | `PilgrimRouteDraftSheet.java` | 2154 | 云端路线草稿、409 冲突对比（覆盖/采用云端）、跨作品合并与路线预览抽屉。 |
+| | `PilgrimActionConfirmSheet.java` | 1240 | 正式行程 `prepare` / `confirm` 确认、站点重排 diff 对比与目标行程切换选择器。 |
+| | `PilgrimInTripAlertsSheet.java` | 228 | 可选「行程中」主动风险提醒开关与实时提醒抽屉。 |
+| **`MainActivity` 模块群**<br>`10952 → 10043`（`-909` 行） | `MainActivity.java` | 10043 | 首页主流程、取景/识图/国内旅行与工作区编排；保留全部 `androidTest` 反射契约及 `applyGatewayLocationResult` 主入口。 |
+| | `MainCompareDialogController.java` | 599 | 全屏同框对照台弹窗、原画叠层实拍相机（`GhostOverlayCameraActivity`）启动与回填、高清导出抽屉与 Glide 加载（经 `Host` 回调解耦）。 |
+| | `MainMediaBitmapHelper.java` | 421 | 临时 `FileProvider` URI 创建、私有实拍/手帐图片落盘与复制、EXIF GPS/旋转修正（`applyExifRotation`）、缩放解码与 Base64 压缩及 URI 工具。 |
+| | `MainLocationSheetHelper.java` | 379 | 目的地候选确认 `BottomSheetDialog`、OSM 来源声明与候选行排版、外部地图导航 Intent/URI 工具（`openMapNavigation`），保障 `dismiss()` 前同步刷新 `currentNavigationTarget`。 |
+| **`AgentAssistantController` 模块群**<br>`5528 → 3469`（`-37.2%`） | `AgentAssistantController.java` | 3469 | 巡礼助手会话主控、流式响应/状态机调度、Trace 轨迹聚合与子模块协同。 |
+| | `AgentProposalCardBinder.java` | 924 | `ProposalRuntimeState`、路线草稿卡、动作提案票据卡、可折叠时间轴站点，以及 `prepare`/`confirm`/409 冲突重准备/`cancel` 状态流转。 |
+| | `AgentSpotCarouselBinder.java` | 571 | 横向圣地打卡轮播卡、手帐打卡徽章、距离/集数标签、外部导航、语境追问条与欢迎页快捷/动态推荐卡。 |
+| | `AgentComposerDockHelper.java` | 973 | 双行输入底座与发送/停止态、推理强度滑块浮层、上下文环用量浮层与压缩触发、携带上下文胶囊/缩略图、思考胶囊、PA 连通状态抽屉及压缩分割线样式。 |
+| **`MyPaWorkspaceController` 模块群**<br>`3498 → 1974`（`-43.6%`） | `MyPaWorkspaceController.java` | 1974 | 「我的 PA」工作区生命周期、配对轮询、驾驶舱 KPI 联动与远程任务操作主控。 |
+| | `MyPaDialogsHelper.java` | 938 | 设备管理抽屉、`DispatchSheetHolder` 远程派单表单抽屉、任务详情抽屉与 `showThemedConfirmBottomSheet`。 |
+| | `MyPaCardBinder.java` | 955 | 任务卡、在线控制区、待确认审批盒、排队/控制动作卡绑定，以及 4 阶段进度与 WCAG 对比度/材质样式。 |
+
+### 2. 契约保护与后续修改红线
+
+- **零功能删减与 100% 反射契约保留**：`MainActivity` 既有全部 34 项 `androidTest` 反射字段/方法契约（含 `applyGatewayLocationResult` 与状态同步时序）100% 原位保留；后续重构禁止删除、改名或迁移被测试反射直接访问的成员。
+- **Facade 公开 API 冻结**：`PilgrimV01Sheets` 保留全部 16 个 `TAG_*` 视图标签常量、所有回调/监听接口与 13 个 `public static` 方法签名，外部调用方与仪器化测试无需改动即可无缝兼容；新增或调整子抽屉逻辑请直接修改对应 `Pilgrim*Sheet.java` 或 `PilgrimSheetUiKit.java`。
+- **包级协作边界**：上述 14 个新拆出文件均为同包 `com.example.livecamera` 内的包级私有（package-private）辅助类/绑定器，未修改 Room 数据表结构（`PilgrimRecord` 等）及后端通信协议。
+
+---
+
+## 十三、2026-12-24 手机系统级深度联动 · Stage 1（Batch S1）
+
+本轮开启「手机端系统级联动」计划，完成并经真机（`PJZ110` / Android 15）实测验证 **Batch S1（随时唤起 & 随手识图）**，严格遵循零后台保活、零启动权限骚扰与 5 主题 WCAG AA 规范：
+
+1. **S1-A｜系统分享面板直达识图 & 助手问路线**
+   - 新增 `ShareIntentHelper.java`（配套 `ShareIntentHelperTest`），支持解析 `ACTION_SEND`（`image/*` 与 `text/plain`）及快捷启动 Intent，并将外部 `content://` 图片安全复制到应用私有捕获目录（`FileProvider`），避免 Android 14/15 临时权限失效；使用一次性标记 Extra 防重复触发而不改写原 `Intent.action`。
+   - `MainActivity` 设为 `singleTop` 并在 `onCreate`/`onNewIntent` 接入分享流；首页取景框下方新增晴空毛玻璃确认条（`cardShareConfirmBanner`），支持确认识别或开启设置项「系统分享自动识图」。
+   - 分享纯文本/链接直达 `AgentAssistantActivity` 并通过 `EXTRA_PREFILL_PROMPT` 预填至输入底座（不自动发送）。
+2. **S1-B｜下拉控制中心快捷磁贴 + 静态/动态/固定桌面快捷方式**
+   - 新增 `PilgrimQuickTileService.java` 与 `res/drawable/ic_qs_pilgrim_tile.xml`（Android 14+ 规范使用 `PendingIntent` + `startActivityAndCollapse`），一键拉起拍照识图，长按直达 `SettingsActivity`（`ACTION_QS_TILE_PREFERENCES`）。
+   - 新增 `res/xml/shortcuts.xml`（拍照识图 / 巡礼手帐 / 巡礼助手）与 `PilgrimShortcutHelper.java`（配套 `PilgrimShortcutHelperTest`）；`TravelPlanActivity` 支持 `EXTRA_PLAN_ID`、实时同步动态快捷方式「继续行程」并提供「固定到桌面」按钮。
+   - 修复 `MainActivity.openCamera()` 在声明 `CAMERA` 权限后的运行时权限校验与按需申请，确保从桌面快捷方式、磁贴及首页按钮均可稳定调起系统相机。
+3. **S1-C｜前景截屏快速载入（零后台、零耗电）**
+   - 新增 `RecentScreenshotDetector.java`（配套 `RecentScreenshotDetectorTest`），仅在 `MainActivity.onResume()` 且用户已主动授权相册读取时，在后台线程单次查询 90 秒内新截屏（兼容 Android/ColorOS `Screenshots` 与中文`截屏/截图`路径），弹出可忽略的毛玻璃胶囊条（`cardRecentScreenshotBanner`）。
+   - `SettingsActivity` 新增「手机系统联动」分组，提供「系统分享自动识图」与「前景截屏快速载入」开关（开启截屏感知时按需申请相册读取权限）。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `34 suites / 213 tests / 0 failures`；`PJZ110` 全量 11 套仪器化测试（10 套既有离线表现 + `MobileIntegrationS1Test`）`OK (31 tests)` + 真机手测全链路通过。
+
+---
+
+## 十四、2026-12-24 手机系统级深度联动 · Stage 2（Batch S2）
+
+本轮完成并经真机（`PJZ110` / Android 15）验收 **Batch S2（4×2 晴空毛玻璃桌面小组件）**，严格采用原生 `RemoteViews` 与纯事件驱动刷新（`updatePeriodMillis="0"`，零定时唤醒）：
+
+1. **三态自动切换与毛玻璃小组件**
+   - 新增 `PilgrimWidgetStateHelper.java`（配套 `PilgrimWidgetStateHelperTest` 9/9）：支持 `ACTIVE_TRIP`（未完成活跃行程：路线名、进度条、下一站）、`RECENT_FOOTPRINT`（最近打卡封面、作品与站数统计，无日记时回退至 `RecentRecognitionHelper` 快照）与 `EMPTY_GUIDE` 三态自动解析，并同步跟随 5 主题浅/深色切换。
+   - 新增 `PilgrimAppWidgetProvider.java`、`res/layout/widget_pilgrim_journey.xml`、`res/xml/pilgrim_app_widget_info.xml` 及 6 组浅/深色液态毛玻璃 drawable；封面图做 `<=240px` 降采样 + 圆角裁剪防 `RemoteViews` Binder 越界；提供 `requestRefresh` 与 API 26+ `requestPinWidget`。
+2. **设置页一键固定 & 事件驱动刷新钩子**
+   - `SettingsActivity` / `activity_settings.xml` 在「手机系统联动」新增 `rowAddHomeWidget`（「4×2 晴空桌面小组件 · 添加到桌面」），切换主题时同步刷新桌面卡片。
+   - 在 `MainActivity`（保存识图快照、保存打卡记录、切换主题）、`PilgrimDiaryActivity`（加载/删除日记并同步 `saveDiarySummarySnapshot`）与 `TravelPlanActivity`（更新出发打卡进度）接入事件驱动刷新。
+3. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `35 suites / 222 tests / 0 failures`；`PJZ110` 全量 12 套仪器化测试（含 `MobileIntegrationS2Test` 3/3）`OK (34 tests)` + 真机桌面手测通过。
+
+---
+
+## 十五、2026-12-24 手机系统级深度联动 · Stage 3（Batch S3）
+
+本轮完成并经真机（`PJZ110` / Android 15）实测验收 **Batch S3（行中实时伴随 & 原生生态联动）**，至此 **Stage 1（手机系统级深度联动 S1–S3）** 全量收官：
+
+1. **S3-A｜出发模式锁屏/通知栏伴随卡片**
+   - 新增 `DepartureNotificationHelper.java`（配套 `DepartureNotificationHelperTest` 8/8）与 `DepartureNotificationReceiver.java`（`exported="false"`）：低打扰静音渠道 `pilgrim_departure_companion`（锁屏可见），展示路线名、`进度 X/Y`、进度条与`下一站`，支持通知栏直操 **「去导航」**、**「已打卡→下一站」**（自动写回 `TravelDepartureHelper` 并同步更新通知、快捷方式与桌面小组件）及 **「结束伴随」**；全站完成后自动切换为非常驻完成通知。
+   - `TravelPlanActivity` 工具栏新增「行中通知」按钮，按需申请 `POST_NOTIFICATIONS`（启动零弹窗），并在 `onResume()` 自动同步通知栏打卡后的最新状态。
+2. **S3-B｜一键写入手机系统日历（零日历权限）**
+   - 新增 `TravelCalendarExportHelper.java`（配套 `TravelCalendarExportHelperTest` 6/6）：构造标准 `Intent.ACTION_INSERT`（`CalendarContract.Events.CONTENT_URI`），预填行程标题、起止日期、首站地点与有序站点清单，免权限直达系统原生新建日程页（天然接入 ColorOS 日程提醒与流体云）。
+3. **S3-C｜相册原图 EXIF 拍摄坐标 & 时间自动联动（兼容 Android 15 Scoped Storage）**
+   - 新增 `PhotoExifMetadataHelper.java`（配套 `PhotoExifMetadataHelperTest` 7/7）：声明 `ACCESS_MEDIA_LOCATION` 并使用 `MediaStore.setRequireOriginal` + Photo Picker / DocumentsUI / OEM 相册（文件名+大小）回溯解析未脱敏 GPS EXIF 与拍摄时间；`ShareIntentHelper.copySharedImageToPrivateCache` 同步保留原图流 EXIF 字节。
+   - `MainActivity` / `activity_main.xml` 新增默认隐藏的 `cardPhotoExifBanner`：选中或分享含 GPS 坐标的实拍原图时自动弹出「照片自带拍摄坐标 · 看地图」（无 GPS 的动漫截图保持隐藏零打扰）；若距离活跃路线未打卡点 `<300m`，直接提示距离并支持 **「一键打卡」**。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `38 suites / 243 tests / 0 failures`；`PJZ110` 真机全量 13 套仪器化测试（含 `MobileIntegrationS3Test` 3/3）`OK (37 tests)` + Android 15 原图 EXIF 修复后回归 `OK (11 tests)` + 真机手测通过。
+
+---
+
+## 十六、2026-12-25 Stage 2：巡礼足迹可视化 & 1080px 路书/战绩长图 + 系统相册直存
+
+本轮完成并经真机（`PJZ110` / Android 15）多轮实测验收 **Stage 2**，严格保护 `DiaryPresentationTest` 列表与文案契约且零 Room Schema 改动：
+
+1. **2A｜1:1 Web Mercator 真实地图底图 + 立体路线拓扑画布**
+   - 新增 `RouteMapTileLoader.java`：内置 `isInMainlandChina` 与标准 Krasovsky `wgs84ToGcj02` 纠偏，基于现有 `OkHttp` + 内存/磁盘瓦片缓存（`cacheDir/map_tiles`）异步拼接真实街道底图（中国大陆高德街道瓦片、海外 Carto Voyager/Dark + OSM 兜底；离线自动回退分层等高线底纹）。
+   - 新增 `RouteTopologyHelper.java` 与 `RouteTopologyCanvasView.java`（配套 `RouteTopologyHelperTest` 8/8）：使用 `EPSG:3857` 精确 1:1 投影消除画布宽高拉伸，渲染立体投影编号定位钉、高对比毛玻璃站名胶囊、带方向箭头与分段距离胶囊的路线连线、真实比例尺与指北针；无坐标记录诚实呈现为「时间脉络」卡。
+   - 双场景挂载：`PilgrimDiaryActivity`（护照下可折叠「足迹路线拓扑」卡 + 后台 EXIF GPS 自动升级）与 `TravelPlanActivity`（出发工具条「路线拓扑」展开面板）。
+2. **2B｜手帐月度时间轴筛选**
+   - 新增 `PilgrimTimelineHelper.java`（配套 `PilgrimTimelineHelperTest` 3/3），在 `PilgrimDiaryActivity` 筛选栏下自动聚合月份胶囊并与原有类型/搜索筛选无缝协同。
+3. **2C｜1080px 战绩/路书长图 + 系统相册《巡礼相机》统一归档**
+   - 新增 `MediaStoreSaveHelper.java`（配套 `MediaStoreSaveHelperTest` 4/4）：免存储权限直写 Android 系统相册 `Pictures/巡礼相机` 专集，并统一赋能 `PilgrimPostcardGenerator` 与 `SceneCompareExportHelper`。
+   - 新增 `PilgrimLongImageGenerator.java`（配套 `PilgrimLongImageGeneratorTest` 5/5）与 `PilgrimLongImageSheet.java` / `dialog_pilgrim_long_image_sheet.xml`：支持从手帐与待出行路线一键渲染含真实地图底图、KPI、拍立得时间轴/编号站点清单的 `1080px` 竖版长图，支持滚动预览、直存系统相册与 `FileProvider` 分享。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `42 suites / 263 tests / 0 failures`；`PJZ110` 真机全量 14 套仪器化测试（含 `Stage2FootprintVisualizationTest` 3/3 真机弹出长图预览抽屉测试与 `DiaryPresentationTest`）`OK (40 tests)` + 真机手测通过。
+
+---
+
+## 十七、2026-12-25 Stage 3：识图工作流 2.0 & 全场景传感器叠影相机
+
+本轮完成并经真机（`PJZ110` / Android 15）实测验收 **Stage 3**，打通识图前裁剪、多图连识及手机传感器辅助拍同款全链路：
+
+1. **3A｜识图前「自动去黑边 + 四边自由裁剪」**
+   - 新增 `DeletterboxCropHelper.java`（配套 `DeletterboxCropHelperTest` 9/9）：纯算法检测上下/左右视频黑边（带暗图防误裁保护，有效区恒 `>=35%`）并支持 EXIF 方向保留的高清私有裁剪输出。
+   - 新增 `CropFrameOverlayView.java` 与 `ImageCropBottomSheet.java` / `dialog_image_crop_sheet.xml`：支持「一键去黑边」「还原全图」与四边/四角自由拖拽；首页取景框右上角在载入图片后自动浮现 `btnCropPreviewImage`（「裁剪去黑边」）。
+2. **3B｜多图排队连识 + 系统多图分享（`ACTION_SEND_MULTIPLE`）**
+   - 新增 `BatchIdentifyQueueHelper.java`（配套 `BatchIdentifyQueueHelperTest` 3/3）：支持最多 6 张队列状态流转与每张识别结果缓存。
+   - `AndroidManifest.xml` 与 `ShareIntentHelper.java` 新增 `ACTION_SEND_MULTIPLE`（`image/*`）解析（`Kind.SHARED_IMAGE_BATCH`）；`MainActivity` / `activity_main.xml` 接入相册多选（`GetMultipleContents`）、横向队列条 `cardBatchQueueStrip` 与稳态串行自动推进（450ms 间隔），保留全部反射契约。
+3. **3C｜幽灵叠影相机 2.0（传感器水平仪 / 罗盘 / 音量键快门）& 高频 1 键入口**
+   - 新增 `GhostCameraSensorHelper.java`（配套 `GhostCameraSensorHelperTest` 6/6）与 `GhostHorizonLevelView.java`：仅在前台注册 `SensorManager`，提供 `±1.5°` 端平变绿与微刻度触觉反馈的电子水平仪、8 方位中文实时罗盘及音量 + / - 物理快门键，支持无原画实景水平仪拍摄与 `EXTRA_OPEN_IN_HOME_ON_CAPTURE` 拍完归档《巡礼相机》并带图回首页。
+   - 入口全场景打通：首页「开始识别」下方双胶囊 `layoutHomeQuickTools`（`水平仪拍摄` | `多图连识`）、结果页原片参考卡左下角 `btnResultGhostCamera`（`◎ 叠影拍同款`）、左侧抽屉 `nav_ghost_camera`（`水平仪 / 叠影相机`）、巡礼助手点位轮播卡（`AgentSpotCarouselBinder`）与待出行路线站点卡（`TravelPlanActivity`）。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）全绿；JVM 单元测试 `45 suites / 281 tests / 0 failures`；`PJZ110` 真机全量 15 套仪器化测试（含 `Stage3WorkflowAndCameraTest` 3/3）`OK (43 tests)` + 首页 3 入口优化回归 `OK (9 tests)` + 真机手测通过。
+
+---
+
+## 十八、Stage S4（手机进阶生态收尾）+ Stage 4（轻反馈与数据安全）落地记录（2026-12-26）
+
+1. **4A｜全系统划词菜单 + `geo:` 坐标协议 + 助手剪贴板线索胶囊**
+   - 新增 `ExternalClueIntentHelper.java`（配套 `ExternalClueIntentHelperTest` 5/5）：纯 JVM 解析 `ACTION_PROCESS_TEXT`、`ACTION_VIEW`（`geo:` 坐标/中文地名）及剪贴板线索（Anitabi、高德/Google/百度/Apple 地图、小红书、B 站、`geo:`、经纬度与纯文本地名），使用 `java.net.URLDecoder` 且通过 `EXTRA_EXTERNAL_CLUE_HANDLED` 防重复触发（不修改 `Intent.action`）。
+   - `AndroidManifest.xml` 为 `AgentAssistantActivity` 注册 `ACTION_PROCESS_TEXT`（`问巡礼助手`）与 `geo:`（`巡礼助手 · 查周边圣地`）；`AgentComposerDockHelper.java` / `view_agent_workspace.xml` 新增输入框右侧「剪贴板」胶囊（仅点击时读取 `ClipboardManager`，满足 Android 12+ 隐私规范），并在剪贴板/外部线索载入时触发输入框轻弹脉冲、确认触感及键盘上方液态玻璃「立即发送」胶囊。
+2. **4B｜2×2「圣地拍立得相框」桌面小组件**
+   - 新增 `PilgrimPolaroidWidgetHelper.java`（配套 `PilgrimPolaroidWidgetHelperTest` 5/5）、`PilgrimPolaroidWidgetProvider.java`、`widget_pilgrim_polaroid.xml`、`pilgrim_polaroid_widget_info.xml` 及浅/深色拍立得相框背景资源（纯 RemoteViews 安全、`updatePeriodMillis="0"`、`<=280px` 圆角裁切）。
+   - 支持点击相片直达巡礼手帐、点击右上角 `↻` 轮播最近 20 张巡礼打卡照；`PilgrimAppWidgetProvider.requestRefresh` 自动联刷拍立得小组件；`SettingsActivity` 新增「2×2 圣地拍立得相框」一键固定入口（`rowAddPolaroidWidget`）。
+3. **4C｜出发模式「现场近点雷达胶囊」**
+   - 新增 `TravelOnsiteRadarHelper.java`（配套 `TravelOnsiteRadarHelperTest` 6/6，抵达阈值 `150m`），接入 `TravelPlanActivity` 工具条「近点雷达」开关与可折叠雷达胶囊（纯前景按需 `NativeLocationHelper`，切后台 `onPause` 自动停表，零后台定位权限）。
+   - 实时在各站点显示 `距你 XXm` 徽标；当距离未打卡站点 `≤150m` 时高亮弹出薄荷抵达卡片，支持一键「◎ 拍同款」或「✓ 立即打卡」并自动推进至下一站。
+4. **4D & 4F｜统一液态玻璃撤销/反馈胶囊、分级触感与平滑过渡**
+   - 新增 `AppFeedbackBarHelper.java`（配套 `AppFeedbackBarHelperTest` 5/5）与 `view_app_feedback_bar.xml`：适配 5 套主题与底部导航/输入法 Inset，保证撤销与延迟提交互斥幂等；接入 `PilgrimDiaryActivity`（删除日记 4.5s 延迟落库可撤销，离页/销毁自动安全提交，完全保留 `DiaryPresentationTest` 契约）、`TravelPlanActivity`（打卡可撤销）、`MainActivity` + `BatchIdentifyQueueHelper.restoreSnapshot`（多图连识队列清空可撤销）。
+   - `UiMotionHelper.java` 新增 `rejectHaptic` / `heavyImpact` 分级触感与 4 组 220ms 轻滑入/出页面过渡动画（兼容 Android 14+ `overrideActivityTransition` 与系统动效关闭状态）。
+5. **4E｜零存储权限手帐完整 ZIP / JSON 备份与恢复**
+   - 新增 `PilgrimBackupRestoreHelper.java`（配套 `PilgrimBackupRestoreHelperTest` 5/5）与 `PilgrimBackupSheet.java`：全程基于 SAF（`CreateDocument` / `OpenDocument`），零存储权限、零 Room 表结构改动；导出 `manifest.json` + 本地实拍图 `.zip`，恢复时自动兼容 `.zip` 与旧版 `.json`，具备防 Zip Slip 路径穿越校验、条目与体积上限保护及按 `(timestamp, animeName, locationName)` 自动去重；同时接入 `PilgrimDiaryActivity` 导出弹窗与 `SettingsActivity`（`rowDiaryBackupRestore`）。
+6. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **50 suites / 307 tests / 0 failures**；`PJZ110` 真机全量 **17 套离线仪器测试（含 `MobileIntegrationS4Test` 4/4 与 `Stage4FeedbackAndBackupTest` 3/3）50/50 通过**；强化 4A 剪贴板/外部线索液态玻璃反馈后复测 `18/18 OK` 且用户真机手测确认满意。

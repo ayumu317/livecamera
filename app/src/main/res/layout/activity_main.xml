@@ -369,6 +369,35 @@
                                 app:layout_constraintTop_toTopOf="parent"
                                 tools:ignore="HardcodedText" />
 
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnCropPreviewImage"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:layout_marginTop="17dp"
+                                android:layout_marginEnd="18dp"
+                                android:elevation="4dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="30dp"
+                                android:paddingStart="11dp"
+                                android:paddingEnd="11dp"
+                                android:stateListAnimator="@null"
+                                android:tag="keep_style"
+                                android:text="裁剪去黑边"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp"
+                                android:textStyle="bold"
+                                android:visibility="gone"
+                                app:backgroundTint="@color/glass_button_background"
+                                app:cornerRadius="999dp"
+                                app:layout_constraintEnd_toEndOf="parent"
+                                app:layout_constraintTop_toTopOf="parent"
+                                app:strokeColor="@color/card_stroke"
+                                app:strokeWidth="1dp"
+                                tools:ignore="HardcodedText" />
+
                             <ImageView
                                 android:id="@+id/ivPreviewIllustration"
                                 android:layout_width="184dp"
@@ -557,6 +586,449 @@
                 </com.google.android.material.card.MaterialCardView>
 
                 <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardBatchQueueStrip"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:tag="surface_inset"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="@color/surface_elevated"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp"
+                    tools:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingStart="12dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvBatchQueueStatus"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:includeFontPadding="false"
+                                android:singleLine="true"
+                                android:text="多图连识队列 · 0/0 已完成"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnBatchStartAll"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="32dp"
+                                android:paddingStart="12dp"
+                                android:paddingEnd="12dp"
+                                android:tag="keep_style"
+                                android:text="连续识别"
+                                android:textAllCaps="false"
+                                android:textColor="@android:color/white"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                app:backgroundTint="@color/brand_primary"
+                                app:cornerRadius="999dp"
+                                app:elevation="0dp"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:id="@+id/btnBatchClear"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="6dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:clickable="true"
+                                android:contentDescription="清空多图队列"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:paddingStart="8dp"
+                                android:paddingEnd="8dp"
+                                android:text="清空"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <HorizontalScrollView
+                            android:id="@+id/hsvBatchQueueThumbs"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="9dp"
+                            android:clipToPadding="false"
+                            android:overScrollMode="never"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/layoutBatchQueueThumbs"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardRecentScreenshotBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:tag="surface_inset"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="@color/surface_elevated"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp"
+                    tools:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="12dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="10dp">
+
+                        <com.google.android.material.imageview.ShapeableImageView
+                            android:id="@+id/ivRecentScreenshotThumb"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="@color/image_placeholder"
+                            android:contentDescription="最近截屏缩略图"
+                            android:scaleType="centerCrop"
+                            tools:ignore="HardcodedText" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="11dp"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvRecentScreenshotTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:includeFontPadding="false"
+                                android:singleLine="true"
+                                android:text="检测到刚截的图"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:id="@+id/tvRecentScreenshotSub"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:ellipsize="end"
+                                android:includeFontPadding="false"
+                                android:singleLine="true"
+                                android:text="刚刚截屏 · 一键载入识图"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11.5sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnLoadRecentScreenshot"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="34dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:tag="keep_style"
+                            android:text="载入"
+                            android:textAllCaps="false"
+                            android:textColor="@android:color/white"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/brand_primary"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/btnDismissRecentScreenshot"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:layout_marginStart="4dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:contentDescription="忽略本次截屏提示"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:text="×"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="18sp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardShareConfirmBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:tag="surface_inset"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="@color/surface_elevated"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp"
+                    tools:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="14dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="10dp">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvShareBannerTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:includeFontPadding="false"
+                                android:singleLine="true"
+                                android:text="已从系统分享载入图片"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold"
+                                tools:ignore="HardcodedText" />
+
+                            <TextView
+                                android:id="@+id/tvShareBannerSub"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="4dp"
+                                android:ellipsize="end"
+                                android:includeFontPadding="false"
+                                android:singleLine="true"
+                                android:text="可切换上方模式后开始，或直接识别"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11.5sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnShareBannerIdentify"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="34dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:tag="keep_style"
+                            android:text="立即识别"
+                            android:textAllCaps="false"
+                            android:textColor="@android:color/white"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/brand_primary"
+                            app:cornerRadius="999dp"
+                            app:elevation="0dp"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/btnShareBannerDismiss"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:layout_marginStart="4dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:contentDescription="关闭分享确认条"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:text="×"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="18sp"
+                            tools:ignore="HardcodedText" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardPhotoExifBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:tag="surface_inset"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="@color/surface_elevated"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="@color/card_stroke"
+                    app:strokeWidth="1dp"
+                    tools:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingStart="14dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvPhotoExifTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:includeFontPadding="false"
+                                    android:singleLine="true"
+                                    android:text="照片自带拍摄坐标"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="13.5sp"
+                                    android:textStyle="bold"
+                                    tools:ignore="HardcodedText" />
+
+                                <TextView
+                                    android:id="@+id/tvPhotoExifSub"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="4dp"
+                                    android:ellipsize="end"
+                                    android:includeFontPadding="false"
+                                    android:singleLine="true"
+                                    android:text=""
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11.5sp"
+                                    tools:ignore="HardcodedText" />
+                            </LinearLayout>
+
+                            <TextView
+                                android:id="@+id/btnPhotoExifDismiss"
+                                android:layout_width="32dp"
+                                android:layout_height="32dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:clickable="true"
+                                android:contentDescription="关闭拍摄坐标提示"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:includeFontPadding="false"
+                                android:text="×"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="18sp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPhotoExifOpenMap"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="32dp"
+                                android:paddingStart="12dp"
+                                android:paddingEnd="12dp"
+                                android:tag="keep_style"
+                                android:text="看地图"
+                                android:textAllCaps="false"
+                                android:textColor="@color/brand_primary"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                app:backgroundTint="@color/chip_brand_background"
+                                app:cornerRadius="999dp"
+                                app:elevation="0dp"
+                                app:strokeColor="@color/card_stroke"
+                                app:strokeWidth="1dp"
+                                tools:ignore="HardcodedText" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnPhotoExifCheckin"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="8dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="32dp"
+                                android:paddingStart="12dp"
+                                android:paddingEnd="12dp"
+                                android:tag="keep_style"
+                                android:text="一键打卡"
+                                android:textAllCaps="false"
+                                android:textColor="@android:color/white"
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                android:visibility="gone"
+                                app:backgroundTint="@color/brand_primary"
+                                app:cornerRadius="999dp"
+                                app:elevation="0dp"
+                                tools:ignore="HardcodedText" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardRecentRecognition"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -679,6 +1151,77 @@
                         android:indeterminateTint="@android:color/white"
                         android:visibility="gone" />
                 </FrameLayout>
+
+                <LinearLayout
+                    android:id="@+id/layoutHomeQuickTools"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:baselineAligned="false"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnHomeGhostCamera"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:minHeight="38dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:stateListAnimator="@null"
+                        android:tag="keep_style"
+                        android:text="水平仪拍摄"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/glass_button_background"
+                        app:cornerRadius="14dp"
+                        app:elevation="0dp"
+                        app:icon="@drawable/ic_camera_shutter"
+                        app:iconGravity="textStart"
+                        app:iconPadding="5dp"
+                        app:iconSize="15dp"
+                        app:iconTint="@color/brand_primary"
+                        app:strokeColor="@color/card_stroke"
+                        app:strokeWidth="1dp"
+                        tools:ignore="HardcodedText" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnBatchIdentifyPick"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:minHeight="38dp"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp"
+                        android:stateListAnimator="@null"
+                        android:tag="keep_style"
+                        android:text="多图连识"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/glass_button_background"
+                        app:cornerRadius="14dp"
+                        app:elevation="0dp"
+                        app:icon="@drawable/ic_gallery_photo"
+                        app:iconGravity="textStart"
+                        app:iconPadding="5dp"
+                        app:iconSize="15dp"
+                        app:iconTint="@color/brand_primary"
+                        app:strokeColor="@color/card_stroke"
+                        app:strokeWidth="1dp"
+                        tools:ignore="HardcodedText" />
+                </LinearLayout>
 
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardResult"
@@ -1052,6 +1595,26 @@
                                                 android:textSize="10sp"
                                                 android:textStyle="bold"
                                                 tools:ignore="HardcodedText,SmallSp" />
+
+                                            <TextView
+                                                android:id="@+id/btnResultGhostCamera"
+                                                android:layout_width="wrap_content"
+                                                android:layout_height="wrap_content"
+                                                android:layout_gravity="bottom|start"
+                                                android:layout_margin="8dp"
+                                                android:background="@drawable/bg_hud_pill"
+                                                android:clickable="true"
+                                                android:focusable="true"
+                                                android:includeFontPadding="false"
+                                                android:paddingStart="10dp"
+                                                android:paddingTop="5dp"
+                                                android:paddingEnd="10dp"
+                                                android:paddingBottom="5dp"
+                                                android:text="◎ 叠影拍同款"
+                                                android:textColor="#A7F3D0"
+                                                android:textSize="11sp"
+                                                android:textStyle="bold"
+                                                tools:ignore="HardcodedText" />
 
                                             <TextView
                                                 android:id="@+id/tvReferenceCompareHint"

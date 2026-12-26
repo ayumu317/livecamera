@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Camera body -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.2,4.5L7.8,6.2H5.2C3.98,6.2 3,7.18 3,8.4V17.8C3,19.02 3.98,20 5.2,20H18.8C20.02,20 21,19.02 21,17.8V8.4C21,7.18 20.02,6.2 18.8,6.2H16.2L14.8,4.5H9.2ZM12,9.2C14.1,9.2 15.8,10.9 15.8,13C15.8,15.1 14.1,16.8 12,16.8C9.9,16.8 8.2,15.1 8.2,13C8.2,10.9 9.9,9.2 12,9.2Z" />
+    <!-- Center aperture dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,11.1A1.9,1.9 0 1,0 12,14.9A1.9,1.9 0 1,0 12,11.1Z" />
+    <!-- Top-right sparkle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M19.5,2.2L20.15,3.85L21.8,4.5L20.15,5.15L19.5,6.8L18.85,5.15L17.2,4.5L18.85,3.85Z" />
+</vector>

@@ -1,7 +1,5 @@
 package com.example.livecamera;
 
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -16,9 +14,6 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Environment;
-import android.provider.MediaStore;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -31,7 +26,6 @@ import androidx.exifinterface.media.ExifInterface;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -422,7 +416,7 @@ public final class PilgrimPostcardGenerator {
     }
 
     /**
-     * Saves a rendered 1080x1440 postcard PNG into the user's system gallery via MediaStore.
+     * Saves a rendered 1080x1440 postcard PNG into the user's system gallery ({@code Pictures/巡礼相机}) via MediaStore.
      */
     @NonNull
     public static Uri savePostcardToGallery(
@@ -432,40 +426,12 @@ public final class PilgrimPostcardGenerator {
     ) throws Exception {
         PostcardOptions safeOptions = options == null ? PostcardOptions.defaults(context) : options;
         Bitmap out = renderPostcardBitmap(context, record, safeOptions);
-        String fileName = "pilgrim_postcard_" + safeOptions.template.key + "_" + System.currentTimeMillis() + ".png";
         try {
-            ContentResolver resolver = context.getContentResolver();
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
-            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/巡礼相机");
-                values.put(MediaStore.Images.Media.IS_PENDING, 1);
-            }
-            Uri inserted = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-            if (inserted == null) {
-                throw new IllegalStateException("MediaStore insert returned null");
-            }
-            try (OutputStream os = resolver.openOutputStream(inserted)) {
-                if (os == null) {
-                    throw new IllegalStateException("Unable to open gallery output stream");
-                }
-                if (!out.compress(Bitmap.CompressFormat.PNG, 96, os)) {
-                    throw new IllegalStateException("Bitmap compression failed");
-                }
-            } catch (Exception writeError) {
-                try {
-                    resolver.delete(inserted, null, null);
-                } catch (Exception ignored) {
-                }
-                throw writeError;
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ContentValues doneValues = new ContentValues();
-                doneValues.put(MediaStore.Images.Media.IS_PENDING, 0);
-                resolver.update(inserted, doneValues, null, null);
-            }
-            return inserted;
+            return MediaStoreSaveHelper.saveBitmapToSystemAlbum(
+                    context,
+                    out,
+                    "pilgrim_postcard_" + safeOptions.template.key
+            );
         } finally {
             out.recycle();
         }

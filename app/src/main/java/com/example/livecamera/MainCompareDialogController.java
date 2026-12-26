@@ -534,7 +534,7 @@ final class MainCompareDialogController {
                     rendered = SceneCompareExportHelper.renderSouvenirBitmap(activity, request);
                     if (saveToGalleryOnly) {
                         SceneCompareExportHelper.saveBitmapToGallery(activity, rendered, animeTitle);
-                        host.runSafelyOnUiThread(() -> host.showToast("已保存到系统相册（PilgrimCamera）"));
+                        host.runSafelyOnUiThread(() -> host.showToast("已保存到系统相册「巡礼相机」"));
                     } else {
                         File outFile = SceneCompareExportHelper.saveBitmapToShareCache(activity, rendered);
                         Intent shareIntent = SceneCompareExportHelper.createShareIntent(

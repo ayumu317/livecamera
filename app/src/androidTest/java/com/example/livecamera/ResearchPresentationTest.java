@@ -55,6 +55,17 @@ public class ResearchPresentationTest {
                     assertFalse(hit.hasVerifiedSpotEvidence);
                     assertTrue(hit.sourceUrl.contains("screenpilgrimage"));
                     assertTrue(hit.evidenceNote.contains("多来源"));
+                    Method capture=MainActivity.class.getDeclaredMethod("captureCurrentBatchDisplay");
+                    capture.setAccessible(true);
+                    field("lastVisionImageFingerprint").set(a,"batch-photo-A");
+                    ((java.util.Map)field("batchDisplayCache").get(a)).put("A",capture.invoke(a));
+                    field("lastVisionImageFingerprint").set(a,"batch-photo-B");
+                    list.removeAllViews();
+                    Method restore=MainActivity.class.getDeclaredMethod("restoreBatchCachedDisplay",BatchIdentifyQueueHelper.QueueItem.class);
+                    restore.setAccessible(true);
+                    restore.invoke(a,new BatchIdentifyQueueHelper.QueueItem("A",null,"key-A"));
+                    assertEquals(2,list.getChildCount());
+                    assertEquals("batch-photo-A",field("lastVisionImageFingerprint").get(a));
                     handle.invoke(a,photo,begin.invoke(a),auto,null);
                     TourAgentApiClient.ApiCallback<JsonObject> old=deferred.pending;
                     handle.invoke(a,photo,begin.invoke(a),auto,null);

@@ -329,7 +329,7 @@ public final class PilgrimPostcardSheet {
                 runSafelyOnUiThread(() -> {
                     setExportBusy(false, false);
                     UiMotionHelper.confirm(btnSaveGallery);
-                    Toast.makeText(activity, "已保存纪念卡到系统相册", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(activity, "已保存到系统相册「巡礼相机」", Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception e) {
                 runSafelyOnUiThread(() -> {

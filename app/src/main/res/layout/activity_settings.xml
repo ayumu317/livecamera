@@ -163,6 +163,86 @@
                 android:layout_marginBottom="8dp"
                 android:includeFontPadding="false"
                 android:letterSpacing="0.04"
+                android:text="手机系统联动"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardSettingsMobileIntegration"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:tag="grouped_card"
+                app:cardBackgroundColor="@color/surface_primary"
+                app:cardCornerRadius="20dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/card_stroke"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <include
+                        android:id="@+id/rowShareAutoIdentify"
+                        layout="@layout/item_settings_switch_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
+                        android:id="@+id/rowScreenshotBanner"
+                        layout="@layout/item_settings_switch_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
+                        android:id="@+id/rowAddHomeWidget"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
+                        android:id="@+id/rowAddPolaroidWidget"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginTop="20dp"
+                android:layout_marginBottom="8dp"
+                android:includeFontPadding="false"
+                android:letterSpacing="0.04"
                 android:text="外观与高级"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
@@ -215,6 +295,20 @@
 
                     <include
                         android:id="@+id/rowAgentSettings"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
+                        android:id="@+id/rowDiaryBackupRestore"
                         layout="@layout/item_settings_row"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content" />

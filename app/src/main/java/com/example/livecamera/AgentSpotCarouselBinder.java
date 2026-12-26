@@ -342,6 +342,7 @@ final class AgentSpotCarouselBinder {
             TextView tvMeta = itemView.findViewById(R.id.tvAgentSpotMeta);
             MaterialButton btnNav = itemView.findViewById(R.id.btnAgentSpotNavigate);
             MaterialButton btnAddCand = itemView.findViewById(R.id.btnAgentSpotAddCandidate);
+            MaterialButton btnGhostCamera = itemView.findViewById(R.id.btnAgentSpotGhostCamera);
 
             tvName.setText(spot.name);
             tvName.setTextColor(palette.textPrimary);
@@ -427,6 +428,18 @@ final class AgentSpotCarouselBinder {
                 });
             }
 
+            if (btnGhostCamera != null) {
+                btnGhostCamera.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+                btnGhostCamera.setTextColor(palette.primary);
+                btnGhostCamera.setIconTint(ColorStateList.valueOf(palette.primary));
+                btnGhostCamera.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+                UiMotionHelper.attachSpringPress(btnGhostCamera);
+                btnGhostCamera.setOnClickListener(v -> {
+                    UiMotionHelper.tick(v);
+                    openGhostCameraForSpot(spot);
+                });
+            }
+
             row.addView(itemView);
             spotCardViews.add(itemView);
         }
@@ -457,6 +470,32 @@ final class AgentSpotCarouselBinder {
             }
         }
         return false;
+    }
+
+    void openGhostCameraForSpot(@NonNull TourAgentModels.AgentStopItem spot) {
+        Intent cameraIntent = new Intent(activity, GhostOverlayCameraActivity.class);
+        if (!spot.imageUrl.isEmpty()) {
+            cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_REFERENCE_URL, spot.imageUrl);
+        }
+        cameraIntent.putExtra(
+                GhostOverlayCameraActivity.EXTRA_SPOT_TITLE,
+                spot.name.isEmpty() ? "圣地同款实拍" : spot.name
+        );
+        String subtitle;
+        if (!spot.workName.isEmpty() && !spot.episode.isEmpty()) {
+            subtitle = "《" + spot.workName + "》 · " + spot.episode;
+        } else if (!spot.workName.isEmpty()) {
+            subtitle = "《" + spot.workName + "》";
+        } else if (!spot.episode.isEmpty()) {
+            subtitle = spot.episode;
+        } else {
+            subtitle = spot.address;
+        }
+        if (!subtitle.isEmpty()) {
+            cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, subtitle);
+        }
+        cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_OPEN_IN_HOME_ON_CAPTURE, true);
+        activity.startActivity(cameraIntent);
     }
 
     void openExternalNavigation(@NonNull TourAgentModels.AgentStopItem spot) {

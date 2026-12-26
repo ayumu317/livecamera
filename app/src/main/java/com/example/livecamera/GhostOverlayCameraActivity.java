@@ -35,6 +35,7 @@ import android.os.HandlerThread;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.util.Size;
+import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -83,6 +84,7 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     public static final String EXTRA_SPOT_TITLE = "extra_spot_title";
     public static final String EXTRA_SPOT_SUBTITLE = "extra_spot_subtitle";
     public static final String EXTRA_CAPTURED_URI = "extra_captured_uri";
+    public static final String EXTRA_OPEN_IN_HOME_ON_CAPTURE = "extra_open_in_home_on_capture";
 
     public static final int MIN_OPACITY_PERCENT = 15;
     public static final int MAX_OPACITY_PERCENT = 85;
@@ -94,13 +96,17 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     private TextureView textureView;
     private ImageView ivReferenceOverlay;
     private View gridOverlayView;
+    private GhostHorizonLevelView horizonLevelView;
+    private TextView tvCompassBadge;
     private View shutterFlashView;
     private View topBar;
     private View bottomDock;
+    private View layoutOpacityRow;
     private View btnShutter;
     private View shutterRingView;
     private View shutterCoreView;
     private MaterialButton btnClose;
+    private MaterialButton btnLevel;
     private MaterialButton btnGrid;
     private MaterialButton btnFlip;
     private MaterialButton btnToggleRef;
@@ -117,10 +123,15 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     private MaterialButton btnFallbackClose;
 
     private AppThemeStyler.Palette activePalette;
+    private boolean horizonVisible = true;
     private boolean gridVisible = false;
     private boolean referenceFlipped = false;
     private boolean referenceHidden = false;
+    private boolean hasReferenceImage = false;
+    private boolean openInHomeOnCapture = false;
     private int opacityPercent = DEFAULT_OPACITY_PERCENT;
+    private final GhostCameraSensorHelper.SensorListener sensorListener =
+            new GhostCameraSensorHelper.SensorListener();
 
     @Nullable
     private String cameraId;
@@ -185,13 +196,17 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
         textureView = findViewById(R.id.tvGhostCameraPreview);
         ivReferenceOverlay = findViewById(R.id.ivGhostReferenceOverlay);
         gridOverlayView = findViewById(R.id.viewGhostGridOverlay);
+        horizonLevelView = findViewById(R.id.viewGhostHorizonLevel);
+        tvCompassBadge = findViewById(R.id.tvGhostCompassBadge);
         shutterFlashView = findViewById(R.id.viewGhostShutterFlash);
         topBar = findViewById(R.id.layoutGhostTopBar);
         bottomDock = findViewById(R.id.layoutGhostBottomDock);
+        layoutOpacityRow = findViewById(R.id.layoutGhostOpacityRow);
         btnShutter = findViewById(R.id.btnGhostShutter);
         shutterRingView = findViewById(R.id.viewGhostShutterRing);
         shutterCoreView = findViewById(R.id.viewGhostShutterCore);
         btnClose = findViewById(R.id.btnGhostClose);
+        btnLevel = findViewById(R.id.btnGhostLevel);
         btnGrid = findViewById(R.id.btnGhostGrid);
         btnFlip = findViewById(R.id.btnGhostFlip);
         btnToggleRef = findViewById(R.id.btnGhostToggleRef);
@@ -207,13 +222,38 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
         btnFallbackAction = findViewById(R.id.btnGhostFallbackAction);
         btnFallbackClose = findViewById(R.id.btnGhostFallbackClose);
 
+        openInHomeOnCapture = getIntent().getBooleanExtra(EXTRA_OPEN_IN_HOME_ON_CAPTURE, false);
+        String localPath = getIntent().getStringExtra(EXTRA_REFERENCE_PATH);
+        String url = getIntent().getStringExtra(EXTRA_REFERENCE_URL);
+        boolean hasLocalPath = localPath != null && !localPath.trim().isEmpty();
+        boolean hasUrl = url != null && !url.trim().isEmpty();
+        hasReferenceImage = hasLocalPath || hasUrl;
+
         String spotTitle = getIntent().getStringExtra(EXTRA_SPOT_TITLE);
         String spotSubtitle = getIntent().getStringExtra(EXTRA_SPOT_SUBTITLE);
         if (spotTitle != null && !spotTitle.trim().isEmpty()) {
             tvTitle.setText(spotTitle.trim());
+        } else if (!hasReferenceImage) {
+            tvTitle.setText("实景水平仪拍摄");
         }
         if (spotSubtitle != null && !spotSubtitle.trim().isEmpty()) {
             tvSubtitle.setText(spotSubtitle.trim());
+        } else if (!hasReferenceImage) {
+            tvSubtitle.setText("对齐电子水平仪后按快门或音量键拍摄");
+        }
+
+        if (!hasReferenceImage) {
+            ivReferenceOverlay.setVisibility(View.GONE);
+            if (layoutOpacityRow != null) {
+                layoutOpacityRow.setVisibility(View.GONE);
+            }
+            btnFlip.setVisibility(View.GONE);
+            btnToggleRef.setVisibility(View.GONE);
+            tvHint.setText(openInHomeOnCapture
+                    ? "实景水平仪拍摄模式 · 拍后保存相册并直达首页识图"
+                    : "实景水平仪拍摄模式");
+        } else if (openInHomeOnCapture) {
+            tvHint.setText("拍摄后保存至相册并直达首页识图");
         }
     }
 
@@ -263,12 +303,22 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
         btnFallbackAction.setOnClickListener(v -> requestCameraPermission());
 
         UiMotionHelper.attachSpringPress(btnClose);
+        UiMotionHelper.attachSpringPress(btnLevel);
         UiMotionHelper.attachSpringPress(btnGrid);
         UiMotionHelper.attachSpringPress(btnFlip);
         UiMotionHelper.attachSpringPress(btnToggleRef);
         UiMotionHelper.attachSpringPress(btnShutter);
         UiMotionHelper.attachSpringPress(btnFallbackClose);
         UiMotionHelper.attachSpringPress(btnFallbackAction);
+
+        btnLevel.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            horizonVisible = !horizonVisible;
+            if (horizonLevelView != null) {
+                horizonLevelView.setVisibility(horizonVisible ? View.VISIBLE : View.GONE);
+            }
+            updateToggleStyles();
+        });
 
         btnGrid.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
@@ -330,6 +380,9 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     }
 
     private void updateToggleStyles() {
+        if (btnLevel != null) {
+            styleTogglePill(btnLevel, horizonVisible);
+        }
         styleTogglePill(btnGrid, gridVisible);
         styleTogglePill(btnFlip, referenceFlipped);
         styleTogglePill(btnToggleRef, referenceHidden);
@@ -348,6 +401,9 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     }
 
     private void loadReferenceOverlay() {
+        if (!hasReferenceImage) {
+            return;
+        }
         String localPath = getIntent().getStringExtra(EXTRA_REFERENCE_PATH);
         if (localPath != null && !localPath.trim().isEmpty()) {
             File file = new File(localPath);
@@ -386,6 +442,23 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        sensorListener.start(this, (rollDegrees, azimuthDegrees, hasCompass) -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (horizonLevelView != null) {
+                horizonLevelView.updateRollDegrees(rollDegrees);
+            }
+            if (tvCompassBadge != null) {
+                if (hasCompass) {
+                    tvCompassBadge.setText(
+                            GhostCameraSensorHelper.formatCompassDirection(azimuthDegrees) + " · 音量键快门"
+                    );
+                } else {
+                    tvCompassBadge.setText("水平仪 · 音量键快门");
+                }
+            }
+        });
         startBackgroundThread();
         if (hasCameraPermission()) {
             hideFallback();
@@ -404,9 +477,27 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        sensorListener.stop();
         closeCamera();
         stopBackgroundThread();
         super.onPause();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            boolean cameraReady = cameraDevice != null
+                    && captureSession != null
+                    && (layoutFallback == null || layoutFallback.getVisibility() != View.VISIBLE);
+            if (cameraReady) {
+                if (event != null && event.getRepeatCount() == 0 && !isCapturing) {
+                    UiMotionHelper.confirm(btnShutter);
+                    captureStillPicture();
+                }
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     private boolean hasCameraPermission() {
@@ -792,8 +883,25 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
                     getPackageName() + ".fileprovider",
                     outputFile
             );
+            if (openInHomeOnCapture) {
+                saveCaptureCopyToSystemAlbumBestEffort(fileUri);
+            }
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (openInHomeOnCapture) {
+                    Intent homeIntent = new Intent(GhostOverlayCameraActivity.this, MainActivity.class);
+                    homeIntent.setAction(Intent.ACTION_SEND);
+                    homeIntent.setType("image/jpeg");
+                    homeIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
+                    homeIntent.addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    );
+                    startActivity(homeIntent);
+                    finish();
                     return;
                 }
                 Intent resultIntent = new Intent();
@@ -816,6 +924,29 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
             }
         }
     };
+
+    private void saveCaptureCopyToSystemAlbumBestEffort(@NonNull Uri capturedUri) {
+        Bitmap decoded = null;
+        Bitmap oriented = null;
+        try {
+            decoded = MainMediaBitmapHelper.decodeScaledBitmap(this, capturedUri, 2048);
+            oriented = MainMediaBitmapHelper.applyExifRotation(this, capturedUri, decoded);
+            String spotTitle = getIntent().getStringExtra(EXTRA_SPOT_TITLE);
+            String prefix = (spotTitle != null && !spotTitle.trim().isEmpty())
+                    ? spotTitle.trim()
+                    : "pilgrim_shot";
+            MediaStoreSaveHelper.saveBitmapToSystemAlbum(this, oriented, prefix);
+        } catch (Exception | OutOfMemoryError e) {
+            Log.w(TAG, "Best-effort album copy failed for ghost capture", e);
+        } finally {
+            if (oriented != null && oriented != decoded && !oriented.isRecycled()) {
+                oriented.recycle();
+            }
+            if (decoded != null && !decoded.isRecycled()) {
+                decoded.recycle();
+            }
+        }
+    }
 
     @NonNull
     private File createCaptureOutputFile() throws IOException {

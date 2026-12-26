@@ -323,6 +323,11 @@ public class DoubaoVisionClient {
             String mode,
             Callback callback
     ) {
+        identifyLocation(base64Image, gpsLatLng, mode, true, callback);
+    }
+
+    void identifyLocation(String base64Image, @Nullable double[] gpsLatLng, String mode,
+                          boolean deferResearch, Callback callback) {
         String normalizedMode = mode == null
                 ? "auto"
                 : mode.trim().toLowerCase(Locale.ROOT);
@@ -335,6 +340,7 @@ public class DoubaoVisionClient {
                 base64Image,
                 gpsLatLng,
                 normalizedMode,
+                deferResearch,
                 null,
                 null,
                 callback
@@ -350,6 +356,7 @@ public class DoubaoVisionClient {
                 base64Image,
                 gpsLatLng,
                 "domestic",
+                false,
                 null,
                 null,
                 callback
@@ -365,6 +372,7 @@ public class DoubaoVisionClient {
                 base64Image,
                 gpsLatLng,
                 "anime",
+                true,
                 null,
                 null,
                 callback
@@ -391,6 +399,7 @@ public class DoubaoVisionClient {
                 base64Image,
                 gpsLatLng,
                 "anime_with_work",
+                false,
                 userAnimeName,
                 userLocationHint,
                 callback
@@ -401,6 +410,7 @@ public class DoubaoVisionClient {
             String base64Image,
             @Nullable double[] gpsLatLng,
             @NonNull String mode,
+            boolean deferResearch,
             @Nullable String userAnimeName,
             @Nullable String userLocationHint,
             @Nullable Callback callback
@@ -431,7 +441,7 @@ public class DoubaoVisionClient {
         try {
             requestJson.put("base64_image", base64Image.trim());
             requestJson.put("mode", mode);
-            if ("auto".equals(mode) || "anime".equals(mode)) requestJson.put("defer_research", true);
+            if (deferResearch && ("auto".equals(mode) || "anime".equals(mode))) requestJson.put("defer_research", true);
             if (visionSettings != null) visionSettings.applyTo(requestJson);
             if (gpsLatLng != null
                     && gpsLatLng.length >= 2

@@ -292,6 +292,29 @@
                     tools:ignore="HardcodedText" />
 
                 <TextView
+                    android:id="@+id/btnStopActionGhostCamera"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:minHeight="32dp"
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="6dp"
+                    android:tag="keep_style"
+                    android:text="拍同款"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    tools:ignore="HardcodedText" />
+
+                <TextView
                     android:id="@+id/btnStopActionAskAgent"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"

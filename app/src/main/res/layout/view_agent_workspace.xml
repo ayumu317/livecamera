@@ -695,7 +695,7 @@
                 android:paddingEnd="10dp"
                 android:paddingBottom="9dp">
 
-                <!-- Row 1: Compact Model/Vision Icon Trigger + Borderless Multiline Input -->
+                <!-- Row 1: Compact Model/Vision Icon Trigger + Borderless Multiline Input + Clipboard Clue Pill -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -743,6 +743,39 @@
                         android:textColor="@color/text_primary"
                         android:textColorHint="@color/text_secondary"
                         android:textSize="14sp"
+                        tools:ignore="HardcodedText" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAgentPasteClue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginStart="6dp"
+                        android:contentDescription="粘贴剪贴板线索"
+                        android:insetLeft="0dp"
+                        android:insetTop="0dp"
+                        android:insetRight="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:minHeight="32dp"
+                        android:paddingHorizontal="9dp"
+                        android:singleLine="true"
+                        android:stateListAnimator="@null"
+                        android:tag="keep_style"
+                        android:text="剪贴板"
+                        android:textAllCaps="false"
+                        android:textColor="@color/brand_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        app:backgroundTint="@color/chip_brand_background"
+                        app:cornerRadius="16dp"
+                        app:elevation="0dp"
+                        app:icon="@drawable/ic_clipboard_clue"
+                        app:iconGravity="textStart"
+                        app:iconPadding="4dp"
+                        app:iconSize="13dp"
+                        app:iconTint="@color/brand_primary"
+                        app:strokeColor="@color/card_stroke"
+                        app:strokeWidth="1dp"
                         tools:ignore="HardcodedText" />
                 </LinearLayout>
 

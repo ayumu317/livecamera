@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Build;
@@ -85,6 +86,64 @@ public final class UiMotionHelper {
             } else {
                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             }
+        }
+    }
+
+    public static void rejectHaptic(@Nullable View view) {
+        if (view != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                view.performHapticFeedback(HapticFeedbackConstants.REJECT);
+            } else {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+        }
+    }
+
+    public static void heavyImpact(@Nullable View view) {
+        if (view != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+            } else {
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void applyForwardTransition(@Nullable Activity activity) {
+        if (activity == null || !areAnimatorsEnabled()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            activity.overrideActivityTransition(
+                    Activity.OVERRIDE_TRANSITION_OPEN,
+                    R.anim.slide_in_right_soft,
+                    R.anim.slide_out_left_soft
+            );
+        } else {
+            activity.overridePendingTransition(
+                    R.anim.slide_in_right_soft,
+                    R.anim.slide_out_left_soft
+            );
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void applyBackTransition(@Nullable Activity activity) {
+        if (activity == null || !areAnimatorsEnabled()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            activity.overrideActivityTransition(
+                    Activity.OVERRIDE_TRANSITION_CLOSE,
+                    R.anim.slide_in_left_soft,
+                    R.anim.slide_out_right_soft
+            );
+        } else {
+            activity.overridePendingTransition(
+                    R.anim.slide_in_left_soft,
+                    R.anim.slide_out_right_soft
+            );
         }
     }
 
@@ -296,11 +355,7 @@ public final class UiMotionHelper {
         if (view == null) {
             return;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.performHapticFeedback(HapticFeedbackConstants.REJECT);
-        } else {
-            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        }
+        rejectHaptic(view);
 
         WeakReference<ObjectAnimator> previousRef = ACTIVE_SHAKES.remove(view);
         if (previousRef != null) {

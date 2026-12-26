@@ -18,11 +18,20 @@ final class SceneReference {
             {"東京タワー", "東京塔", "tokyotower"}
     };
 
+    private static final java.util.regex.Pattern PUNCTUATION =
+            java.util.regex.Pattern.compile("[\\s\\p{P}]");
+    static {
+        for (String[] aliases : LANDMARK_NAMES) {
+            for (int i=0; i<aliases.length; i++) aliases[i]=landmarkKey(aliases[i]);
+        }
+    }
+
     static boolean matchesLandmark(String location, String... pointNames) {
         String expected = landmarkKey(location);
         if (expected.length() < 3) return false;
         for (String pointName : pointNames) {
             String actual = landmarkKey(pointName);
+            if (actual.isEmpty()) continue;
             if (expected.equals(actual)) return true;
             for (String[] aliases : LANDMARK_NAMES) {
                 if (containsLandmark(expected, aliases) && containsLandmark(actual, aliases)) return true;
@@ -42,7 +51,7 @@ final class SceneReference {
                 for (String alias : aliases) {
                     // Point remarks can include nearby sights in prose. Only a complete
                     // landmark tag can establish where a point belongs.
-                    if (actual.equals(landmarkKey(alias))) return true;
+                    if (actual.equals(alias)) return true;
                 }
             }
         }
@@ -51,7 +60,7 @@ final class SceneReference {
 
     private static boolean containsLandmark(String value, String[] aliases) {
         for (String alias : aliases) {
-            String aliasKey=landmarkKey(alias);
+            String aliasKey=alias;
             int at=value.indexOf(aliasKey);
             if(at<0)continue;
             String suffix=value.substring(at+aliasKey.length());
@@ -63,8 +72,7 @@ final class SceneReference {
 
     static String landmarkKey(String value) {
         if (!hasText(value)) return "";
-        return Normalizer.normalize(value, Normalizer.Form.NFKC)
-                .replaceAll("[\\s\\p{P}]", "")
+        return PUNCTUATION.matcher(Normalizer.normalize(value, Normalizer.Form.NFKC)).replaceAll("")
                 .replace('东', '東').replace('國', '国')
                 .replace('际', '際').replace('广', '広').replace('场', '場')
                 .replace('桥', '橋').replace('镰', '鎌').replace('仓', '倉').replace('站', '駅')

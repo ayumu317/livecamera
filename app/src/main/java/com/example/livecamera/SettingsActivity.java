@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -16,6 +17,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -29,6 +32,8 @@ import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class SettingsActivity extends AppCompatActivity {
 
@@ -57,14 +62,29 @@ public class SettingsActivity extends AppCompatActivity {
     private View rowPreviewMode;
     private View rowRecognitionDebug;
     private MaterialSwitch swRecognitionDebug;
+    private View rowShareAutoIdentify;
+    private MaterialSwitch swShareAutoIdentify;
+    private View rowScreenshotBanner;
+    private MaterialSwitch swScreenshotBanner;
+    private View rowAddHomeWidget;
+    private View rowAddPolaroidWidget;
     private View rowSaveAction;
     private View rowColorTheme;
     private View dividerManagementBackend;
     private View rowManagementBackend;
     private View rowAgentSettings;
+    private View rowDiaryBackupRestore;
     private View rowFeatureGuide;
     private View rowMapServicePolicy;
     private boolean updatingDebugSwitch;
+    private boolean backupTaskRunning;
+    private final ExecutorService backupExecutor = Executors.newSingleThreadExecutor();
+    @Nullable
+    private ActivityResultLauncher<String> screenshotPermissionLauncher;
+    @Nullable
+    private ActivityResultLauncher<String> createBackupZipLauncher;
+    @Nullable
+    private ActivityResultLauncher<String[]> openBackupZipLauncher;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,6 +93,35 @@ public class SettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_settings);
         settings = getSharedPreferences(TourManagementBackendConfig.PREFS_NAME, MODE_PRIVATE);
         visionSettings = new VisionSettings(this);
+        screenshotPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestPermission(),
+                granted -> {
+                    if (granted || RecentScreenshotDetector.hasReadMediaPermission(this)) {
+                        ShareIntentHelper.setRecentScreenshotBannerEnabled(settings, true);
+                        Toast.makeText(this, "已开启前景截屏快速载入", Toast.LENGTH_SHORT).show();
+                    } else {
+                        ShareIntentHelper.setRecentScreenshotBannerEnabled(settings, false);
+                        Toast.makeText(this, "未授予相册读取权限，暂无法感知最近截屏", Toast.LENGTH_SHORT).show();
+                    }
+                    refreshSettingRows();
+                }
+        );
+        createBackupZipLauncher = registerForActivityResult(
+                new ActivityResultContracts.CreateDocument(PilgrimBackupRestoreHelper.MIME_TYPE_ZIP),
+                uri -> {
+                    if (uri != null) {
+                        performDiaryBackupExport(uri);
+                    }
+                }
+        );
+        openBackupZipLauncher = registerForActivityResult(
+                new ActivityResultContracts.OpenDocument(),
+                uri -> {
+                    if (uri != null) {
+                        performDiaryBackupRestore(uri);
+                    }
+                }
+        );
         bindViews();
         applyWindowInsets();
         initListeners();
@@ -127,6 +176,12 @@ public class SettingsActivity extends AppCompatActivity {
         rowPreviewMode = findViewById(R.id.rowPreviewMode);
         rowRecognitionDebug = findViewById(R.id.rowRecognitionDebug);
         swRecognitionDebug = rowRecognitionDebug.findViewById(R.id.swSettingToggle);
+        rowShareAutoIdentify = findViewById(R.id.rowShareAutoIdentify);
+        swShareAutoIdentify = rowShareAutoIdentify == null ? null : rowShareAutoIdentify.findViewById(R.id.swSettingToggle);
+        rowScreenshotBanner = findViewById(R.id.rowScreenshotBanner);
+        swScreenshotBanner = rowScreenshotBanner == null ? null : rowScreenshotBanner.findViewById(R.id.swSettingToggle);
+        rowAddHomeWidget = findViewById(R.id.rowAddHomeWidget);
+        rowAddPolaroidWidget = findViewById(R.id.rowAddPolaroidWidget);
         rowSaveAction = findViewById(R.id.rowSaveAction);
         rowColorTheme = findViewById(R.id.rowColorTheme);
         dividerManagementBackend = findViewById(R.id.dividerManagementBackend);
@@ -135,6 +190,7 @@ public class SettingsActivity extends AppCompatActivity {
         dividerManagementBackend.setVisibility(backendVisibility);
         rowManagementBackend.setVisibility(backendVisibility);
         rowAgentSettings = findViewById(R.id.rowAgentSettings);
+        rowDiaryBackupRestore = findViewById(R.id.rowDiaryBackupRestore);
         rowFeatureGuide = findViewById(R.id.rowFeatureGuide);
         rowMapServicePolicy = findViewById(R.id.rowMapServicePolicy);
     }
@@ -166,14 +222,77 @@ public class SettingsActivity extends AppCompatActivity {
                 applyRecognitionDebugInfo(!isRecognitionDebugEnabled());
             }
         });
+        if (swShareAutoIdentify != null) {
+            swShareAutoIdentify.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingDebugSwitch) {
+                    return;
+                }
+                UiMotionHelper.tick(buttonView);
+                applyShareAutoIdentify(isChecked);
+            });
+        }
+        if (rowShareAutoIdentify != null) {
+            rowShareAutoIdentify.setOnClickListener(view -> {
+                if (swShareAutoIdentify != null) {
+                    swShareAutoIdentify.setChecked(!swShareAutoIdentify.isChecked());
+                } else {
+                    applyShareAutoIdentify(!ShareIntentHelper.isAutoIdentifyOnShareEnabled(settings));
+                }
+            });
+        }
+        if (swScreenshotBanner != null) {
+            swScreenshotBanner.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingDebugSwitch) {
+                    return;
+                }
+                UiMotionHelper.tick(buttonView);
+                applyScreenshotBannerSetting(isChecked);
+            });
+        }
+        if (rowScreenshotBanner != null) {
+            rowScreenshotBanner.setOnClickListener(view -> {
+                if (swScreenshotBanner != null) {
+                    swScreenshotBanner.setChecked(!swScreenshotBanner.isChecked());
+                } else {
+                    applyScreenshotBannerSetting(!ShareIntentHelper.isRecentScreenshotBannerEnabled(settings));
+                }
+            });
+        }
+        if (rowAddHomeWidget != null) {
+            rowAddHomeWidget.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                boolean requested = PilgrimAppWidgetProvider.requestPinWidget(this);
+                Toast.makeText(
+                        this,
+                        requested
+                                ? "已请求在桌面添加「巡礼手帐」小组件"
+                                : "请在手机桌面双指捏合 → 添加小组件中选择「巡礼手帐」",
+                        Toast.LENGTH_SHORT
+                ).show();
+            });
+        }
+        if (rowAddPolaroidWidget != null) {
+            rowAddPolaroidWidget.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                boolean requested = PilgrimPolaroidWidgetProvider.requestPinWidget(this);
+                Toast.makeText(
+                        this,
+                        requested
+                                ? "已请求在桌面添加「圣地拍立得」小组件"
+                                : "请在手机桌面双指捏合 → 添加小组件中选择「圣地拍立得」",
+                        Toast.LENGTH_SHORT
+                ).show();
+            });
+        }
         rowSaveAction.setOnClickListener(view -> chooseSaveAction());
         rowColorTheme.setOnClickListener(view -> chooseColorTheme());
         rowManagementBackend.setOnClickListener(view -> openManagementBackendDialog());
         if (rowAgentSettings != null) {
-            rowAgentSettings.setOnClickListener(view ->
-                    startActivity(new Intent(this, AgentSettingsActivity.class)));
+            rowAgentSettings.setOnClickListener(view -> {
+                startActivity(new Intent(this, AgentSettingsActivity.class));
+                UiMotionHelper.applyForwardTransition(this);
+            });
         }
-        rowFeatureGuide.setOnClickListener(view -> startActivity(new Intent(this, FeatureGuideActivity.class)));
         rowMapServicePolicy.setOnClickListener(view -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW,
@@ -181,6 +300,16 @@ public class SettingsActivity extends AppCompatActivity {
             } catch (android.content.ActivityNotFoundException exception) {
                 Toast.makeText(this, "无法打开地点服务说明", Toast.LENGTH_SHORT).show();
             }
+        });
+        if (rowDiaryBackupRestore != null) {
+            rowDiaryBackupRestore.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openDiaryBackupSheet();
+            });
+        }
+        rowFeatureGuide.setOnClickListener(view -> {
+            startActivity(new Intent(this, FeatureGuideActivity.class));
+            UiMotionHelper.applyForwardTransition(this);
         });
     }
 
@@ -254,6 +383,55 @@ public class SettingsActivity extends AppCompatActivity {
                 "在结果页展示匹配来源与候选排序详情",
                 isRecognitionDebugEnabled()
         );
+        if (rowShareAutoIdentify != null) {
+            bindSwitchSettingRow(
+                    rowShareAutoIdentify,
+                    swShareAutoIdentify,
+                    R.drawable.ic_share_export,
+                    "系统分享自动识图",
+                    "从相册、小红书或聊天分享图片进来后，直接开始识别",
+                    ShareIntentHelper.isAutoIdentifyOnShareEnabled(settings)
+            );
+        }
+        if (rowScreenshotBanner != null) {
+            boolean bannerPrefEnabled = ShareIntentHelper.isRecentScreenshotBannerEnabled(settings);
+            boolean hasMediaPerm = RecentScreenshotDetector.hasReadMediaPermission(this);
+            String screenshotSubtitle = hasMediaPerm
+                    ? "刚截完图切回首页时弹出快速载入胶囊条（纯前景、零后台）"
+                    : "需开启相册读取授权，仅在切回首页时感知 90 秒内新截屏";
+            bindSwitchSettingRow(
+                    rowScreenshotBanner,
+                    swScreenshotBanner,
+                    R.drawable.ic_gallery_photo,
+                    "前景截屏快速载入",
+                    screenshotSubtitle,
+                    bannerPrefEnabled && hasMediaPerm
+            );
+        }
+        if (rowAddHomeWidget != null) {
+            bindSettingRow(
+                    rowAddHomeWidget,
+                    R.drawable.ic_qs_pilgrim_tile,
+                    "4×2 晴空桌面小组件",
+                    "在手机桌面展示巡礼足迹与出发进度，支持一键拍照识图",
+                    "添加到桌面",
+                    "新",
+                    null,
+                    false
+            );
+        }
+        if (rowAddPolaroidWidget != null) {
+            bindSettingRow(
+                    rowAddPolaroidWidget,
+                    R.drawable.ic_gallery_photo,
+                    "2×2 圣地拍立得相框",
+                    "在桌面挂出巡礼打卡拍立得照片，点角标可切换下一张",
+                    "添加到桌面",
+                    "新",
+                    null,
+                    false
+            );
+        }
         if (rowAgentSettings != null) {
             AgentModelSettings agentSettings = new AgentModelSettings(this);
             AgentModelSettings.ResolvedEndpoint ep = agentSettings.resolveActiveEndpoint();
@@ -264,6 +442,18 @@ public class SettingsActivity extends AppCompatActivity {
                     "独立管理对话模型、上下文上限、推理滑块与自定义第三方模型",
                     ep.displayLabel + " · " + agentSettings.getContextWindowDisplayLabel(),
                     "新",
+                    null,
+                    false
+            );
+        }
+        if (rowDiaryBackupRestore != null) {
+            bindSettingRow(
+                    rowDiaryBackupRestore,
+                    R.drawable.ic_diary_book,
+                    "手帐完整备份与恢复",
+                    "打包导出日记与实拍照片（.zip），或从备份无损恢复",
+                    "管理备份",
+                    "安全",
                     null,
                     false
             );
@@ -530,10 +720,169 @@ public class SettingsActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        AppFeedbackBarHelper.dismissActive(this, false);
         if (visionCatalogClient != null) {
             visionCatalogClient.cancelAll();
         }
+        backupExecutor.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        UiMotionHelper.applyBackTransition(this);
+    }
+
+    private void openDiaryBackupSheet() {
+        final android.content.Context appContext = getApplicationContext();
+        backupExecutor.execute(() -> {
+            int totalRecords = 0;
+            int localPhotoCount = 0;
+            try {
+                PilgrimBackupRestoreHelper.LocalDiaryBackupStats stats =
+                        PilgrimBackupRestoreHelper.inspectLocalStats(appContext);
+                if (stats != null) {
+                    totalRecords = stats.totalRecords;
+                    localPhotoCount = stats.localPhotoCount;
+                }
+            } catch (Exception ignored) {
+                // Fall back to zero stats if local store is unavailable
+            }
+            final int finalTotalRecords = totalRecords;
+            final int finalLocalPhotoCount = localPhotoCount;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                PilgrimBackupSheet.show(
+                        SettingsActivity.this,
+                        finalTotalRecords,
+                        finalLocalPhotoCount,
+                        new PilgrimBackupSheet.Callbacks() {
+                            @Override
+                            public void onRequestExportZip() {
+                                launchBackupZipCreate();
+                            }
+
+                            @Override
+                            public void onRequestImportBackup() {
+                                launchBackupZipOpen();
+                            }
+                        }
+                );
+            });
+        });
+    }
+
+    private void launchBackupZipCreate() {
+        if (createBackupZipLauncher == null) {
+            return;
+        }
+        try {
+            String filename = PilgrimBackupRestoreHelper.buildDefaultBackupFilename(System.currentTimeMillis());
+            createBackupZipLauncher.launch(filename);
+        } catch (Exception e) {
+            AppFeedbackBarHelper.show(this, "未找到可用的系统文件保存器", AppFeedbackBarHelper.Tone.ERROR);
+        }
+    }
+
+    private void launchBackupZipOpen() {
+        if (openBackupZipLauncher == null) {
+            return;
+        }
+        try {
+            openBackupZipLauncher.launch(PilgrimBackupRestoreHelper.OPEN_BACKUP_MIME_TYPES);
+        } catch (Exception e) {
+            AppFeedbackBarHelper.show(this, "未找到可用的系统文件选择器", AppFeedbackBarHelper.Tone.ERROR);
+        }
+    }
+
+    private void performDiaryBackupExport(@NonNull Uri targetUri) {
+        if (backupTaskRunning) {
+            AppFeedbackBarHelper.show(this, "正在处理备份任务，请稍候", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        backupTaskRunning = true;
+        AppFeedbackBarHelper.show(this, "正在打包日记与实拍照片…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        final android.content.Context appContext = getApplicationContext();
+        backupExecutor.execute(() -> {
+            try {
+                PilgrimBackupRestoreHelper.ExportSummary summary =
+                        PilgrimBackupRestoreHelper.exportToUri(appContext, targetUri);
+                runOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    AppFeedbackBarHelper.show(
+                            SettingsActivity.this,
+                            "已备份 " + summary.recordCount + " 篇日记（含 " + summary.photoCount + " 张照片）",
+                            AppFeedbackBarHelper.Tone.SUCCESS
+                    );
+                });
+            } catch (Exception e) {
+                String detail = e.getMessage();
+                String errorMsg = (detail == null || detail.trim().isEmpty())
+                        ? "备份导出失败，请稍后重试"
+                        : ("备份导出失败：" + detail.trim());
+                runOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    AppFeedbackBarHelper.show(
+                            SettingsActivity.this,
+                            errorMsg,
+                            AppFeedbackBarHelper.Tone.ERROR
+                    );
+                });
+            }
+        });
+    }
+
+    private void performDiaryBackupRestore(@NonNull Uri sourceUri) {
+        if (backupTaskRunning) {
+            AppFeedbackBarHelper.show(this, "正在处理备份任务，请稍候", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        backupTaskRunning = true;
+        AppFeedbackBarHelper.show(this, "正在校验并恢复备份档案…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        final android.content.Context appContext = getApplicationContext();
+        backupExecutor.execute(() -> {
+            try {
+                PilgrimBackupRestoreHelper.RestoreSummary summary =
+                        PilgrimBackupRestoreHelper.restoreFromUri(appContext, sourceUri);
+                PilgrimAppWidgetProvider.requestRefresh(appContext);
+                runOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    AppFeedbackBarHelper.show(
+                            SettingsActivity.this,
+                            "恢复完成：新增 " + summary.importedCount + " 篇（跳过重复 " + summary.skippedDuplicates + " 篇）",
+                            AppFeedbackBarHelper.Tone.SUCCESS
+                    );
+                });
+            } catch (Exception e) {
+                String detail = e.getMessage();
+                String errorMsg = (detail == null || detail.trim().isEmpty())
+                        ? "备份恢复失败，请确认文件格式有效"
+                        : ("备份恢复失败：" + detail.trim());
+                runOnUiThread(() -> {
+                    backupTaskRunning = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    AppFeedbackBarHelper.show(
+                            SettingsActivity.this,
+                            errorMsg,
+                            AppFeedbackBarHelper.Tone.ERROR
+                    );
+                });
+            }
+        });
     }
 
     private void choosePreviewMode() {
@@ -582,6 +931,7 @@ public class SettingsActivity extends AppCompatActivity {
             refreshSettingRows();
             AppThemeStyler.applyToSecondaryScreen(this, findViewById(R.id.mainSettings));
             ViewCompat.requestApplyInsets(findViewById(R.id.mainSettings));
+            PilgrimAppWidgetProvider.requestRefresh(this);
             Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
         });
     }
@@ -590,6 +940,24 @@ public class SettingsActivity extends AppCompatActivity {
         settings.edit().putBoolean(PREF_RECOGNITION_DEBUG_INFO, enabled).apply();
         refreshSettingRows();
         Toast.makeText(this, "设置已更新", Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyShareAutoIdentify(boolean enabled) {
+        ShareIntentHelper.setAutoIdentifyOnShareEnabled(settings, enabled);
+        refreshSettingRows();
+        Toast.makeText(this, enabled ? "系统分享图片后将自动开始识别" : "系统分享图片后将先载入确认", Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyScreenshotBannerSetting(boolean enabled) {
+        if (enabled && !RecentScreenshotDetector.hasReadMediaPermission(this)) {
+            if (screenshotPermissionLauncher != null) {
+                screenshotPermissionLauncher.launch(RecentScreenshotDetector.requiredReadPermission());
+            }
+            return;
+        }
+        ShareIntentHelper.setRecentScreenshotBannerEnabled(settings, enabled);
+        refreshSettingRows();
+        Toast.makeText(this, enabled ? "前景截屏快速载入已开启" : "前景截屏快速载入已关闭", Toast.LENGTH_SHORT).show();
     }
 
     private void openManagementBackendDialog() {

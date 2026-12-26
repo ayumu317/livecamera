@@ -2,6 +2,8 @@ package com.example.livecamera;
 
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -92,8 +94,10 @@ final class AgentComposerDockHelper {
     private final View layoutThinkingPill;
     private final ImageView ivThinkingSparkle;
     private final TextView tvThinkingStage;
+    @Nullable private final View cardComposerDock;
     private final EditText etInput;
     private final MaterialButton btnSend;
+    @Nullable private final MaterialButton btnPasteClue;
 
     @Nullable private final View cardReasoningPopover;
     @Nullable private final ImageView btnEffortPopoverFast;
@@ -147,8 +151,10 @@ final class AgentComposerDockHelper {
         this.layoutThinkingPill = workspaceRoot.findViewById(R.id.layoutAgentThinkingPill);
         this.ivThinkingSparkle = workspaceRoot.findViewById(R.id.ivAgentThinkingSparkle);
         this.tvThinkingStage = workspaceRoot.findViewById(R.id.tvAgentThinkingStage);
+        this.cardComposerDock = workspaceRoot.findViewById(R.id.cardAgentComposerDock);
         this.etInput = workspaceRoot.findViewById(R.id.etAgentInput);
         this.btnSend = workspaceRoot.findViewById(R.id.btnAgentSend);
+        this.btnPasteClue = workspaceRoot.findViewById(R.id.btnAgentPasteClue);
 
         this.cardReasoningPopover = workspaceRoot.findViewById(R.id.cardAgentReasoningPopover);
         this.btnEffortPopoverFast = workspaceRoot.findViewById(R.id.btnEffortPopoverFast);
@@ -160,6 +166,16 @@ final class AgentComposerDockHelper {
         this.tvEffortPopoverDesc = workspaceRoot.findViewById(R.id.tvEffortPopoverDesc);
         this.btnModelEffort = workspaceRoot.findViewById(R.id.btnAgentModelEffort);
         this.btnModelSettings = workspaceRoot.findViewById(R.id.btnAgentModelSettings);
+    }
+
+    void prefillInputText(@Nullable String text) {
+        if (etInput == null || text == null || text.trim().isEmpty()) {
+            return;
+        }
+        String trimmed = text.trim();
+        etInput.setText(trimmed);
+        etInput.setSelection(trimmed.length());
+        etInput.requestFocus();
     }
 
     void bindInteractions() {
@@ -203,6 +219,14 @@ final class AgentComposerDockHelper {
                 UiMotionHelper.tick(v);
                 hideReasoningPopover();
                 AgentModelPickerSheet.show(activity, modelSettings, callbacks::onModelControlsChanged);
+            });
+        }
+        if (btnPasteClue != null) {
+            UiMotionHelper.attachSpringPress(btnPasteClue);
+            btnPasteClue.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideAllPopovers();
+                handlePasteClipboardClueClick();
             });
         }
         if (btnEffortPopoverModel != null) {
@@ -295,6 +319,60 @@ final class AgentComposerDockHelper {
         return etInput.getText() == null ? "" : etInput.getText().toString();
     }
 
+    void submitDraftNow() {
+        if (callbacks.isRequestRunning() || etInput == null) {
+            return;
+        }
+        String text = getDraftInputText().trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        etInput.setText("");
+        callbacks.onSubmitInputText(text);
+    }
+
+    void highlightComposerClueArrival(@NonNull String bannerMessage) {
+        View hapticTarget = cardComposerDock != null ? cardComposerDock : etInput;
+        UiMotionHelper.confirm(hapticTarget);
+        if (cardComposerDock != null) {
+            UiMotionHelper.pulseMorph(cardComposerDock);
+        }
+        AppFeedbackBarHelper.showUndo(
+                activity,
+                bannerMessage,
+                "立即发送",
+                AppFeedbackBarHelper.DEFAULT_UNDO_DURATION_MS,
+                this::submitDraftNow,
+                null
+        );
+    }
+
+    private void handlePasteClipboardClueClick() {
+        CharSequence rawClipText = null;
+        try {
+            ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null && clipboard.hasPrimaryClip()) {
+                ClipData clipData = clipboard.getPrimaryClip();
+                if (clipData != null && clipData.getItemCount() > 0) {
+                    ClipData.Item item = clipData.getItemAt(0);
+                    if (item != null) {
+                        rawClipText = item.coerceToText(activity);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            rawClipText = null;
+        }
+        ExternalClueIntentHelper.ClipboardClue clue = ExternalClueIntentHelper.parseClipboardClue(rawClipText);
+        if (clue == null || clue.prefillPrompt.isEmpty()) {
+            AppFeedbackBarHelper.show(activity, "剪贴板暂无地点或链接线索", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        prefillInputText(clue.prefillPrompt);
+        String previewSuffix = clue.displayPreview.isEmpty() ? "" : (" · " + clue.displayPreview);
+        highlightComposerClueArrival("✦ 已载入「" + clue.sourceLabel + "」线索" + previewSuffix);
+    }
+
     void toggleReasoningPopover() {
         if (cardReasoningPopover == null) return;
         if (cardReasoningPopover.getVisibility() == View.VISIBLE) {
@@ -355,6 +433,20 @@ final class AgentComposerDockHelper {
             btnModelEffort.setTextColor(stepIdx >= 4 || fast ? tierAccent : palette.textPrimary);
             btnModelEffort.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
             btnModelEffort.setStrokeColor(ColorStateList.valueOf(stepIdx >= 4 || fast ? tierAccent : palette.stroke));
+        }
+        if (btnPasteClue != null) {
+            int frostedFill = palette.isDark
+                    ? Color.argb(215, Color.red(palette.surfaceElevated), Color.green(palette.surfaceElevated), Color.blue(palette.surfaceElevated))
+                    : palette.softPrimaryBg;
+            int frostedStroke = palette.isDark
+                    ? Color.argb(230, Color.red(palette.stroke), Color.green(palette.stroke), Color.blue(palette.stroke))
+                    : palette.stroke;
+            int accentTint = palette.isDark ? palette.primary : palette.primaryButtonBg;
+            btnPasteClue.setBackgroundTintList(ColorStateList.valueOf(frostedFill));
+            btnPasteClue.setStrokeColor(ColorStateList.valueOf(frostedStroke));
+            btnPasteClue.setStrokeWidth(Math.max(1, dp(activity, 1)));
+            btnPasteClue.setTextColor(accentTint);
+            btnPasteClue.setIconTint(ColorStateList.valueOf(accentTint));
         }
         if (btnEffortPopoverFast != null) {
             int boltColor = fast

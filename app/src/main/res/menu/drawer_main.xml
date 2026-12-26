@@ -40,6 +40,11 @@
                 android:title="巡礼日记" />
 
             <item
+                android:id="@+id/nav_ghost_camera"
+                android:icon="@drawable/ic_camera_shutter"
+                android:title="水平仪 / 叠影相机" />
+
+            <item
                 android:id="@+id/nav_pick_image"
                 android:icon="@drawable/ic_gallery_photo"
                 android:title="重新选择图片" />

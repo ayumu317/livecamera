@@ -1,8 +1,6 @@
 package com.example.livecamera;
 
 import android.content.ClipData;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -14,9 +12,6 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Environment;
-import android.provider.MediaStore;
 import android.text.TextPaint;
 import android.text.TextUtils;
 
@@ -27,7 +22,6 @@ import androidx.core.content.FileProvider;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -578,43 +572,11 @@ public final class SceneCompareExportHelper {
             @Nullable String titlePrefix
     ) throws IOException {
         String safePrefix = sanitizeFileSegment(titlePrefix);
-        String fileName = "pilgrim_compare_" + safePrefix + "_" + System.currentTimeMillis() + ".png";
-        ContentResolver resolver = context.getContentResolver();
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, fileName);
-        values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/PilgrimCamera");
-            values.put(MediaStore.Images.Media.IS_PENDING, 1);
-        }
-
-        Uri itemUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-        if (itemUri == null) {
-            throw new IOException("Unable to create MediaStore gallery entry");
-        }
-        try (OutputStream out = resolver.openOutputStream(itemUri)) {
-            if (out == null) {
-                throw new IOException("Unable to open gallery output stream");
-            }
-            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                throw new IOException("Failed to write comparison PNG to gallery");
-            }
-            out.flush();
-        } catch (IOException | RuntimeException e) {
-            try {
-                resolver.delete(itemUri, null, null);
-            } catch (Exception ignored) {
-                // Best-effort cleanup
-            }
-            throw e;
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ContentValues doneValues = new ContentValues();
-            doneValues.put(MediaStore.Images.Media.IS_PENDING, 0);
-            resolver.update(itemUri, doneValues, null, null);
-        }
-        return itemUri;
+        return MediaStoreSaveHelper.saveBitmapToSystemAlbum(
+                context,
+                bitmap,
+                "pilgrim_compare_" + safePrefix
+        );
     }
 
     @NonNull
