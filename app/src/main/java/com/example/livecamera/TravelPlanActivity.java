@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -66,6 +67,8 @@ public class TravelPlanActivity extends AppCompatActivity {
     public static final String EXTRA_PLACE_LONGITUDE = "extra_place_longitude";
     public static final String EXTRA_PLAN_ID = "extra_plan_id";
     private static final long ONSITE_RADAR_REFRESH_INTERVAL_MS = 25_000L;
+    private static final long RADAR_ALIGN_HAPTIC_COOLDOWN_MS = 3_000L;
+    private static final long RADAR_SOLAR_CACHE_TTL_MS = 60_000L;
 
     private enum EmptyMode {
         LOGGED_OUT,
@@ -131,10 +134,17 @@ public class TravelPlanActivity extends AppCompatActivity {
     private LinearLayout layoutTravelTopologyPanel;
     private RouteTopologyCanvasView viewTravelTopologyCanvas;
     private TextView tvTravelTopologyHint;
+    private MaterialCardView cardTravelSolarLightStrip;
+    private TextView tvTravelSolarSummary;
+    private TextView tvTravelSolarAction;
     private MaterialCardView cardTravelOnsiteRadar;
     private TextView tvOnsiteRadarTitle;
     private TextView tvOnsiteRadarSubtitle;
     private MaterialButton btnOnsiteRadarRefresh;
+    private LinearLayout layoutOnsiteRadarCompassRow;
+    private PilgrimBearingDialView viewOnsiteRadarCompassDial;
+    private TextView tvOnsiteRadarDirection;
+    private TextView tvOnsiteRadarSunHint;
     private LinearLayout layoutOnsiteRadarActions;
     private MaterialButton btnOnsiteRadarShoot;
     private MaterialButton btnOnsiteRadarCheckIn;
@@ -143,6 +153,30 @@ public class TravelPlanActivity extends AppCompatActivity {
     private boolean onsiteRadarLocating = false;
     private boolean activityResumed = false;
     private final Handler onsiteRadarHandler = new Handler(Looper.getMainLooper());
+    private final GhostCameraSensorHelper.SensorListener radarCompassSensor =
+            new GhostCameraSensorHelper.SensorListener();
+    private boolean radarCompassSensorRunning = false;
+    private boolean radarCompassHasFix = false;
+    private float lastRadarCompassAzimuth = 0f;
+    private boolean radarCompassWasAligned = false;
+    private long lastRadarAlignHapticUptimeMs = 0L;
+    @Nullable
+    private String lastRadarCompassStopKey;
+    @Nullable
+    private String lastCompassRowThemeKey;
+    private boolean lastCompassRowHasArrival = false;
+    private boolean lastCompassRowAligned = false;
+    @Nullable
+    private PilgrimSolarHelper.SolarSchedule cachedRadarSolarSchedule;
+    private double cachedRadarSolarLat = Double.NaN;
+    private double cachedRadarSolarLng = Double.NaN;
+    private long cachedRadarSolarComputedAtMs = 0L;
+    @Nullable
+    private TourTravelAttractionResult activeSolarFocusStop;
+    @Nullable
+    private PilgrimSolarHelper.SolarSchedule activeSolarSchedule;
+    @Nullable
+    private AppThemeStyler.Palette cachedPalette;
     @Nullable
     private TravelOnsiteRadarHelper.RadarSnapshot currentRadarSnapshot;
     @Nullable
@@ -253,6 +287,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (onsiteRadarActive) {
             if (hasForegroundLocationPermission()) {
+                startRadarCompassSensorIfEligible();
                 requestOnsiteRadarLocationFix(false);
             } else {
                 stopOnsiteRadar(false);
@@ -266,6 +301,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         activityResumed = false;
         onsiteRadarHandler.removeCallbacks(onsiteRadarRefreshRunnable);
         onsiteRadarLocating = false;
+        stopRadarCompassSensor();
         if (nativeLocationHelper != null) {
             nativeLocationHelper.stop();
         }
@@ -276,6 +312,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         AppFeedbackBarHelper.dismissActive(this, false);
         super.onDestroy();
         onsiteRadarHandler.removeCallbacksAndMessages(null);
+        stopRadarCompassSensor();
         if (nativeLocationHelper != null) {
             nativeLocationHelper.stop();
         }
@@ -385,10 +422,17 @@ public class TravelPlanActivity extends AppCompatActivity {
         layoutTravelTopologyPanel = findViewById(R.id.layoutTravelTopologyPanel);
         viewTravelTopologyCanvas = findViewById(R.id.viewTravelTopologyCanvas);
         tvTravelTopologyHint = findViewById(R.id.tvTravelTopologyHint);
+        cardTravelSolarLightStrip = findViewById(R.id.cardTravelSolarLightStrip);
+        tvTravelSolarSummary = findViewById(R.id.tvTravelSolarSummary);
+        tvTravelSolarAction = findViewById(R.id.tvTravelSolarAction);
         cardTravelOnsiteRadar = findViewById(R.id.cardTravelOnsiteRadar);
         tvOnsiteRadarTitle = findViewById(R.id.tvOnsiteRadarTitle);
         tvOnsiteRadarSubtitle = findViewById(R.id.tvOnsiteRadarSubtitle);
         btnOnsiteRadarRefresh = findViewById(R.id.btnOnsiteRadarRefresh);
+        layoutOnsiteRadarCompassRow = findViewById(R.id.layoutOnsiteRadarCompassRow);
+        viewOnsiteRadarCompassDial = findViewById(R.id.viewOnsiteRadarCompassDial);
+        tvOnsiteRadarDirection = findViewById(R.id.tvOnsiteRadarDirection);
+        tvOnsiteRadarSunHint = findViewById(R.id.tvOnsiteRadarSunHint);
         layoutOnsiteRadarActions = findViewById(R.id.layoutOnsiteRadarActions);
         btnOnsiteRadarShoot = findViewById(R.id.btnOnsiteRadarShoot);
         btnOnsiteRadarCheckIn = findViewById(R.id.btnOnsiteRadarCheckIn);
@@ -396,6 +440,27 @@ public class TravelPlanActivity extends AppCompatActivity {
         layoutTravelTimelineEmpty = findViewById(R.id.layoutTravelTimelineEmpty);
         ivTimelineEmptyPin = findViewById(R.id.ivTimelineEmptyPin);
         tvTravelTimelineEmpty = findViewById(R.id.tvTravelTimelineEmpty);
+
+        if (cardTravelSolarLightStrip != null) {
+            UiMotionHelper.attachSpringPress(cardTravelSolarLightStrip);
+            cardTravelSolarLightStrip.setOnClickListener(view -> {
+                if (activeSolarFocusStop == null
+                        || !TravelDepartureHelper.hasValidCoordinates(activeSolarFocusStop)
+                        || activeSolarFocusStop.getLatitude() == null
+                        || activeSolarFocusStop.getLongitude() == null) {
+                    return;
+                }
+                UiMotionHelper.tick(view);
+                PilgrimSolarHelper.SolarSchedule freshSchedule = PilgrimSolarHelper.compute(
+                        activeSolarFocusStop.getLatitude().doubleValue(),
+                        activeSolarFocusStop.getLongitude().doubleValue(),
+                        System.currentTimeMillis()
+                );
+                activeSolarSchedule = freshSchedule;
+                applySolarLightStripStyle(activeSolarFocusStop, freshSchedule, AppThemeStyler.resolvePalette(this));
+                showSolarLightScheduleSheet(activeSolarFocusStop, freshSchedule);
+            });
+        }
 
         if (btnSortByNearest != null) {
             UiMotionHelper.attachSpringPress(btnSortByNearest);
@@ -607,6 +672,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         updateHeaderBadge(currentHeaderBadge);
 
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        cachedPalette = palette;
         stylePrimaryActionButton(btnTravelEmptyAction, palette);
         if (btnTravelPlanCreate != null) {
             styleCreatePlanPillButton(btnTravelPlanCreate, palette);
@@ -642,6 +708,17 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (btnToggleOnsiteRadar != null) {
             updateOnsiteRadarButton(palette);
+        }
+        if (viewOnsiteRadarCompassDial != null) {
+            viewOnsiteRadarCompassDial.setThemeColors(
+                    palette.primary,
+                    emeraldSolidColor(palette),
+                    palette.surfaceElevated,
+                    withAlpha(palette.stroke, palette.isDark ? 210 : 225)
+            );
+        }
+        if (cardTravelSolarLightStrip != null) {
+            updateSolarLightStrip(currentDisplayedStops, palette);
         }
         if (cardTravelOnsiteRadar != null) {
             renderOnsiteRadarCard(palette);
@@ -940,6 +1017,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         if (layoutTravelTopologyPanel != null) {
             layoutTravelTopologyPanel.setVisibility(View.GONE);
         }
+        clearSolarLightStrip();
         if (cardTravelOnsiteRadar != null) {
             cardTravelOnsiteRadar.setVisibility(View.GONE);
         }
@@ -963,6 +1041,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         if (layoutTravelTopologyPanel != null) {
             layoutTravelTopologyPanel.setVisibility(View.GONE);
         }
+        clearSolarLightStrip();
         if (cardTravelOnsiteRadar != null) {
             cardTravelOnsiteRadar.setVisibility(View.GONE);
         }
@@ -1051,6 +1130,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             if (layoutTravelTopologyPanel != null) {
                 layoutTravelTopologyPanel.setVisibility(View.GONE);
             }
+            clearSolarLightStrip();
             if (cardTravelOnsiteRadar != null) {
                 cardTravelOnsiteRadar.setVisibility(View.GONE);
             }
@@ -1213,13 +1293,11 @@ public class TravelPlanActivity extends AppCompatActivity {
                         UiMotionHelper.tick(tvStopCheckInPill);
                         UiMotionHelper.pulseMorph(tvStopCheckInPill);
                     }
-                    TravelDepartureHelper.ProgressSummary summary =
-                            updateDepartureProgressSection(currentDisplayedStops, activePalette, true);
                     if (onsiteRadarActive && currentRadarSnapshot != null) {
                         reevaluateRadarSnapshotForCurrentPlan();
-                        renderOnsiteRadarCard(activePalette);
-                        updateOnsiteRadarButton(activePalette);
                     }
+                    TravelDepartureHelper.ProgressSummary summary =
+                            updateDepartureProgressSection(currentDisplayedStops, activePalette, true);
                     if (nowChecked && summary != null && summary.isAllCompleted) {
                         UiMotionHelper.pulseMorph(tvDepartureProgressPill);
                     }
@@ -1366,6 +1444,7 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         syncCurrentPlanShortcut(stops, summary);
         refreshTravelTopologyView(stops, palette);
+        updateSolarLightStrip(stops, palette);
         renderOnsiteRadarCard(palette);
 
         if (btnSortByNearest != null) {
@@ -1628,11 +1707,13 @@ public class TravelPlanActivity extends AppCompatActivity {
         onsiteRadarActive = true;
         onsiteRadarStatusMessage = null;
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        cachedPalette = palette;
         updateOnsiteRadarButton(palette);
         renderOnsiteRadarCard(palette);
         if (cardTravelOnsiteRadar != null) {
             UiMotionHelper.softFadeSlideIn(cardTravelOnsiteRadar, dp(6));
         }
+        startRadarCompassSensorIfEligible();
         requestOnsiteRadarLocationFix(true);
     }
 
@@ -1642,14 +1723,22 @@ public class TravelPlanActivity extends AppCompatActivity {
         onsiteRadarLocating = false;
         onsiteRadarStatusMessage = null;
         currentRadarSnapshot = null;
+        cachedRadarSolarSchedule = null;
+        lastRadarCompassStopKey = null;
+        lastCompassRowThemeKey = null;
         onsiteRadarHandler.removeCallbacks(onsiteRadarRefreshRunnable);
+        stopRadarCompassSensor();
         if (nativeLocationHelper != null) {
             nativeLocationHelper.stop();
+        }
+        if (layoutOnsiteRadarCompassRow != null) {
+            layoutOnsiteRadarCompassRow.setVisibility(View.GONE);
         }
         if (cardTravelOnsiteRadar != null) {
             cardTravelOnsiteRadar.setVisibility(View.GONE);
         }
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        cachedPalette = palette;
         updateOnsiteRadarButton(palette);
         if (wasActive && !currentDisplayedStops.isEmpty()) {
             renderStopTimeline(currentDisplayedStops, palette);
@@ -1657,6 +1746,184 @@ public class TravelPlanActivity extends AppCompatActivity {
         if (showFeedbackToast) {
             showToast("已关闭现场近点雷达");
         }
+    }
+
+    private void startRadarCompassSensorIfEligible() {
+        if (!onsiteRadarActive || !activityResumed || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (radarCompassSensorRunning) {
+            return;
+        }
+        radarCompassSensorRunning = true;
+        radarCompassSensor.start(this, (rollDegrees, azimuthDegrees, hasCompass) -> {
+            if (!onsiteRadarActive || !activityResumed || isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (!hasCompass) {
+                radarCompassHasFix = false;
+                radarCompassWasAligned = false;
+                if (layoutOnsiteRadarCompassRow != null) {
+                    layoutOnsiteRadarCompassRow.setVisibility(View.GONE);
+                }
+                return;
+            }
+            radarCompassHasFix = true;
+            lastRadarCompassAzimuth = azimuthDegrees;
+            AppThemeStyler.Palette palette = cachedPalette != null
+                    ? cachedPalette
+                    : AppThemeStyler.resolvePalette(TravelPlanActivity.this);
+            updateOnsiteRadarCompassUi(palette, true);
+        });
+    }
+
+    private void stopRadarCompassSensor() {
+        radarCompassSensor.stop();
+        radarCompassSensorRunning = false;
+        radarCompassHasFix = false;
+        radarCompassWasAligned = false;
+    }
+
+    @NonNull
+    private PilgrimSolarHelper.SolarSchedule getOrComputeRadarSolarSchedule(double lat, double lng) {
+        long nowMs = System.currentTimeMillis();
+        if (cachedRadarSolarSchedule != null
+                && Math.abs(cachedRadarSolarLat - lat) < 1e-5
+                && Math.abs(cachedRadarSolarLng - lng) < 1e-5
+                && nowMs - cachedRadarSolarComputedAtMs < RADAR_SOLAR_CACHE_TTL_MS) {
+            return cachedRadarSolarSchedule;
+        }
+        PilgrimSolarHelper.SolarSchedule computed = PilgrimSolarHelper.compute(lat, lng, nowMs);
+        cachedRadarSolarSchedule = computed;
+        cachedRadarSolarLat = lat;
+        cachedRadarSolarLng = lng;
+        cachedRadarSolarComputedAtMs = nowMs;
+        return computed;
+    }
+
+    private void updateOnsiteRadarCompassUi(
+            @NonNull AppThemeStyler.Palette palette,
+            boolean allowHaptic
+    ) {
+        if (layoutOnsiteRadarCompassRow == null
+                || viewOnsiteRadarCompassDial == null
+                || tvOnsiteRadarDirection == null
+                || tvOnsiteRadarSunHint == null) {
+            return;
+        }
+        if (!onsiteRadarActive || !radarCompassHasFix || currentRadarSnapshot == null) {
+            layoutOnsiteRadarCompassRow.setVisibility(View.GONE);
+            radarCompassWasAligned = false;
+            return;
+        }
+        TourTravelAttractionResult targetStop = currentRadarSnapshot.nearestUncheckedStop != null
+                ? currentRadarSnapshot.nearestUncheckedStop
+                : currentRadarSnapshot.nearestAnyStop;
+        double targetDistanceMeters = currentRadarSnapshot.nearestUncheckedStop != null
+                ? currentRadarSnapshot.nearestUncheckedMeters
+                : currentRadarSnapshot.nearestAnyMeters;
+        if (targetStop == null
+                || !TravelDepartureHelper.hasValidCoordinates(targetStop)
+                || targetStop.getLatitude() == null
+                || targetStop.getLongitude() == null
+                || !TravelDepartureHelper.isValidCoordinatePair(
+                        currentRadarSnapshot.userLatitude,
+                        currentRadarSnapshot.userLongitude)) {
+            layoutOnsiteRadarCompassRow.setVisibility(View.GONE);
+            radarCompassWasAligned = false;
+            return;
+        }
+
+        String stopKey = TravelDepartureHelper.buildStopKey(targetStop);
+        if (!stopKey.equals(lastRadarCompassStopKey)) {
+            lastRadarCompassStopKey = stopKey;
+            radarCompassWasAligned = false;
+        }
+
+        double targetLat = targetStop.getLatitude().doubleValue();
+        double targetLng = targetStop.getLongitude().doubleValue();
+        double targetBearing = PilgrimSolarHelper.computeInitialBearingDegrees(
+                currentRadarSnapshot.userLatitude,
+                currentRadarSnapshot.userLongitude,
+                targetLat,
+                targetLng
+        );
+        float relTurn = PilgrimSolarHelper.computeRelativeTurnDegrees(lastRadarCompassAzimuth, targetBearing);
+        boolean aligned = PilgrimSolarHelper.isAlignedWithTarget(relTurn);
+
+        PilgrimSolarHelper.SolarSchedule solar = getOrComputeRadarSolarSchedule(targetLat, targetLng);
+        float sunRelative = PilgrimSolarHelper.computeRelativeTurnDegrees(
+                lastRadarCompassAzimuth,
+                solar.currentAzimuthDegrees
+        );
+        boolean sunVisible = solar.currentElevationDegrees > -6.0;
+        String lightRelation = PilgrimSolarHelper.formatLightingRelativeToTarget(
+                solar.currentAzimuthDegrees,
+                targetBearing,
+                solar.currentElevationDegrees
+        );
+        String sunDirection = GhostCameraSensorHelper.formatCompassDirection((float) solar.currentAzimuthDegrees);
+        String sunHintText = solar.currentElevationDegrees > 0.0
+                ? ("☀ " + lightRelation + " · " + sunDirection)
+                : ("☾ " + lightRelation + " · " + valueOrDefault(solar.currentPhaseLabel, sunDirection));
+
+        boolean hasArrival = currentRadarSnapshot.hasArrivalMatch;
+        boolean styleChanged = !palette.key.equals(lastCompassRowThemeKey)
+                || lastCompassRowHasArrival != hasArrival
+                || lastCompassRowAligned != aligned
+                || layoutOnsiteRadarCompassRow.getBackground() == null;
+        if (styleChanged) {
+            lastCompassRowThemeKey = palette.key;
+            lastCompassRowHasArrival = hasArrival;
+            lastCompassRowAligned = aligned;
+
+            int dialSurface = hasArrival ? palette.surfaceElevated : palette.surface;
+            int dialStroke = aligned
+                    ? emeraldStrokeColor(palette)
+                    : withAlpha(palette.stroke, palette.isDark ? 210 : 225);
+            viewOnsiteRadarCompassDial.setThemeColors(
+                    palette.primary,
+                    emeraldSolidColor(palette),
+                    dialSurface,
+                    dialStroke
+            );
+
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setShape(GradientDrawable.RECTANGLE);
+            rowBg.setCornerRadius(dp(12));
+            if (hasArrival) {
+                rowBg.setColor(palette.surface);
+                rowBg.setStroke(
+                        Math.max(1, dp(1)),
+                        aligned ? emeraldSolidColor(palette) : emeraldStrokeColor(palette)
+                );
+            } else if (aligned) {
+                rowBg.setColor(emeraldSoftBgColor(palette));
+                rowBg.setStroke(Math.max(1, dp(1)), emeraldStrokeColor(palette));
+            } else {
+                rowBg.setColor(palette.surfaceElevated);
+                rowBg.setStroke(Math.max(1, dp(1)), withAlpha(palette.stroke, palette.isDark ? 185 : 210));
+            }
+            layoutOnsiteRadarCompassRow.setBackground(rowBg);
+            tvOnsiteRadarDirection.setTextColor(aligned ? emeraldTextColor(palette) : palette.textPrimary);
+            tvOnsiteRadarSunHint.setTextColor(palette.textSecondary);
+        }
+
+        viewOnsiteRadarCompassDial.setTargetState(relTurn, aligned);
+        viewOnsiteRadarCompassDial.setSunRelativeAngle(sunRelative, sunVisible);
+        tvOnsiteRadarDirection.setText(PilgrimSolarHelper.formatTurnGuidance(relTurn, targetDistanceMeters));
+        tvOnsiteRadarSunHint.setText(sunHintText);
+        layoutOnsiteRadarCompassRow.setVisibility(View.VISIBLE);
+
+        if (allowHaptic && aligned && !radarCompassWasAligned) {
+            long nowUptime = SystemClock.uptimeMillis();
+            if (lastRadarAlignHapticUptimeMs == 0L
+                    || nowUptime - lastRadarAlignHapticUptimeMs >= RADAR_ALIGN_HAPTIC_COOLDOWN_MS) {
+                lastRadarAlignHapticUptimeMs = nowUptime;
+                UiMotionHelper.confirm(viewOnsiteRadarCompassDial);
+            }
+        }
+        radarCompassWasAligned = aligned;
     }
 
     private void requestOnsiteRadarLocationFix(boolean showSearchingState) {
@@ -1832,8 +2099,12 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (!onsiteRadarActive || currentDisplayedStops.isEmpty()) {
             cardTravelOnsiteRadar.setVisibility(View.GONE);
+            if (layoutOnsiteRadarCompassRow != null) {
+                layoutOnsiteRadarCompassRow.setVisibility(View.GONE);
+            }
             return;
         }
+        cachedPalette = palette;
         cardTravelOnsiteRadar.setVisibility(View.VISIBLE);
 
         boolean hasArrival = currentRadarSnapshot != null && currentRadarSnapshot.hasArrivalMatch;
@@ -1896,6 +2167,506 @@ public class TravelPlanActivity extends AppCompatActivity {
                 btnOnsiteRadarCheckIn.setRippleColor(ColorStateList.valueOf(withAlpha(emeraldSolidFgColor(palette), 44)));
             }
         }
+
+        updateOnsiteRadarCompassUi(palette, false);
+    }
+
+    private void clearSolarLightStrip() {
+        activeSolarFocusStop = null;
+        activeSolarSchedule = null;
+        if (cardTravelSolarLightStrip != null) {
+            cardTravelSolarLightStrip.setVisibility(View.GONE);
+        }
+    }
+
+    @Nullable
+    private TourTravelAttractionResult resolveSolarFocusStop(@NonNull List<TourTravelAttractionResult> stops) {
+        if (onsiteRadarActive
+                && currentRadarSnapshot != null
+                && currentRadarSnapshot.nearestUncheckedStop != null
+                && TravelDepartureHelper.hasValidCoordinates(currentRadarSnapshot.nearestUncheckedStop)) {
+            return currentRadarSnapshot.nearestUncheckedStop;
+        }
+        TourTravelAttractionResult firstWithCoords = null;
+        for (TourTravelAttractionResult stop : stops) {
+            if (stop == null || !TravelDepartureHelper.hasValidCoordinates(stop)) {
+                continue;
+            }
+            if (firstWithCoords == null) {
+                firstWithCoords = stop;
+            }
+            boolean checked = departureHelper != null
+                    && selectedPlanId > 0
+                    && departureHelper.isStopChecked(selectedPlanId, stop);
+            if (!checked) {
+                return stop;
+            }
+        }
+        return firstWithCoords;
+    }
+
+    private void updateSolarLightStrip(
+            @NonNull List<TourTravelAttractionResult> stops,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (cardTravelSolarLightStrip == null || tvTravelSolarSummary == null || tvTravelSolarAction == null) {
+            return;
+        }
+        TourTravelAttractionResult focusStop = resolveSolarFocusStop(stops);
+        if (focusStop == null
+                || focusStop.getLatitude() == null
+                || focusStop.getLongitude() == null) {
+            clearSolarLightStrip();
+            return;
+        }
+        PilgrimSolarHelper.SolarSchedule schedule = PilgrimSolarHelper.compute(
+                focusStop.getLatitude().doubleValue(),
+                focusStop.getLongitude().doubleValue(),
+                System.currentTimeMillis()
+        );
+        activeSolarFocusStop = focusStop;
+        activeSolarSchedule = schedule;
+        applySolarLightStripStyle(focusStop, schedule, palette);
+        cardTravelSolarLightStrip.setVisibility(View.VISIBLE);
+    }
+
+    private void applySolarLightStripStyle(
+            @NonNull TourTravelAttractionResult stop,
+            @NonNull PilgrimSolarHelper.SolarSchedule schedule,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        if (cardTravelSolarLightStrip == null || tvTravelSolarSummary == null || tvTravelSolarAction == null) {
+            return;
+        }
+        tvTravelSolarSummary.setText(buildSolarStripSummaryText(stop, schedule));
+        tvTravelSolarAction.setText("追光表 ›");
+
+        if (schedule.isGoldenOrBlueHour) {
+            cardTravelSolarLightStrip.setCardBackgroundColor(solarWarmBgColor(palette));
+            cardTravelSolarLightStrip.setStrokeColor(solarWarmStrokeColor(palette));
+            cardTravelSolarLightStrip.setStrokeWidth(Math.max(1, dpFloat(1.25f)));
+            tvTravelSolarSummary.setTextColor(solarWarmTextColor(palette));
+            tvTravelSolarAction.setTextColor(solarWarmActionColor(palette));
+        } else {
+            cardTravelSolarLightStrip.setCardBackgroundColor(palette.surface);
+            cardTravelSolarLightStrip.setStrokeColor(withAlpha(palette.primary, palette.isDark ? 96 : 68));
+            cardTravelSolarLightStrip.setStrokeWidth(Math.max(1, dp(1)));
+            tvTravelSolarSummary.setTextColor(palette.textPrimary);
+            tvTravelSolarAction.setTextColor(softAccentTextColor(palette));
+        }
+    }
+
+    @NonNull
+    private String buildSolarStripSummaryText(
+            @NonNull TourTravelAttractionResult stop,
+            @NonNull PilgrimSolarHelper.SolarSchedule schedule
+    ) {
+        String rawStopName = valueOrDefault(stop.getAttractionName(), "当前机位");
+        String displayStopName = rawStopName.length() > 12
+                ? rawStopName.substring(0, 11) + "…"
+                : rawStopName;
+        String badge = trimOrEmpty(schedule.compactBadgeText);
+        if (!badge.isEmpty()) {
+            String[] prefixes = {"☀ ", "✦ ", "☾ ", "☽ ", "🌙 "};
+            for (String prefix : prefixes) {
+                if (badge.startsWith(prefix)) {
+                    String rest = badge.substring(prefix.length()).trim();
+                    if (!rest.isEmpty()) {
+                        return prefix + displayStopName + " · " + rest;
+                    }
+                }
+            }
+            return "☀ " + displayStopName + " · " + badge;
+        }
+        String sunDir = GhostCameraSensorHelper.formatCompassDirection((float) schedule.currentAzimuthDegrees);
+        return "☀ " + displayStopName
+                + " · 黄金时刻 " + formatSolarWindow(schedule.eveningGoldenStartLabel, schedule.sunsetLabel)
+                + " · " + sunDir;
+    }
+
+    void showSolarLightScheduleSheet(
+            @NonNull TourTravelAttractionResult stop,
+            @NonNull PilgrimSolarHelper.SolarSchedule schedule
+    ) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(24));
+
+        View handle = new View(this);
+        handle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setShape(GradientDrawable.RECTANGLE);
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(14);
+        root.addView(handle, handleLp);
+
+        // Header eyebrow + timezone badge
+        LinearLayout eyebrowRow = new LinearLayout(this);
+        eyebrowRow.setOrientation(LinearLayout.HORIZONTAL);
+        eyebrowRow.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(eyebrowRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView tvEyebrow = new TextView(this);
+        tvEyebrow.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvEyebrow.setText("✦ 追光时刻表 · 黄金时刻");
+        tvEyebrow.setTextColor(palette.primary);
+        tvEyebrow.setTextSize(12f);
+        tvEyebrow.setTypeface(null, Typeface.BOLD);
+        eyebrowRow.addView(tvEyebrow, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvTimeZoneBadge = new TextView(this);
+        tvTimeZoneBadge.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvTimeZoneBadge.setText(formatSolarTimeZoneBadge(schedule.timeZoneId));
+        tvTimeZoneBadge.setTextColor(softAccentTextColor(palette));
+        tvTimeZoneBadge.setTextSize(11f);
+        tvTimeZoneBadge.setTypeface(null, Typeface.BOLD);
+        tvTimeZoneBadge.setIncludeFontPadding(false);
+        tvTimeZoneBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable tzBg = new GradientDrawable();
+        tzBg.setShape(GradientDrawable.RECTANGLE);
+        tzBg.setCornerRadius(dp(999));
+        tzBg.setColor(palette.softPrimaryBg);
+        tzBg.setStroke(Math.max(1, dp(1)), withAlpha(palette.primary, palette.isDark ? 96 : 64));
+        tvTimeZoneBadge.setBackground(tzBg);
+        eyebrowRow.addView(tvTimeZoneBadge);
+
+        // Stop title & optional address
+        TextView tvStopTitle = new TextView(this);
+        tvStopTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvStopTitle.setText(valueOrDefault(stop.getAttractionName(), "当前巡礼机位"));
+        tvStopTitle.setTextColor(palette.textPrimary);
+        tvStopTitle.setTextSize(18.5f);
+        tvStopTitle.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = dp(6);
+        root.addView(tvStopTitle, titleLp);
+
+        if (!isBlank(stop.getAddress())) {
+            TextView tvStopAddr = new TextView(this);
+            tvStopAddr.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvStopAddr.setText(stop.getAddress().trim());
+            tvStopAddr.setTextColor(palette.textSecondary);
+            tvStopAddr.setTextSize(12.5f);
+            tvStopAddr.setMaxLines(1);
+            tvStopAddr.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams addrLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            addrLp.topMargin = dp(3);
+            root.addView(tvStopAddr, addrLp);
+        }
+
+        LinearLayout contentContainer = AppThemeStyler.createSheetScrollContainer(this, root);
+        contentContainer.setPadding(0, dp(12), 0, dp(4));
+
+        // Current phase & solar advice banner
+        LinearLayout adviceCard = new LinearLayout(this);
+        adviceCard.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        adviceCard.setOrientation(LinearLayout.VERTICAL);
+        adviceCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable adviceBg = new GradientDrawable();
+        adviceBg.setShape(GradientDrawable.RECTANGLE);
+        adviceBg.setCornerRadius(dp(16));
+        if (schedule.isGoldenOrBlueHour) {
+            adviceBg.setColor(solarWarmBgColor(palette));
+            adviceBg.setStroke(Math.max(1, dp(1)), solarWarmStrokeColor(palette));
+        } else {
+            adviceBg.setColor(palette.softPrimaryBg);
+            adviceBg.setStroke(Math.max(1, dp(1)), withAlpha(palette.primary, palette.isDark ? 96 : 64));
+        }
+        adviceCard.setBackground(adviceBg);
+        contentContainer.addView(adviceCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout phaseRow = new LinearLayout(this);
+        phaseRow.setOrientation(LinearLayout.HORIZONTAL);
+        phaseRow.setGravity(Gravity.CENTER_VERTICAL);
+        adviceCard.addView(phaseRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView tvPhasePill = new TextView(this);
+        tvPhasePill.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvPhasePill.setText(valueOrDefault(schedule.currentPhaseLabel, "日间光照"));
+        tvPhasePill.setTextSize(11.5f);
+        tvPhasePill.setTypeface(null, Typeface.BOLD);
+        tvPhasePill.setIncludeFontPadding(false);
+        tvPhasePill.setPadding(dp(9), dp(4), dp(9), dp(4));
+        GradientDrawable phasePillBg = new GradientDrawable();
+        phasePillBg.setShape(GradientDrawable.RECTANGLE);
+        phasePillBg.setCornerRadius(dp(999));
+        if (schedule.isGoldenOrBlueHour) {
+            phasePillBg.setColor(solarWarmPillBgColor(palette));
+            tvPhasePill.setTextColor(solarWarmTextColor(palette));
+        } else {
+            phasePillBg.setColor(palette.surface);
+            phasePillBg.setStroke(Math.max(1, dp(1)), palette.stroke);
+            tvPhasePill.setTextColor(softAccentTextColor(palette));
+        }
+        tvPhasePill.setBackground(phasePillBg);
+        phaseRow.addView(tvPhasePill);
+
+        String sunMetricsText = GhostCameraSensorHelper.formatCompassDirection((float) schedule.currentAzimuthDegrees)
+                + " · 仰角 " + Math.round(schedule.currentElevationDegrees) + "°";
+        TextView tvSunMetrics = new TextView(this);
+        tvSunMetrics.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvSunMetrics.setText(sunMetricsText);
+        tvSunMetrics.setTextColor(schedule.isGoldenOrBlueHour ? solarWarmActionColor(palette) : palette.textSecondary);
+        tvSunMetrics.setTextSize(12f);
+        tvSunMetrics.setTypeface(null, Typeface.BOLD);
+        tvSunMetrics.setGravity(Gravity.END);
+        LinearLayout.LayoutParams metricsLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        metricsLp.setMarginStart(dp(8));
+        phaseRow.addView(tvSunMetrics, metricsLp);
+
+        TextView tvLightingAdvice = new TextView(this);
+        tvLightingAdvice.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvLightingAdvice.setText(valueOrDefault(schedule.lightingAdvice, "☀ 结合太阳方位角选择合适的顺光或剪影机位"));
+        tvLightingAdvice.setTextColor(schedule.isGoldenOrBlueHour ? solarWarmTextColor(palette) : palette.textPrimary);
+        tvLightingAdvice.setTextSize(13.5f);
+        tvLightingAdvice.setTypeface(null, Typeface.BOLD);
+        tvLightingAdvice.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams adviceTextLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        adviceTextLp.topMargin = dp(8);
+        adviceCard.addView(tvLightingAdvice, adviceTextLp);
+
+        // 5-row offline solar schedule table
+        LinearLayout tableCard = new LinearLayout(this);
+        tableCard.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tableCard.setOrientation(LinearLayout.VERTICAL);
+        tableCard.setPadding(dp(14), dp(4), dp(14), dp(4));
+        GradientDrawable tableBg = new GradientDrawable();
+        tableBg.setShape(GradientDrawable.RECTANGLE);
+        tableBg.setCornerRadius(dp(16));
+        tableBg.setColor(palette.surfaceElevated);
+        tableBg.setStroke(Math.max(1, dp(1)), withAlpha(palette.stroke, palette.isDark ? 185 : 210));
+        tableCard.setBackground(tableBg);
+        LinearLayout.LayoutParams tableLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tableLp.topMargin = dp(12);
+        contentContainer.addView(tableCard, tableLp);
+
+        int goldenDotColor = palette.isDark ? Color.parseColor("#FBBF24") : Color.parseColor("#D97706");
+        int goldenTimeColor = palette.isDark ? Color.parseColor("#FBBF24") : Color.parseColor("#B45309");
+        int twilightColor = softAccentTextColor(palette);
+
+        addSolarScheduleRow(
+                tableCard,
+                "日出",
+                formatSolarClock(schedule.sunriseLabel),
+                palette.primary,
+                palette.textPrimary,
+                false,
+                palette,
+                false
+        );
+        addSolarScheduleRow(
+                tableCard,
+                "晨间黄金时刻",
+                formatSolarWindow(schedule.sunriseLabel, schedule.morningGoldenEndLabel),
+                goldenDotColor,
+                goldenTimeColor,
+                true,
+                palette,
+                true
+        );
+        addSolarScheduleRow(
+                tableCard,
+                "傍晚黄金时刻",
+                formatSolarWindow(schedule.eveningGoldenStartLabel, schedule.sunsetLabel),
+                goldenDotColor,
+                goldenTimeColor,
+                true,
+                palette,
+                true
+        );
+        addSolarScheduleRow(
+                tableCard,
+                "日落",
+                formatSolarClock(schedule.sunsetLabel),
+                palette.secondaryAccent,
+                palette.textPrimary,
+                false,
+                palette,
+                true
+        );
+        addSolarScheduleRow(
+                tableCard,
+                "蓝调时刻结束",
+                formatSolarClock(schedule.blueHourEndLabel),
+                twilightColor,
+                twilightColor,
+                false,
+                palette,
+                true
+        );
+
+        TextView tvFootnote = new TextView(this);
+        tvFootnote.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvFootnote.setText("纯离线天文算法推算（无网络依赖），实际拍摄光线受天气与建筑遮挡影响。");
+        tvFootnote.setTextColor(palette.textSecondary);
+        tvFootnote.setTextSize(11.5f);
+        tvFootnote.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footLp.topMargin = dp(10);
+        contentContainer.addView(tvFootnote, footLp);
+
+        // Primary CTA button launching GhostOverlayCameraActivity with target stop coordinates
+        MaterialButton btnOpenCamera = new MaterialButton(this);
+        btnOpenCamera.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnOpenCamera.setText("◎ 打开追光叠影相机");
+        btnOpenCamera.setAllCaps(false);
+        btnOpenCamera.setTextSize(15f);
+        btnOpenCamera.setTypeface(null, Typeface.BOLD);
+        btnOpenCamera.setInsetTop(0);
+        btnOpenCamera.setInsetBottom(0);
+        btnOpenCamera.setMinHeight(dp(48));
+        btnOpenCamera.setCornerRadius(dp(16));
+        AppThemeStyler.stylePrimaryFilledButton(btnOpenCamera, palette);
+        UiMotionHelper.attachSpringPress(btnOpenCamera);
+        btnOpenCamera.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            dialog.dismiss();
+            openGhostCameraForStop(stop);
+        });
+        LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ctaLp.topMargin = dp(14);
+        root.addView(btnOpenCamera, ctaLp);
+
+        AppThemeStyler.applyToBottomSheet(this, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private void addSolarScheduleRow(
+            @NonNull LinearLayout container,
+            @NonNull String label,
+            @NonNull String timeValue,
+            int dotColor,
+            int valueColor,
+            boolean emphasizeRow,
+            @NonNull AppThemeStyler.Palette palette,
+            boolean includeTopDivider
+    ) {
+        if (includeTopDivider) {
+            View divider = new View(this);
+            divider.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            divider.setBackgroundColor(withAlpha(palette.stroke, palette.isDark ? 115 : 145));
+            container.addView(divider, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        }
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(11), 0, dp(11));
+
+        View dot = new View(this);
+        dot.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(dotColor);
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dotLp.setMarginEnd(dp(10));
+        row.addView(dot, dotLp);
+
+        TextView tvLabel = new TextView(this);
+        tvLabel.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvLabel.setText(label);
+        tvLabel.setTextColor(palette.textPrimary);
+        tvLabel.setTextSize(13.5f);
+        if (emphasizeRow) {
+            tvLabel.setTypeface(null, Typeface.BOLD);
+        }
+        row.addView(tvLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvValue = new TextView(this);
+        tvValue.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvValue.setText(timeValue);
+        tvValue.setTextColor(valueColor);
+        tvValue.setTextSize(14f);
+        tvValue.setTypeface(null, Typeface.BOLD);
+        row.addView(tvValue);
+
+        container.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    @NonNull
+    private String formatSolarTimeZoneBadge(@Nullable String timeZoneId) {
+        String id = trimOrEmpty(timeZoneId);
+        if ("Asia/Tokyo".equals(id)) {
+            return "日本时间 JST";
+        }
+        if ("Asia/Shanghai".equals(id)) {
+            return "北京时间 CST";
+        }
+        if (id.startsWith("GMT")) {
+            String offset = id.substring(3);
+            return offset.isEmpty() ? "UTC+0" : ("UTC" + offset);
+        }
+        if (id.startsWith("UTC")) {
+            return id;
+        }
+        return id.isEmpty() ? "UTC+0" : id;
+    }
+
+    @NonNull
+    private String formatSolarClock(@Nullable String clockLabel) {
+        String cleaned = trimOrEmpty(clockLabel);
+        return cleaned.isEmpty() ? "--:--" : cleaned;
+    }
+
+    @NonNull
+    private String formatSolarWindow(@Nullable String startLabel, @Nullable String endLabel) {
+        String start = formatSolarClock(startLabel);
+        String end = formatSolarClock(endLabel);
+        if ("--:--".equals(start) && "--:--".equals(end)) {
+            return "--:--";
+        }
+        if ("--:--".equals(start)) {
+            return end;
+        }
+        if ("--:--".equals(end)) {
+            return start;
+        }
+        return start + " - " + end;
+    }
+
+    private int solarWarmBgColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#2C2416") : Color.parseColor("#FFF7E6");
+    }
+
+    private int solarWarmStrokeColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#7A5724") : Color.parseColor("#F3CF8A");
+    }
+
+    private int solarWarmPillBgColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#4A3516") : Color.parseColor("#FDE68A");
+    }
+
+    private int solarWarmTextColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#FDE68A") : Color.parseColor("#6B3B00");
+    }
+
+    private int solarWarmActionColor(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? Color.parseColor("#FBBF24") : Color.parseColor("#B45309");
     }
 
     private void styleOnsiteRadarDistanceBadge(
@@ -2107,6 +2878,18 @@ public class TravelPlanActivity extends AppCompatActivity {
         cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_TITLE, stopTitle);
         if (!subtitle.isEmpty()) {
             cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, subtitle);
+        }
+        if (TravelDepartureHelper.hasValidCoordinates(stop)
+                && stop.getLatitude() != null
+                && stop.getLongitude() != null) {
+            cameraIntent.putExtra(
+                    GhostOverlayCameraActivity.EXTRA_TARGET_LATITUDE,
+                    stop.getLatitude().doubleValue()
+            );
+            cameraIntent.putExtra(
+                    GhostOverlayCameraActivity.EXTRA_TARGET_LONGITUDE,
+                    stop.getLongitude().doubleValue()
+            );
         }
         cameraIntent.putExtra(GhostOverlayCameraActivity.EXTRA_OPEN_IN_HOME_ON_CAPTURE, true);
         startActivity(cameraIntent);
@@ -2334,6 +3117,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         currentServerStops = new ArrayList<>();
         currentDisplayedStops = new ArrayList<>();
         stopOnsiteRadar(false);
+        clearSolarLightStrip();
         layoutTravelPlanList.removeAllViews();
         layoutTravelTimeline.removeAllViews();
         if (layoutDepartureProgressBlock != null) {

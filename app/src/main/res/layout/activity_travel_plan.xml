@@ -891,6 +891,61 @@
                         </LinearLayout>
 
                         <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/cardTravelSolarLightStrip"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:tag="keep_style"
+                            android:visibility="gone"
+                            app:cardBackgroundColor="@color/surface_primary"
+                            app:cardCornerRadius="14dp"
+                            app:cardElevation="0dp"
+                            app:strokeColor="@color/card_stroke"
+                            app:strokeWidth="1dp"
+                            tools:visibility="visible">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="12dp"
+                                android:paddingVertical="10dp">
+
+                                <TextView
+                                    android:id="@+id/tvTravelSolarSummary"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:ellipsize="end"
+                                    android:includeFontPadding="false"
+                                    android:maxLines="1"
+                                    android:singleLine="true"
+                                    android:tag="keep_style"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="12.5sp"
+                                    android:textStyle="bold"
+                                    tools:text="☀ 台场彩虹大桥 · 黄金时刻 16:08-16:48 · 西南 236°" />
+
+                                <TextView
+                                    android:id="@+id/tvTravelSolarAction"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:includeFontPadding="false"
+                                    android:tag="keep_style"
+                                    android:text="追光表 ›"
+                                    android:textColor="@color/brand_primary"
+                                    android:textSize="11.5sp"
+                                    android:textStyle="bold"
+                                    tools:ignore="HardcodedText" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+
+                        <com.google.android.material.card.MaterialCardView
                             android:id="@+id/cardTravelOnsiteRadar"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
@@ -970,6 +1025,60 @@
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"
                                     tools:ignore="HardcodedText" />
+
+                                <LinearLayout
+                                    android:id="@+id/layoutOnsiteRadarCompassRow"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal"
+                                    android:paddingHorizontal="10dp"
+                                    android:paddingVertical="8dp"
+                                    android:tag="keep_style"
+                                    android:visibility="gone"
+                                    tools:visibility="visible">
+
+                                    <com.example.livecamera.PilgrimBearingDialView
+                                        android:id="@+id/viewOnsiteRadarCompassDial"
+                                        android:layout_width="42dp"
+                                        android:layout_height="42dp"
+                                        android:tag="keep_style" />
+
+                                    <LinearLayout
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="10dp"
+                                        android:layout_weight="1"
+                                        android:orientation="vertical">
+
+                                        <TextView
+                                            android:id="@+id/tvOnsiteRadarDirection"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:ellipsize="end"
+                                            android:includeFontPadding="false"
+                                            android:maxLines="1"
+                                            android:tag="keep_style"
+                                            android:textColor="@color/text_primary"
+                                            android:textSize="13sp"
+                                            android:textStyle="bold"
+                                            tools:text="↗ 右转 24° · 前方 85m" />
+
+                                        <TextView
+                                            android:id="@+id/tvOnsiteRadarSunHint"
+                                            android:layout_width="match_parent"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginTop="3dp"
+                                            android:ellipsize="end"
+                                            android:includeFontPadding="false"
+                                            android:maxLines="1"
+                                            android:tag="keep_style"
+                                            android:textColor="@color/text_secondary"
+                                            android:textSize="11.5sp"
+                                            tools:text="☀ 顺光通透 · 西南 236°" />
+                                    </LinearLayout>
+                                </LinearLayout>
 
                                 <LinearLayout
                                     android:id="@+id/layoutOnsiteRadarActions"

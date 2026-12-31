@@ -52,6 +52,39 @@
         app:layout_constraintTop_toTopOf="parent" />
 
     <View
+        android:id="@+id/viewGhostFocusReticle"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:visibility="gone"
+        app:layout_constraintStart_toStartOf="@id/tvGhostCameraPreview"
+        app:layout_constraintTop_toTopOf="@id/tvGhostCameraPreview" />
+
+    <TextView
+        android:id="@+id/tvGhostCountdown"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:includeFontPadding="false"
+        android:shadowColor="#B3000000"
+        android:shadowDx="0"
+        android:shadowDy="4"
+        android:shadowRadius="14"
+        android:textColor="@android:color/white"
+        android:textSize="72sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/layoutGhostBottomDock"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutGhostTopBar"
+        tools:ignore="HardcodedText" />
+
+    <View
         android:id="@+id/viewGhostShutterFlash"
         android:layout_width="0dp"
         android:layout_height="0dp"
@@ -78,7 +111,7 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
-            android:id="@+id/layoutGhostOpacityRow"
+            android:id="@+id/layoutGhostHeaderRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -244,25 +277,78 @@
         </LinearLayout>
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvGhostCompassBadge"
+    <LinearLayout
+        android:id="@+id/layoutGhostHudBar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
         android:layout_marginTop="10dp"
-        android:background="@drawable/bg_hud_pill"
+        android:layout_marginEnd="16dp"
         android:clickable="false"
         android:focusable="false"
-        android:includeFontPadding="false"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="5dp"
-        android:text="水平仪 · 音量键快门"
-        android:textColor="#F1F5F9"
-        android:textSize="11.5sp"
-        android:textStyle="bold"
-        android:visibility="visible"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        app:layout_constrainedWidth="true"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/layoutGhostTopBar"
+        app:layout_constraintTop_toBottomOf="@id/layoutGhostTopBar">
+
+        <com.example.livecamera.PilgrimBearingDialView
+            android:id="@+id/viewGhostBearingDial"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="8dp"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvGhostCompassBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_hud_pill"
+            android:clickable="false"
+            android:ellipsize="end"
+            android:focusable="false"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:paddingStart="12dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="5dp"
+            android:text="水平仪 · 音量键快门"
+            android:textColor="#F1F5F9"
+            android:textSize="11.5sp"
+            android:textStyle="bold"
+            android:visibility="visible"
+            tools:ignore="HardcodedText" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvGhostSolarBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_hud_pill"
+        android:clickable="false"
+        android:ellipsize="end"
+        android:focusable="false"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp"
+        android:textColor="#FEF3C7"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constrainedWidth="true"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/layoutGhostHudBar"
         tools:ignore="HardcodedText" />
 
     <LinearLayout
@@ -324,26 +410,137 @@
                 tools:ignore="HardcodedText" />
         </LinearLayout>
 
-        <FrameLayout
-            android:id="@+id/btnGhostShutter"
-            android:layout_width="74dp"
-            android:layout_height="74dp"
-            android:layout_marginTop="14dp"
-            android:clickable="true"
-            android:contentDescription="@string/cd_open_camera"
-            android:focusable="true">
+        <LinearLayout
+            android:id="@+id/layoutGhostExposureRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
 
-            <View
-                android:id="@+id/viewGhostShutterRing"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent" />
+            <TextView
+                android:id="@+id/tvGhostExposureLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="曝光补偿"
+                android:textColor="#FDE68A"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
 
-            <View
-                android:id="@+id/viewGhostShutterCore"
-                android:layout_width="58dp"
-                android:layout_height="58dp"
-                android:layout_gravity="center" />
-        </FrameLayout>
+            <SeekBar
+                android:id="@+id/seekGhostExposure"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:max="12"
+                android:progress="6"
+                android:progressBackgroundTint="#4094A3B8"
+                android:progressTint="#F59E0B"
+                android:splitTrack="false"
+                android:thumbTint="#FEF3C7" />
+
+            <TextView
+                android:id="@+id/tvGhostExposureValue"
+                android:layout_width="50dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:text="0.0 EV"
+                android:textColor="#FEF3C7"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:ignore="HardcodedText" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/layoutGhostShutterRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnGhostZoom"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_gravity="center"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="38dp"
+                    android:minWidth="68dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="1.0x"
+                    android:textAllCaps="false"
+                    android:textColor="#E2ECFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#24FFFFFF"
+                    app:cornerRadius="19dp"
+                    app:strokeColor="#4DFFFFFF"
+                    app:strokeWidth="1dp"
+                    tools:ignore="HardcodedText" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/btnGhostShutter"
+                android:layout_width="74dp"
+                android:layout_height="74dp"
+                android:clickable="true"
+                android:contentDescription="@string/cd_open_camera"
+                android:focusable="true">
+
+                <View
+                    android:id="@+id/viewGhostShutterRing"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <View
+                    android:id="@+id/viewGhostShutterCore"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
+                    android:layout_gravity="center" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnGhostTimer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_gravity="center"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minHeight="38dp"
+                    android:minWidth="68dp"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="定时关"
+                    android:textAllCaps="false"
+                    android:textColor="#E2ECFF"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#24FFFFFF"
+                    app:cornerRadius="19dp"
+                    app:strokeColor="#4DFFFFFF"
+                    app:strokeWidth="1dp"
+                    tools:ignore="HardcodedText" />
+            </FrameLayout>
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tvGhostHint"

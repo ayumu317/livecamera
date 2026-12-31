@@ -655,3 +655,17 @@
    - `MainCompareDialogController.java` 新增实时防抖同步率重算、升级版「导出巡礼对照成片」面板（含静态 1440px 图 + 拉帘 MP4 实时进度条）、独立静态入口 `openStandaloneSceneCompare` 与双图工坊 `showCustomComparePickerSheet`，全链路接入首页快捷栏（`btnHomeCompareStudio`）、抽屉菜单（`nav_compare_studio`）、结果参考卡（`cardReferenceFrame`）与手帐详情（`btnDetailCompareStudio`）。
    - `SceneCompareExportHelper.java` 在 1440px 静态纪念图叠加同步率胶囊与 5 色色卡；`PilgrimPostcardGenerator.java` + `PilgrimPostcardSheet.java` 在 4 套模板照片正下方提供零遮挡 5 列等宽 Pantone 风格电影色条及 `#HEX` 色号（支持 `chipPostcardShowPalette` 实时开关）。
 4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **52 suites / 317 tests / 0 failures**；`PJZ110` 全量 19 套件 54/54 通过、升级多入口与独立色条后专项回归 **10/10 通过**并经用户实机确认；测后已清理临时 APK 与过程截屏文件。
+
+---
+
+## 二十、Stage 5B：圣地指向罗盘 HUD、黄金时刻追光仪与叠影相机 3.0（2026-12-31）
+
+1. **纯离线 NOAA 天文追光与大圆方位核心（`PilgrimSolarHelper.java`、`PilgrimBearingDialView.java`）**
+   - 配套 `PilgrimSolarHelperTest`（9/9）：双步 NOAA 太阳赤纬与大气折射离线计算，自动识别日本 JST / 国内 CST / 全球时区，输出日出、晨昏黄金时刻、日落、蓝调时刻及当前太阳方位/仰角、顺光/侧光/逆光建议与有符号最小转向角（`±12°` 磁吸正对判定）。
+   - `PilgrimBearingDialView.java` 提供零 `onDraw` 分配的毛玻璃圆形指向罗盘表盘、正对翠绿高亮与外环实时太阳光点。
+2. **叠影相机 3.0 实体拍照控制与追光/指向 HUD（`GhostOverlayCameraActivity.java`、`activity_ghost_overlay_camera.xml`）**
+   - 配套 `GhostCamera3ControlsTest`（4/4）：新增 `EXTRA_TARGET_LATITUDE`/`EXTRA_TARGET_LONGITUDE`、顶栏 `viewGhostBearingDial` 指向表盘 + `tvGhostSolarBadge` 黄金时刻/顺逆光胶囊（仅在已获前台定位权限时按需取点，绝不在相机内弹窗骚扰，`±12°` 正对触发 2.5s 冷却确认触觉）。
+   - 在轻量 Camera2 架构内补齐双指平滑缩放 + 快捷变焦胶囊（`1.0x/2.0x/3.0x`，预览与成片一致）、点按屏幕对焦框 + 自动收起 EV 曝光补偿滑条、以及 `定时关 / 3s / 5s` 居中大字倒计时快门。
+3. **待出行计划 · 近点指向罗盘与离线追光时刻表（`TravelPlanActivity.java`、`activity_travel_plan.xml`）**
+   - 在 `cardTravelOnsiteRadar` 内联动前台姿态传感器（`onPause`/`onDestroy` 自动停表）实时显示指向罗盘表盘与转向距离提示；新增离线 `cardTravelSolarLightStrip` 摘要条及 5 主题「追光时刻表」BottomSheet，并向所有叠影相机入口自动透传目标站点经纬度。
+4. **验收记录**：零权限变更、零 Room 表结构改动、`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **54 suites / 330 tests / 0 failures**；`PJZ110` 全量 **20 套离线仪器测试（含 `Stage5BBearingAndSolarTest` 3/3）58/58 通过**并经用户真机确认；测后已自动清理临时 APK。
