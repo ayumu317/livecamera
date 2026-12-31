@@ -642,3 +642,16 @@
 5. **4E｜零存储权限手帐完整 ZIP / JSON 备份与恢复**
    - 新增 `PilgrimBackupRestoreHelper.java`（配套 `PilgrimBackupRestoreHelperTest` 5/5）与 `PilgrimBackupSheet.java`：全程基于 SAF（`CreateDocument` / `OpenDocument`），零存储权限、零 Room 表结构改动；导出 `manifest.json` + 本地实拍图 `.zip`，恢复时自动兼容 `.zip` 与旧版 `.json`，具备防 Zip Slip 路径穿越校验、条目与体积上限保护及按 `(timestamp, animeName, locationName)` 自动去重；同时接入 `PilgrimDiaryActivity` 导出弹窗与 `SettingsActivity`（`rowDiaryBackupRestore`）。
 6. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **50 suites / 307 tests / 0 failures**；`PJZ110` 真机全量 **17 套离线仪器测试（含 `MobileIntegrationS4Test` 4/4 与 `Stage4FeedbackAndBackupTest` 3/3）50/50 通过**；强化 4A 剪贴板/外部线索液态玻璃反馈后复测 `18/18 OK` 且用户真机手测确认满意。
+
+---
+
+## 十九、Stage 5A：巡礼拉帘短视频成片、机位同步率与电影帧色卡（2026-12-31）
+
+1. **纯本地机位同步率 & 5 色电影帧色卡引擎（`SceneCompositionAnalyzer.java`）**
+   - 配套 `SceneCompositionAnalyzerTest`（6/6）：基于 `64×64` Sobel 边缘幅值相关度 + `8×8` 梯度方向直方图余弦相似度 + 归一化明度块结构相关度计算「机位同步率 XX% · S级复刻 / A级同款 / B级留念 / 自由构图」，不因二次元手绘与实拍色温光照差异误判，并通过 5 向平移探测给出构图微调提示；同时提供 12-bit 量化 5 色电影帧色卡提取（由深到浅排序 + `#HEX` 输出）。
+2. **原生 `MediaCodec` + `MediaMuxer` 拉帘穿梭短视频导出（`SceneCurtainVideoExporter.java`、`MediaStoreSaveHelper.java`）**
+   - 配套 `SceneCurtainVideoExporterTest`（4/4）：零 FFmpeg 依赖，直接将动漫原片与用户微调对齐后的实拍合成为 `1080×1080 / 30fps / 4 秒` H.264 MP4（支持 720p 自动容错降级），完整呈现「原片定格 → 玻璃拉帘穿梭 → 实拍定格 + `巡礼済` 朱印落印 → 回拉 50/50 双景同框」动画与 5 色电影色卡；扩展 `MediaStoreSaveHelper.saveMp4FileToSystemMovies` 零权限直存 `Movies/巡礼相机` 或拉起系统 MP4 分享。
+3. **4 处同框对照直达入口与明信片 2.0 独立 Pantone 电影色条**
+   - `MainCompareDialogController.java` 新增实时防抖同步率重算、升级版「导出巡礼对照成片」面板（含静态 1440px 图 + 拉帘 MP4 实时进度条）、独立静态入口 `openStandaloneSceneCompare` 与双图工坊 `showCustomComparePickerSheet`，全链路接入首页快捷栏（`btnHomeCompareStudio`）、抽屉菜单（`nav_compare_studio`）、结果参考卡（`cardReferenceFrame`）与手帐详情（`btnDetailCompareStudio`）。
+   - `SceneCompareExportHelper.java` 在 1440px 静态纪念图叠加同步率胶囊与 5 色色卡；`PilgrimPostcardGenerator.java` + `PilgrimPostcardSheet.java` 在 4 套模板照片正下方提供零遮挡 5 列等宽 Pantone 风格电影色条及 `#HEX` 色号（支持 `chipPostcardShowPalette` 实时开关）。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **52 suites / 317 tests / 0 failures**；`PJZ110` 全量 19 套件 54/54 通过、升级多入口与独立色条后专项回归 **10/10 通过**并经用户实机确认；测后已清理临时 APK 与过程截屏文件。

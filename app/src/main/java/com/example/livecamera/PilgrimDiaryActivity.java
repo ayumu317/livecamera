@@ -109,6 +109,21 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     }
             );
 
+    @Nullable
+    private PilgrimRecord pendingCompareDiaryRecord;
+    private final ActivityResultLauncher<String> pickCompareReferenceLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.GetContent(),
+                    uri -> {
+                        PilgrimRecord record = pendingCompareDiaryRecord;
+                        pendingCompareDiaryRecord = null;
+                        if (uri == null || record == null) {
+                            return;
+                        }
+                        launchDiaryCompareStudioWithUri(record, uri);
+                    }
+            );
+
     private View layoutDiaryHeader;
     private View layoutDiaryTools;
     private android.widget.EditText etDiarySearch;
@@ -1519,6 +1534,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         MaterialButton btnDetailClose = detailView.findViewById(R.id.btnDetailClose);
         MaterialButton btnDetailDelete = detailView.findViewById(R.id.btnDetailDelete);
         MaterialButton btnDetailShareCard = detailView.findViewById(R.id.btnDetailShareCard);
+        MaterialButton btnDetailCompareStudio = detailView.findViewById(R.id.btnDetailCompareStudio);
 
         tvDetailAnimeTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvDetailLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
@@ -1568,6 +1584,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             btnDetailShareCard.setTextColor(readableAccent);
             btnDetailShareCard.setIconTint(ColorStateList.valueOf(readableAccent));
         }
+        if (btnDetailCompareStudio != null) {
+            styleDetailQuickActionButton(btnDetailCompareStudio, palette, readableAccent);
+        }
 
         if (btnDetailNavigate != null) {
             String navTarget = chooseFirstNonBlank(record.locationName, record.animeName, "");
@@ -1592,6 +1611,14 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 UiMotionHelper.tick(view);
                 sheetDialog.dismiss();
                 shareCommemorativePostcard(record);
+            });
+        }
+        if (btnDetailCompareStudio != null) {
+            UiMotionHelper.attachSpringPress(btnDetailCompareStudio);
+            btnDetailCompareStudio.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                sheetDialog.dismiss();
+                openCompareStudioForRecord(record);
             });
         }
         btnDetailClose.setOnClickListener(view -> sheetDialog.dismiss());
@@ -1879,6 +1906,74 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
 
     private void shareCommemorativePostcard(PilgrimRecord record) {
         PilgrimPostcardSheet.show(this, record);
+    }
+
+    private void openCompareStudioForRecord(@NonNull PilgrimRecord record) {
+        boolean hasLocal = !isBlank(record.localImageUri);
+        boolean hasRef = !isBlank(record.referenceImageUrl);
+        String title = chooseFirstNonBlank(record.animeName, record.locationName, "圣地同框对照");
+        String subtitle = chooseFirstNonBlank(record.locationName, formatTimestamp(record.timestamp), "巡礼手帐记录");
+        String themeKey = AppThemeStyler.resolvePalette(this).key;
+
+        if (hasLocal && hasRef) {
+            Object realSource = resolveDiaryImageModel(record.localImageUri);
+            MainCompareDialogController.openStandaloneSceneCompare(
+                    this,
+                    themeKey,
+                    backgroundExecutor,
+                    record.referenceImageUrl.trim(),
+                    realSource,
+                    title,
+                    subtitle,
+                    "巡礼手帐",
+                    msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            );
+            return;
+        }
+        if (!hasLocal && !hasRef) {
+            Toast.makeText(this, "该条手帐暂无图片，请从首页「同框对照」双图进入", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingCompareDiaryRecord = record;
+        Toast.makeText(
+                this,
+                hasLocal ? "请选择一张动漫原片 / 参考图进入同框对照" : "请选择一张实拍照片进入同框对照",
+                Toast.LENGTH_SHORT
+        ).show();
+        pickCompareReferenceLauncher.launch("image/*");
+    }
+
+    private void launchDiaryCompareStudioWithUri(@NonNull PilgrimRecord record, @NonNull Uri pickedUri) {
+        boolean hasLocal = !isBlank(record.localImageUri);
+        Object refSource = hasLocal ? pickedUri : record.referenceImageUrl.trim();
+        Object realSource = hasLocal ? resolveDiaryImageModel(record.localImageUri) : pickedUri;
+        String title = chooseFirstNonBlank(record.animeName, record.locationName, "圣地同框对照");
+        String subtitle = chooseFirstNonBlank(record.locationName, formatTimestamp(record.timestamp), "巡礼手帐记录");
+        String themeKey = AppThemeStyler.resolvePalette(this).key;
+        MainCompareDialogController.openStandaloneSceneCompare(
+                this,
+                themeKey,
+                backgroundExecutor,
+                refSource,
+                realSource,
+                title,
+                subtitle,
+                "巡礼手帐",
+                msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        );
+    }
+
+    @NonNull
+    private Object resolveDiaryImageModel(@NonNull String rawUriOrPath) {
+        String trimmed = rawUriOrPath.trim();
+        if (trimmed.startsWith("content://")
+                || trimmed.startsWith("file://")
+                || trimmed.startsWith("http://")
+                || trimmed.startsWith("https://")) {
+            return Uri.parse(trimmed);
+        }
+        File file = new File(trimmed);
+        return file.exists() ? file : Uri.parse(trimmed);
     }
 
     private void showExportActionSheet() {
