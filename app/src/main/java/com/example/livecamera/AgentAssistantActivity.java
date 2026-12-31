@@ -17,6 +17,8 @@ import com.google.android.material.button.MaterialButton;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -63,6 +65,20 @@ public class AgentAssistantActivity extends AppCompatActivity {
         return controller;
     }
     @Nullable private OnBackPressedCallback drawerBackCallback;
+
+    private final ActivityResultLauncher<Intent> voiceDictationLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    result -> {
+                        if (result == null || result.getResultCode() != RESULT_OK || result.getData() == null) {
+                            return;
+                        }
+                        String transcript = PilgrimVoiceInputHelper.extractBestTranscript(result.getData());
+                        if (transcript != null && !transcript.trim().isEmpty() && controller != null) {
+                            controller.onVoiceDictationResult(transcript);
+                        }
+                    }
+            );
 
     private String activeTab = TAB_PILGRIM;
     private int pendingProposalsCount = 0;
@@ -271,6 +287,12 @@ public class AgentAssistantActivity extends AppCompatActivity {
                     @Override
                     public void onSidebarStateChanged() {
                         refreshSidebar();
+                    }
+
+                    @Override
+                    public boolean onRequestVoiceDictation() {
+                        launchVoiceDictation();
+                        return true;
                     }
                 }
         );
@@ -687,8 +709,24 @@ public class AgentAssistantActivity extends AppCompatActivity {
         refreshSidebar();
     }
 
+    private void launchVoiceDictation() {
+        if (!PilgrimVoiceInputHelper.isVoiceInputAvailable(this)) {
+            Toast.makeText(this, "当前设备暂未安装系统语音输入服务", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent intent = PilgrimVoiceInputHelper.createDictationIntent("请说出想查询的圣地、作品或行程需求");
+            voiceDictationLauncher.launch(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法启动系统语音输入，请改用键盘输入", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     @Override
     protected void onPause() {
+        if (controller != null) {
+            controller.stopAudioGuide();
+        }
         if (myPaController != null) {
             myPaController.onPause();
         }

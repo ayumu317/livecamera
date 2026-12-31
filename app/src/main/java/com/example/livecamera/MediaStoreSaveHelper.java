@@ -34,9 +34,11 @@ public final class MediaStoreSaveHelper {
 
     public static final String ALBUM_FOLDER_NAME = "巡礼相机";
     public static final String ALBUM_RELATIVE_PATH = "Pictures/巡礼相机";
+    public static final String VIDEO_ALBUM_RELATIVE_PATH = "Movies/巡礼相机";
 
     private static final String DEFAULT_PREFIX = "pilgrim_export";
     private static final String MIME_PNG = "image/png";
+    private static final String MIME_MP4 = "video/mp4";
     private static final int MAX_PREFIX_LENGTH = 32;
 
     private interface PngStreamWriter {
@@ -90,7 +92,9 @@ public final class MediaStoreSaveHelper {
             return DEFAULT_PREFIX;
         }
         String trimmed = prefix.trim();
-        if (trimmed.length() > 4 && trimmed.regionMatches(true, trimmed.length() - 4, ".png", 0, 4)) {
+        if (trimmed.length() > 4
+                && (trimmed.regionMatches(true, trimmed.length() - 4, ".png", 0, 4)
+                || trimmed.regionMatches(true, trimmed.length() - 4, ".mp4", 0, 4))) {
             trimmed = trimmed.substring(0, trimmed.length() - 4).trim();
         }
         String cleaned = trimmed.replaceAll("[^a-zA-Z0-9\\u4e00-\\u9fa5_-]+", "_");
@@ -118,6 +122,100 @@ public final class MediaStoreSaveHelper {
         SimpleDateFormat formatter = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
         formatter.setTimeZone(timeZone);
         return safePrefix + "_" + formatter.format(new Date(effectiveMs)) + ".png";
+    }
+
+    @NonNull
+    public static String buildVideoExportDisplayName(@Nullable String prefix, long timestampMs) {
+        return buildVideoExportDisplayName(prefix, timestampMs, TimeZone.getDefault());
+    }
+
+    @NonNull
+    public static String buildVideoExportDisplayName(
+            @Nullable String prefix,
+            long timestampMs,
+            @NonNull TimeZone timeZone
+    ) {
+        String safePrefix = sanitizeFileNamePrefix(prefix);
+        long effectiveMs = timestampMs > 0L ? timestampMs : System.currentTimeMillis();
+        SimpleDateFormat formatter = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
+        formatter.setTimeZone(timeZone);
+        return safePrefix + "_" + formatter.format(new Date(effectiveMs)) + ".mp4";
+    }
+
+    @NonNull
+    public static Uri saveMp4FileToSystemMovies(
+            @NonNull Context context,
+            @NonNull File mp4File,
+            @Nullable String fileNamePrefix
+    ) throws IOException {
+        if (!mp4File.exists() || !mp4File.isFile() || mp4File.length() <= 0L) {
+            throw new IOException("MP4 source file does not exist or is empty");
+        }
+        long nowMs = System.currentTimeMillis();
+        String displayName = buildVideoExportDisplayName(fileNamePrefix, nowMs);
+        String title = displayName.substring(0, displayName.length() - 4);
+        ContentResolver resolver = context.getContentResolver();
+        PngStreamWriter writer = out -> {
+            try (InputStream in = new FileInputStream(mp4File)) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, count);
+                }
+                out.flush();
+            }
+        };
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Video.Media.DISPLAY_NAME, displayName);
+            values.put(MediaStore.Video.Media.TITLE, title);
+            values.put(MediaStore.Video.Media.MIME_TYPE, MIME_MP4);
+            values.put(MediaStore.Video.Media.DATE_ADDED, nowMs / 1000L);
+            values.put(MediaStore.Video.Media.DATE_TAKEN, nowMs);
+            values.put(MediaStore.Video.Media.RELATIVE_PATH, VIDEO_ALBUM_RELATIVE_PATH);
+            values.put(MediaStore.Video.Media.IS_PENDING, 1);
+
+            Uri inserted = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+            if (inserted == null) {
+                throw new IOException("MediaStore insert returned null for " + VIDEO_ALBUM_RELATIVE_PATH);
+            }
+            writeOrCleanupMediaStoreEntry(resolver, inserted, writer);
+
+            ContentValues readyValues = new ContentValues();
+            readyValues.put(MediaStore.Video.Media.IS_PENDING, 0);
+            resolver.update(inserted, readyValues, null, null);
+            return inserted;
+        }
+
+        File fallbackBase = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        if (fallbackBase == null) {
+            fallbackBase = new File(context.getCacheDir(), "exports");
+        } else {
+            fallbackBase = new File(fallbackBase, ALBUM_FOLDER_NAME);
+        }
+        if (!fallbackBase.exists() && !fallbackBase.mkdirs()) {
+            throw new IOException("Unable to create fallback movies directory");
+        }
+        File outFile = new File(fallbackBase, displayName);
+        try (OutputStream out = new FileOutputStream(outFile)) {
+            writer.writeTo(out);
+        }
+        MediaScannerConnection.scanFile(
+                context.getApplicationContext(),
+                new String[] {outFile.getAbsolutePath()},
+                new String[] {MIME_MP4},
+                null
+        );
+        try {
+            return FileProvider.getUriForFile(
+                    context,
+                    context.getPackageName() + ".fileprovider",
+                    outFile
+            );
+        } catch (IllegalArgumentException ignored) {
+            return Uri.fromFile(outFile);
+        }
     }
 
     @NonNull

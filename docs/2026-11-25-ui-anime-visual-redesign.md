@@ -642,3 +642,63 @@
 5. **4E｜零存储权限手帐完整 ZIP / JSON 备份与恢复**
    - 新增 `PilgrimBackupRestoreHelper.java`（配套 `PilgrimBackupRestoreHelperTest` 5/5）与 `PilgrimBackupSheet.java`：全程基于 SAF（`CreateDocument` / `OpenDocument`），零存储权限、零 Room 表结构改动；导出 `manifest.json` + 本地实拍图 `.zip`，恢复时自动兼容 `.zip` 与旧版 `.json`，具备防 Zip Slip 路径穿越校验、条目与体积上限保护及按 `(timestamp, animeName, locationName)` 自动去重；同时接入 `PilgrimDiaryActivity` 导出弹窗与 `SettingsActivity`（`rowDiaryBackupRestore`）。
 6. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **50 suites / 307 tests / 0 failures**；`PJZ110` 真机全量 **17 套离线仪器测试（含 `MobileIntegrationS4Test` 4/4 与 `Stage4FeedbackAndBackupTest` 3/3）50/50 通过**；强化 4A 剪贴板/外部线索液态玻璃反馈后复测 `18/18 OK` 且用户真机手测确认满意。
+
+---
+
+## 十九、Stage 5A：巡礼拉帘短视频成片、机位同步率与电影帧色卡（2026-12-31）
+
+1. **纯本地机位同步率 & 5 色电影帧色卡引擎（`SceneCompositionAnalyzer.java`）**
+   - 配套 `SceneCompositionAnalyzerTest`（6/6）：基于 `64×64` Sobel 边缘幅值相关度 + `8×8` 梯度方向直方图余弦相似度 + 归一化明度块结构相关度计算「机位同步率 XX% · S级复刻 / A级同款 / B级留念 / 自由构图」，不因二次元手绘与实拍色温光照差异误判，并通过 5 向平移探测给出构图微调提示；同时提供 12-bit 量化 5 色电影帧色卡提取（由深到浅排序 + `#HEX` 输出）。
+2. **原生 `MediaCodec` + `MediaMuxer` 拉帘穿梭短视频导出（`SceneCurtainVideoExporter.java`、`MediaStoreSaveHelper.java`）**
+   - 配套 `SceneCurtainVideoExporterTest`（4/4）：零 FFmpeg 依赖，直接将动漫原片与用户微调对齐后的实拍合成为 `1080×1080 / 30fps / 4 秒` H.264 MP4（支持 720p 自动容错降级），完整呈现「原片定格 → 玻璃拉帘穿梭 → 实拍定格 + `巡礼済` 朱印落印 → 回拉 50/50 双景同框」动画与 5 色电影色卡；扩展 `MediaStoreSaveHelper.saveMp4FileToSystemMovies` 零权限直存 `Movies/巡礼相机` 或拉起系统 MP4 分享。
+3. **4 处同框对照直达入口与明信片 2.0 独立 Pantone 电影色条**
+   - `MainCompareDialogController.java` 新增实时防抖同步率重算、升级版「导出巡礼对照成片」面板（含静态 1440px 图 + 拉帘 MP4 实时进度条）、独立静态入口 `openStandaloneSceneCompare` 与双图工坊 `showCustomComparePickerSheet`，全链路接入首页快捷栏（`btnHomeCompareStudio`）、抽屉菜单（`nav_compare_studio`）、结果参考卡（`cardReferenceFrame`）与手帐详情（`btnDetailCompareStudio`）。
+   - `SceneCompareExportHelper.java` 在 1440px 静态纪念图叠加同步率胶囊与 5 色色卡；`PilgrimPostcardGenerator.java` + `PilgrimPostcardSheet.java` 在 4 套模板照片正下方提供零遮挡 5 列等宽 Pantone 风格电影色条及 `#HEX` 色号（支持 `chipPostcardShowPalette` 实时开关）。
+4. **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **52 suites / 317 tests / 0 failures**；`PJZ110` 全量 19 套件 54/54 通过、升级多入口与独立色条后专项回归 **10/10 通过**并经用户实机确认；测后已清理临时 APK 与过程截屏文件。
+
+---
+
+## 二十、Stage 5B：圣地指向罗盘 HUD、黄金时刻追光仪与叠影相机 3.0（2026-12-31）
+
+1. **纯离线 NOAA 天文追光与大圆方位核心（`PilgrimSolarHelper.java`、`PilgrimBearingDialView.java`）**
+   - 配套 `PilgrimSolarHelperTest`（9/9）：双步 NOAA 太阳赤纬与大气折射离线计算，自动识别日本 JST / 国内 CST / 全球时区，输出日出、晨昏黄金时刻、日落、蓝调时刻及当前太阳方位/仰角、顺光/侧光/逆光建议与有符号最小转向角（`±12°` 磁吸正对判定）。
+   - `PilgrimBearingDialView.java` 提供零 `onDraw` 分配的毛玻璃圆形指向罗盘表盘、正对翠绿高亮与外环实时太阳光点。
+2. **叠影相机 3.0 实体拍照控制与追光/指向 HUD（`GhostOverlayCameraActivity.java`、`activity_ghost_overlay_camera.xml`）**
+   - 配套 `GhostCamera3ControlsTest`（4/4）：新增 `EXTRA_TARGET_LATITUDE`/`EXTRA_TARGET_LONGITUDE`、顶栏 `viewGhostBearingDial` 指向表盘 + `tvGhostSolarBadge` 黄金时刻/顺逆光胶囊（仅在已获前台定位权限时按需取点，绝不在相机内弹窗骚扰，`±12°` 正对触发 2.5s 冷却确认触觉）。
+   - 在轻量 Camera2 架构内补齐双指平滑缩放 + 快捷变焦胶囊（`1.0x/2.0x/3.0x`，预览与成片一致）、点按屏幕对焦框 + 自动收起 EV 曝光补偿滑条、以及 `定时关 / 3s / 5s` 居中大字倒计时快门。
+3. **待出行计划 · 近点指向罗盘与离线追光时刻表（`TravelPlanActivity.java`、`activity_travel_plan.xml`）**
+   - 在 `cardTravelOnsiteRadar` 内联动前台姿态传感器（`onPause`/`onDestroy` 自动停表）实时显示指向罗盘表盘与转向距离提示；新增离线 `cardTravelSolarLightStrip` 摘要条及 5 主题「追光时刻表」BottomSheet，并向所有叠影相机入口自动透传目标站点经纬度。
+4. **验收记录**：零权限变更、零 Room 表结构改动、`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **54 suites / 330 tests / 0 failures**；`PJZ110` 全量 **20 套离线仪器测试（含 `Stage5BBearingAndSolarTest` 3/3）58/58 通过**并经用户真机确认；测后已自动清理临时 APK。
+
+---
+
+## 二十一、Stage 5C：离线巡礼急救包、全屏问路大字卡与 GPX/KML 路线互通（2026-12-31）
+
+1. **GPX 1.1 / KML 2.2 双向编解码与离线巡礼急救包（`PilgrimGpxKmlHelper.java`、`TravelOfflinePackHelper.java`）**
+   - 配套 `PilgrimGpxKmlHelperTest`（6/6）：纯 Java GPX 1.1 / KML 2.2 导出与解析，内置 XXE / 外部实体防护与 4 MB / 200 点位安全上限，支持与高德、Google My Maps、奥维、两步路等工具双向互通。
+   - 配套 `TravelOfflinePackHelperTest`（5/5）：按行程原子落盘 `files/offline_packs/plan_<id>.json`，一键并发预热浅/深色 `RouteMapTileLoader` 磁盘底图瓦片与站点缩略图，无网/飞行模式自动回退载入。
+2. **全屏通用问路大字卡与零权限智能降级播报（`PilgrimTaxiCardHelper.java`）**
+   - 配套 `PilgrimTaxiCardHelperTest`（6/6）：高亮高对比全屏卡片（自动提亮至 `0.92f` 并在关闭时恢复），自动区分日本/国内地点并采用通用礼貌问路短语（`すみません、ここへ行きたいです` / `您好，请问这里怎么走？谢谢！`），不限定特定人群；内置零权限 `TextToSpeech` 语音播报，在 ColorOS 缺失日语语音包时自动平滑降级为中文语音播报 `fallbackChineseTtsText`。
+3. **全场景接入与验收记录**
+   - `TravelPlanActivity` 新增工具栏「离线急救包」「GPX / KML」（含导入轨迹 `RouteTopologyCanvasView` 实时拓扑预览）及站点/雷达「问路卡」入口；`PilgrimDiaryActivity` 新增详情「问路卡」与足迹 GPX 导出；`MainLocationSheetHelper` 新增「出示问路大字卡」。零 `MainActivity.java` 改动、零 Room 表改动、零新增权限。
+   - **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **57 suites / 347 tests / 0 failures**；`PJZ110` 全量 **21 套件（62/62）及通用文案/降级播报专项复测 9/9 通过**并经用户实机确认；测后已自动删除临时 APK。
+
+---
+
+## 二十二、Stage 5D：随身语音导览、单手语音提问与多样化朱印成就馆（2026-12-31）
+
+1. **零权限随身语音导览与 Android 15 TTS 包可见性修复（`AndroidManifest.xml`、`PilgrimAudioGuideHelper.java`、`PilgrimTaxiCardHelper.java`）**
+   - **关键真机排障结论**：在 `PJZ110`（Android 15 / ColorOS，`targetSdk 36`）实测发现，即使用户已安装并启用 Google 语音识别与合成（`com.google.android.tts`），若 `AndroidManifest.xml` 缺少 `<queries>` 包可见性声明，`TextToSpeech` 仍会被 `AppsFilter` 屏蔽而返回 `ERROR`（「语音引擎不可用」）。已在 `AndroidManifest.xml` 补齐最小 `<queries>`（`android.intent.action.TTS_SERVICE`、`android.speech.RecognitionService`、`android.speech.action.RECOGNIZE_SPEECH`），零新增权限、零组件变更。
+   - `PilgrimAudioGuideHelper.java`（配套 `PilgrimAudioGuideHelperTest` 11/11）：提供 Markdown/代码块/URL 语音清洗器（`sanitizeForSpeech`，上限 1200 字）、`1.0x → 1.25x → 1.5x` 变速循环、3 级系统 TTS 设置页跳转（`openSystemTtsSettings`）、`discoverTtsEnginePackages` + `selectFallbackEnginePackage`（默认失败时优先显式绑定 `com.google.android.tts` 重试一次）以及 `USAGE_ASSISTANT` + `CONTENT_TYPE_SPEECH` 音频属性配置；`PilgrimTaxiCardHelper.java` 同步接入同一回退机制。
+2. **零权限单手语音提问与全场景接入（`PilgrimVoiceInputHelper.java`、Agent / Diary / Settings）**
+   - `PilgrimVoiceInputHelper.java`（配套 `PilgrimVoiceInputHelperTest` 7/7）：封装 `RecognizerIntent.ACTION_RECOGNIZE_SPEECH`（`zh-CN`），支持可用性探测、最佳转写提取与草稿拼接。
+   - **Agent 工作台**（`AgentAssistantActivity`、`AgentAssistantController`、`AgentComposerDockHelper`、`view_agent_workspace.xml`）：新增毛玻璃「语音」入口 `btnAgentVoiceInput`，转写结果回填输入框并弹出毛玻璃「立即发送」操作条；每条助手回复底部新增「🎧 朗读 / ⏹ 停止」与倍速切换胶囊，并在 `onPause`/`destroy` 自动停止释放。
+   - **巡礼手帐与设置**（`PilgrimDiaryActivity`、`dialog_pilgrim_record_detail.xml`、`SettingsActivity`、`activity_settings.xml`）：护照头新增 `btnDiaryAchievementGallery`（`✦ 朱印馆 X/12`），详情页解说上方新增 `btnDetailAudioGuide` + `tvDetailAudioSpeed`；设置页外观区新增 `rowSystemTtsSettings`（「系统语音与日语语音包」）一键跳转系统 TTS 设置。零 `MainActivity.java` 改动、零 Room 表结构改动。
+3. **12 枚多廓形朱印成就馆与 4 套实时预览分享成就卡（`PilgrimAchievementHelper.java`、`PilgrimStampBadgeView.java`、`PilgrimAchievementSheet.java`）**
+   - 配套 `PilgrimAchievementHelperTest`（9/9）：完全基于 `List<PilgrimRecord>` 实时计算 12 枚成就与 4 级巡礼官段位（`见习巡礼官` / `圣地探索家` / `高阶巡礼师` / `殿堂级制霸者`）。
+   - **5 种日式实体印章廓形（零 `onDraw` 分配）**：`CIRCULAR_SHRINE`（神社圆印 `-8°`）、`SQUARE_HANKO`（古风方印 `-4°`）、`OCTAGON_STATION`（铁道站章 `+5°`）、`PETAL_SAKURA`（花瓣御印 `-6°`）、`DIAMOND_CREST`（星纹徽印 `+4°`），未解锁态同样保留各自虚线剪影与锁徽。
+   - **4 套可实时切换预览的 900×1200 成就卡模板**：`WASHI_GOSHUIN`（和纸御朱印）、`JR_TICKET`（铁道车票，含检票半圆缺口/斜纹底网/编号虚线撕口）、`MIDNIGHT_GOLD`（黑金星夜，深空星芒+香槟金箔描边）、`SAKURA_GLASS`（晴空手帐，樱霞渐变+液态玻璃内卡）；卡片中央均按该成就真实印章廓形落印。点开已解锁朱印弹窗即可实时预览并切换 4 种风格后一键分享。
+4. **验收记录与后续演进建议（Codex 交接备忘）**
+   - **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **60 suites / 374 tests / 0 failures / 0 skipped**；`PJZ110` 真机全量 **22 套离线仪器测试（含 `Stage5DAudioVoiceAndStampsTest` 6/6，覆盖真机 Android 15 实时 TTS 初始化与 4 风格卡片渲染）一次 68/68 全通过**并经用户亲测确认；临时 APK 已在安装验证后删除。
+   - **Stage 5 关键坑点备忘**：① Android 11+ (`targetSdk >= 30`) 使用 `TextToSpeech` 或 `RecognizerIntent` 必须保留 `<queries>`；② `MaterialButton` 仅支持 `setInsetTop`/`setInsetBottom`，无 `setInsetLeft`/`setInsetRight`；③ `SceneReference` 9 参构造为 `private`，测试需用反射；④ ColorOS 悬浮窗可能拦截坐标点击，对话框 Espresso 测试需做好遮挡安全处理且避免长批次灭屏波动；⑤ `D:\codex\livecamera-lbs\tmp_tools\my-pa-android-20261207\` 含历史遗留测试 APK（约 70 MB），未改动待按需清理。
+   - **下一阶段方向（用户提出）**：后续可考虑引入外部云端/本地 TTS 模型与音色克隆能力，使随身语音导览的朗读声线更贴近对应动漫作品与角色风格（建议复用 `PilgrimAudioGuideHelper.AudioGuidePlayer` 作为统一播报门面平滑扩展）。

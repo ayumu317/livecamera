@@ -174,7 +174,12 @@ public class MainActivity extends AppCompatActivity {
     private MaterialButton btnCropPreviewImage;
     private View layoutHomeQuickTools;
     private MaterialButton btnHomeGhostCamera;
+    private MaterialButton btnHomeCompareStudio;
     private MaterialButton btnBatchIdentifyPick;
+    @Nullable
+    private ActivityResultLauncher<String> compareCustomImagePickerLauncher;
+    @Nullable
+    private MainCompareDialogController.CustomComparePickerSession activeComparePickerSession;
     private View btnResultGhostCamera;
     private MaterialCardView cardBatchQueueStrip;
     private TextView tvBatchQueueStatus;
@@ -880,6 +885,14 @@ public class MainActivity extends AppCompatActivity {
                 openGhostCameraFromHome(false);
             });
         }
+        btnHomeCompareStudio = findOptionalViewByName("btnHomeCompareStudio");
+        if (btnHomeCompareStudio != null) {
+            UiMotionHelper.attachSpringPress(btnHomeCompareStudio);
+            btnHomeCompareStudio.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openCompareStudioFromHome(view);
+            });
+        }
         btnResultGhostCamera = findOptionalViewByName("btnResultGhostCamera");
         if (btnResultGhostCamera != null) {
             UiMotionHelper.attachSpringPress(btnResultGhostCamera);
@@ -1118,6 +1131,8 @@ public class MainActivity extends AppCompatActivity {
                     openPilgrimDiary();
                 } else if (itemId == R.id.nav_ghost_camera) {
                     openGhostCameraFromHome(false);
+                } else if (itemId == R.id.nav_compare_studio) {
+                    openCompareStudioFromHome(null);
                 } else if (itemId == R.id.nav_pick_image) {
                     galleryLauncher.launch("image/*");
                 } else if (itemId == R.id.nav_settings) {
@@ -1273,6 +1288,21 @@ public class MainActivity extends AppCompatActivity {
         ghostCameraLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
                 this::handleGhostCameraResult
+        );
+
+        compareCustomImagePickerLauncher = registerForActivityResult(
+                new ActivityResultContracts.GetContent(),
+                uri -> {
+                    if (uri == null || activeComparePickerSession == null) {
+                        return;
+                    }
+                    if (activeComparePickerSession.pickingRef) {
+                        activeComparePickerSession.refUri = uri;
+                    } else {
+                        activeComparePickerSession.realUri = uri;
+                    }
+                    activeComparePickerSession.syncUi(this);
+                }
         );
     }
 
@@ -8553,6 +8583,18 @@ public class MainActivity extends AppCompatActivity {
             btnHomeGhostCamera.setTextColor(palette.textBody);
             btnHomeGhostCamera.setIconTint(ColorStateList.valueOf(palette.primary));
         }
+        if (btnHomeCompareStudio != null) {
+            btnHomeCompareStudio.setBackgroundTintList(null);
+            btnHomeCompareStudio.setBackground(createLiquidGlassSurfaceDrawable(
+                    palette,
+                    14,
+                    palette.isDark ? Color.parseColor("#B01A2240") : withAlpha(palette.surfaceElevated, 235),
+                    withAlpha(palette.stroke, palette.isDark ? 190 : 215),
+                    withAlpha(Color.WHITE, palette.isDark ? 45 : 190)
+            ));
+            btnHomeCompareStudio.setTextColor(palette.textBody);
+            btnHomeCompareStudio.setIconTint(ColorStateList.valueOf(palette.primary));
+        }
         if (btnBatchIdentifyPick != null) {
             btnBatchIdentifyPick.setBackgroundTintList(null);
             btnBatchIdentifyPick.setBackground(createLiquidGlassSurfaceDrawable(
@@ -8688,6 +8730,32 @@ public class MainActivity extends AppCompatActivity {
         } else if (btnBatchIdentifyPick != null) {
             btnBatchIdentifyPick.setVisibility(visible ? View.VISIBLE : View.GONE);
         }
+    }
+
+    private void openCompareStudioFromHome(@Nullable View hapticAnchor) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (currentSceneReference != null && selectedImageUri != null && compareDialogController != null) {
+            compareDialogController.openFullscreenSceneCompare(hapticAnchor);
+            return;
+        }
+        String defaultTitle = chooseFirstNonBlank(currentAnimeName, confirmedAnimeName, "圣地同框对照");
+        String defaultSub = chooseFirstNonBlank(currentLocation, "双图拉帘对照 · 实时同步率");
+        activeComparePickerSession = MainCompareDialogController.showCustomComparePickerSheet(
+                this,
+                colorTheme,
+                backgroundExecutor,
+                selectedImageUri,
+                defaultTitle,
+                defaultSub,
+                () -> {
+                    if (compareCustomImagePickerLauncher != null) {
+                        compareCustomImagePickerLauncher.launch("image/*");
+                    }
+                },
+                this::showToast
+        );
     }
 
     private void openGhostCameraFromHome(boolean preferCurrentReference) {

@@ -74,6 +74,7 @@ public class SettingsActivity extends AppCompatActivity {
     private View rowManagementBackend;
     private View rowAgentSettings;
     private View rowDiaryBackupRestore;
+    private View rowSystemTtsSettings;
     private View rowFeatureGuide;
     private View rowMapServicePolicy;
     private boolean updatingDebugSwitch;
@@ -191,6 +192,7 @@ public class SettingsActivity extends AppCompatActivity {
         rowManagementBackend.setVisibility(backendVisibility);
         rowAgentSettings = findViewById(R.id.rowAgentSettings);
         rowDiaryBackupRestore = findViewById(R.id.rowDiaryBackupRestore);
+        rowSystemTtsSettings = findViewById(R.id.rowSystemTtsSettings);
         rowFeatureGuide = findViewById(R.id.rowFeatureGuide);
         rowMapServicePolicy = findViewById(R.id.rowMapServicePolicy);
     }
@@ -305,6 +307,19 @@ public class SettingsActivity extends AppCompatActivity {
             rowDiaryBackupRestore.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 openDiaryBackupSheet();
+            });
+        }
+        if (rowSystemTtsSettings != null) {
+            rowSystemTtsSettings.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                boolean opened = PilgrimAudioGuideHelper.openSystemTtsSettings(this);
+                if (!opened) {
+                    Toast.makeText(
+                            this,
+                            "未找到系统语音设置页，请在系统设置中搜索「文字转语音」",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                }
             });
         }
         rowFeatureGuide.setOnClickListener(view -> {
@@ -454,6 +469,18 @@ public class SettingsActivity extends AppCompatActivity {
                     "打包导出日记与实拍照片（.zip），或从备份无损恢复",
                     "管理备份",
                     "安全",
+                    null,
+                    false
+            );
+        }
+        if (rowSystemTtsSettings != null) {
+            bindSettingRow(
+                    rowSystemTtsSettings,
+                    R.drawable.ic_settings_tune,
+                    "系统语音与日语语音包",
+                    "切换语音引擎或下载离线日语语音数据",
+                    "去设置",
+                    "语音",
                     null,
                     false
             );

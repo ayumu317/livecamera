@@ -67,6 +67,8 @@ final class AgentComposerDockHelper {
         void onTriggerManualCompaction();
 
         void onRecheckLiveAppChannel();
+
+        void onVoiceInputClicked();
     }
 
     private final AppCompatActivity activity;
@@ -97,6 +99,7 @@ final class AgentComposerDockHelper {
     @Nullable private final View cardComposerDock;
     private final EditText etInput;
     private final MaterialButton btnSend;
+    @Nullable private final MaterialButton btnVoiceInput;
     @Nullable private final MaterialButton btnPasteClue;
 
     @Nullable private final View cardReasoningPopover;
@@ -154,6 +157,7 @@ final class AgentComposerDockHelper {
         this.cardComposerDock = workspaceRoot.findViewById(R.id.cardAgentComposerDock);
         this.etInput = workspaceRoot.findViewById(R.id.etAgentInput);
         this.btnSend = workspaceRoot.findViewById(R.id.btnAgentSend);
+        this.btnVoiceInput = workspaceRoot.findViewById(R.id.btnAgentVoiceInput);
         this.btnPasteClue = workspaceRoot.findViewById(R.id.btnAgentPasteClue);
 
         this.cardReasoningPopover = workspaceRoot.findViewById(R.id.cardAgentReasoningPopover);
@@ -219,6 +223,14 @@ final class AgentComposerDockHelper {
                 UiMotionHelper.tick(v);
                 hideReasoningPopover();
                 AgentModelPickerSheet.show(activity, modelSettings, callbacks::onModelControlsChanged);
+            });
+        }
+        if (btnVoiceInput != null) {
+            UiMotionHelper.attachSpringPress(btnVoiceInput);
+            btnVoiceInput.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                hideAllPopovers();
+                callbacks.onVoiceInputClicked();
             });
         }
         if (btnPasteClue != null) {
@@ -331,6 +343,18 @@ final class AgentComposerDockHelper {
         callbacks.onSubmitInputText(text);
     }
 
+    void applyVoiceTranscript(@Nullable String transcript) {
+        if (etInput == null || transcript == null || transcript.trim().isEmpty()) {
+            return;
+        }
+        String merged = PilgrimVoiceInputHelper.mergeTranscriptWithDraft(getDraftInputText(), transcript);
+        if (merged.trim().isEmpty()) {
+            return;
+        }
+        prefillInputText(merged);
+        highlightComposerClueArrival("✦ 已识别语音输入");
+    }
+
     void highlightComposerClueArrival(@NonNull String bannerMessage) {
         View hapticTarget = cardComposerDock != null ? cardComposerDock : etInput;
         UiMotionHelper.confirm(hapticTarget);
@@ -434,14 +458,21 @@ final class AgentComposerDockHelper {
             btnModelEffort.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
             btnModelEffort.setStrokeColor(ColorStateList.valueOf(stepIdx >= 4 || fast ? tierAccent : palette.stroke));
         }
+        int frostedFill = palette.isDark
+                ? Color.argb(215, Color.red(palette.surfaceElevated), Color.green(palette.surfaceElevated), Color.blue(palette.surfaceElevated))
+                : palette.softPrimaryBg;
+        int frostedStroke = palette.isDark
+                ? Color.argb(230, Color.red(palette.stroke), Color.green(palette.stroke), Color.blue(palette.stroke))
+                : palette.stroke;
+        int accentTint = palette.isDark ? palette.primary : palette.primaryButtonBg;
+        if (btnVoiceInput != null) {
+            btnVoiceInput.setBackgroundTintList(ColorStateList.valueOf(frostedFill));
+            btnVoiceInput.setStrokeColor(ColorStateList.valueOf(frostedStroke));
+            btnVoiceInput.setStrokeWidth(Math.max(1, dp(activity, 1)));
+            btnVoiceInput.setTextColor(accentTint);
+            btnVoiceInput.setIconTint(ColorStateList.valueOf(accentTint));
+        }
         if (btnPasteClue != null) {
-            int frostedFill = palette.isDark
-                    ? Color.argb(215, Color.red(palette.surfaceElevated), Color.green(palette.surfaceElevated), Color.blue(palette.surfaceElevated))
-                    : palette.softPrimaryBg;
-            int frostedStroke = palette.isDark
-                    ? Color.argb(230, Color.red(palette.stroke), Color.green(palette.stroke), Color.blue(palette.stroke))
-                    : palette.stroke;
-            int accentTint = palette.isDark ? palette.primary : palette.primaryButtonBg;
             btnPasteClue.setBackgroundTintList(ColorStateList.valueOf(frostedFill));
             btnPasteClue.setStrokeColor(ColorStateList.valueOf(frostedStroke));
             btnPasteClue.setStrokeWidth(Math.max(1, dp(activity, 1)));

@@ -129,6 +129,11 @@ public final class SceneCompareExportHelper {
         @Nullable
         public final String sourceAttribution;
         public final long timestampMs;
+        public final int syncScorePercent;
+        @Nullable
+        public final String syncGradeLabel;
+        @Nullable
+        public final int[] paletteColors;
 
         public ExportRequest(
                 @NonNull Bitmap animeBitmap,
@@ -145,6 +150,44 @@ public final class SceneCompareExportHelper {
                 @Nullable String sourceAttribution,
                 long timestampMs
         ) {
+            this(
+                    animeBitmap,
+                    realBitmap,
+                    layoutMode,
+                    compareMode,
+                    splitFraction,
+                    overlayAlpha,
+                    realScale,
+                    realOffsetXFraction,
+                    realOffsetYFraction,
+                    animeTitle,
+                    spotSubtitle,
+                    sourceAttribution,
+                    timestampMs,
+                    0,
+                    null,
+                    null
+            );
+        }
+
+        public ExportRequest(
+                @NonNull Bitmap animeBitmap,
+                @NonNull Bitmap realBitmap,
+                int layoutMode,
+                int compareMode,
+                float splitFraction,
+                float overlayAlpha,
+                float realScale,
+                float realOffsetXFraction,
+                float realOffsetYFraction,
+                @Nullable String animeTitle,
+                @Nullable String spotSubtitle,
+                @Nullable String sourceAttribution,
+                long timestampMs,
+                int syncScorePercent,
+                @Nullable String syncGradeLabel,
+                @Nullable int[] paletteColors
+        ) {
             this.animeBitmap = animeBitmap;
             this.realBitmap = realBitmap;
             this.layoutMode = layoutMode;
@@ -158,6 +201,9 @@ public final class SceneCompareExportHelper {
             this.spotSubtitle = spotSubtitle;
             this.sourceAttribution = sourceAttribution;
             this.timestampMs = timestampMs > 0L ? timestampMs : System.currentTimeMillis();
+            this.syncScorePercent = Math.max(0, Math.min(99, syncScorePercent));
+            this.syncGradeLabel = syncGradeLabel;
+            this.paletteColors = paletteColors;
         }
     }
 
@@ -335,7 +381,44 @@ public final class SceneCompareExportHelper {
         float tagBaseline = tagRect.centerY() - (tagFm.ascent + tagFm.descent) * 0.5f;
         canvas.drawText(modeTag, tagRect.left + 22f, tagBaseline, tagTextPaint);
 
-        float maxTitleW = Math.max(200f, tagRect.left - headerRect.left - 28f);
+        float rightBoundaryForTitle = tagRect.left;
+        if (request.syncScorePercent > 0) {
+            String grade = (request.syncGradeLabel != null && !request.syncGradeLabel.trim().isEmpty())
+                    ? request.syncGradeLabel.trim()
+                    : SceneCompositionAnalyzer.classifyTier(request.syncScorePercent).label;
+            String syncTag = "同步率 " + request.syncScorePercent + "% · " + grade;
+            Paint syncTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            syncTextPaint.setTextSize(24f);
+            syncTextPaint.setFakeBoldText(true);
+            boolean strongMatch = request.syncScorePercent >= 72;
+            int syncBgColor = strongMatch
+                    ? (palette.isDark ? Color.parseColor("#183C33") : Color.parseColor("#E3F9F3"))
+                    : palette.softPrimaryBg;
+            int syncFgColor = strongMatch
+                    ? (palette.isDark ? Color.parseColor("#6EE7B7") : Color.parseColor("#0F7B58"))
+                    : palette.primary;
+            syncTextPaint.setColor(syncFgColor);
+            float syncW = syncTextPaint.measureText(syncTag) + 36f;
+            RectF syncRect = new RectF(
+                    tagRect.left - 14f - syncW,
+                    tagRect.top,
+                    tagRect.left - 14f,
+                    tagRect.bottom
+            );
+            Paint syncBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            syncBg.setColor(syncBgColor);
+            canvas.drawRoundRect(syncRect, tagBoxH * 0.5f, tagBoxH * 0.5f, syncBg);
+            Paint.FontMetrics syncFm = syncTextPaint.getFontMetrics();
+            canvas.drawText(
+                    syncTag,
+                    syncRect.left + 18f,
+                    syncRect.centerY() - (syncFm.ascent + syncFm.descent) * 0.5f,
+                    syncTextPaint
+            );
+            rightBoundaryForTitle = syncRect.left;
+        }
+
+        float maxTitleW = Math.max(200f, rightBoundaryForTitle - headerRect.left - 24f);
         TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         titlePaint.setColor(palette.textPrimary);
         titlePaint.setTextSize(42f);
@@ -450,13 +533,35 @@ public final class SceneCompareExportHelper {
         float badgeBaseline = badgeRect.centerY() - (badgeFm.ascent + badgeFm.descent) * 0.5f;
         canvas.drawText(FOOTER_BRAND_BADGE, badgeRect.left + 23f, badgeBaseline, badgeTextPaint);
 
-        // Left metadata: date & optional source attribution
+        // Left metadata: optional 5-color cinema palette swatches + date & source attribution
+        float metaLeft = footerRect.left;
+        if (request.paletteColors != null && request.paletteColors.length > 0) {
+            float swatchW = 30f;
+            float swatchH = 30f;
+            float swatchGap = 8f;
+            float swatchTop = badgeRect.centerY() - swatchH * 0.5f;
+            Paint swatchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            Paint swatchBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+            swatchBorder.setStyle(Paint.Style.STROKE);
+            swatchBorder.setStrokeWidth(1.5f);
+            swatchBorder.setColor(palette.stroke);
+            int swatchCount = Math.min(5, request.paletteColors.length);
+            for (int i = 0; i < swatchCount; i++) {
+                float sx = metaLeft + i * (swatchW + swatchGap);
+                RectF sr = new RectF(sx, swatchTop, sx + swatchW, swatchTop + swatchH);
+                swatchPaint.setColor(request.paletteColors[i] | 0xFF000000);
+                canvas.drawRoundRect(sr, 9f, 9f, swatchPaint);
+                canvas.drawRoundRect(sr, 9f, 9f, swatchBorder);
+            }
+            metaLeft += swatchCount * swatchW + Math.max(0, swatchCount - 1) * swatchGap + 24f;
+        }
+
         String dateText = new SimpleDateFormat("yyyy.MM.dd", Locale.CHINA)
                 .format(new Date(request.timestampMs));
         String sourceText = formatSourceAttribution(request.sourceAttribution);
         String metaLine = sourceText != null ? (dateText + "  ·  " + sourceText) : dateText;
 
-        float maxMetaW = Math.max(180f, badgeRect.left - footerRect.left - 24f);
+        float maxMetaW = Math.max(160f, badgeRect.left - metaLeft - 20f);
         TextPaint metaPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         metaPaint.setColor(palette.textSecondary);
         metaPaint.setTextSize(25f);
@@ -464,7 +569,7 @@ public final class SceneCompareExportHelper {
                 metaLine, metaPaint, maxMetaW, TextUtils.TruncateAt.END);
         Paint.FontMetrics metaFm = metaPaint.getFontMetrics();
         float metaBaseline = badgeRect.centerY() - (metaFm.ascent + metaFm.descent) * 0.5f;
-        canvas.drawText(ellipsizedMeta, 0, ellipsizedMeta.length(), footerRect.left, metaBaseline, metaPaint);
+        canvas.drawText(ellipsizedMeta, 0, ellipsizedMeta.length(), metaLeft, metaBaseline, metaPaint);
 
         return out;
     }

@@ -1,6 +1,7 @@
 package com.example.livecamera;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -12,6 +13,7 @@ import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.Drawable;
@@ -24,21 +26,31 @@ import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CameraMetadata;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.TotalCaptureResult;
+import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.Log;
+import android.util.Range;
+import android.util.Rational;
 import android.util.Size;
+import android.view.GestureDetector;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.animation.OvershootInterpolator;
 import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -67,13 +79,15 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Translucent anime-reference overlay camera powered by lightweight Android Camera2 + TextureView.
- * Lets pilgrims align framing live with adjustable reference opacity (15%-85%), composition grid,
- * mirror flip, and hide/show quick toggle, then returns the captured photo Uri for instant compare.
+ * Supports Stage 3 framing tools (adjustable reference opacity, horizon level, composition grid,
+ * mirror flip, hide/show toggle, volume-key shutter) and Stage 5B 3.0 upgrades (offline golden-hour
+ * & bearing HUD, smooth pinch/tap zoom, tap-to-focus reticle + EV compensation, and self-timer).
  */
 public class GhostOverlayCameraActivity extends AppCompatActivity {
 
@@ -85,10 +99,19 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     public static final String EXTRA_SPOT_SUBTITLE = "extra_spot_subtitle";
     public static final String EXTRA_CAPTURED_URI = "extra_captured_uri";
     public static final String EXTRA_OPEN_IN_HOME_ON_CAPTURE = "extra_open_in_home_on_capture";
+    public static final String EXTRA_TARGET_LATITUDE = "extra_target_latitude";
+    public static final String EXTRA_TARGET_LONGITUDE = "extra_target_longitude";
 
     public static final int MIN_OPACITY_PERCENT = 15;
     public static final int MAX_OPACITY_PERCENT = 85;
     public static final int DEFAULT_OPACITY_PERCENT = 45;
+
+    private static final float MAX_ZOOM_CAP = 6.0f;
+    private static final long LOCATION_REFRESH_INTERVAL_MS = 12_000L;
+    private static final long TARGET_ALIGNED_HAPTIC_COOLDOWN_MS = 2_500L;
+    private static final long EXPOSURE_AUTO_HIDE_MS = 3_500L;
+    private static final long FOCUS_RETICLE_HIDE_MS = 1_400L;
+    private static final long AF_CONTINUOUS_RESTORE_MS = 4_500L;
 
     private static final String PRIVATE_CAPTURE_DIR_NAME = "livecamera_captures";
     private static final String CACHE_CAPTURE_DIR_NAME = "images";
@@ -97,14 +120,23 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     private ImageView ivReferenceOverlay;
     private View gridOverlayView;
     private GhostHorizonLevelView horizonLevelView;
+    private View focusReticleView;
+    private TextView tvCountdown;
+    private PilgrimBearingDialView bearingDialView;
     private TextView tvCompassBadge;
+    private TextView tvSolarBadge;
     private View shutterFlashView;
     private View topBar;
     private View bottomDock;
     private View layoutOpacityRow;
+    private View layoutExposureRow;
+    private SeekBar seekExposure;
+    private TextView tvExposureValue;
     private View btnShutter;
     private View shutterRingView;
     private View shutterCoreView;
+    private MaterialButton btnZoom;
+    private MaterialButton btnTimer;
     private MaterialButton btnClose;
     private MaterialButton btnLevel;
     private MaterialButton btnGrid;
@@ -130,8 +162,60 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     private boolean hasReferenceImage = false;
     private boolean openInHomeOnCapture = false;
     private int opacityPercent = DEFAULT_OPACITY_PERCENT;
+    private String defaultHintText = "拍摄后自动返回圣地同框对照台";
+
+    private boolean hasTargetCoordinates = false;
+    private double targetLatitude = Double.NaN;
+    private double targetLongitude = Double.NaN;
+    private boolean hasLiveTargetBearing = false;
+    private double targetBearingDegrees = 0.0;
+    private double targetDistanceMeters = 0.0;
+    @Nullable
+    private PilgrimSolarHelper.SolarSchedule solarSchedule;
+    private boolean lastHasCompass = false;
+    private float lastAzimuthDegrees = 0f;
+    private boolean wasTargetAligned = false;
+    private long lastTargetAlignedHapticMs = 0L;
+    private boolean isResumedState = false;
+
+    @Nullable
+    private NativeLocationHelper locationHelper;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable locationRefreshRunnable = this::requestForegroundLocationOnce;
+    private final Runnable hideExposureRowRunnable = this::hideExposureRowAnimated;
+    private final Runnable hideFocusReticleRunnable = this::hideFocusReticleAnimated;
+    private final Runnable restoreContinuousAfRunnable = this::restoreContinuousAfMode;
+
     private final GhostCameraSensorHelper.SensorListener sensorListener =
             new GhostCameraSensorHelper.SensorListener();
+
+    @Nullable
+    private ScaleGestureDetector scaleGestureDetector;
+    @Nullable
+    private GestureDetector tapGestureDetector;
+    private boolean isScalingGesture = false;
+
+    private volatile float minZoomRatio = 1.0f;
+    private volatile float maxZoomRatio = 1.0f;
+    private volatile float currentZoomRatio = 1.0f;
+    private volatile boolean supportsZoomRatioApi = false;
+    @Nullable
+    private volatile Rect sensorActiveArraySize;
+    private volatile int maxAfRegions = 0;
+    private volatile int maxAeRegions = 0;
+    private volatile boolean supportsExposureCompensation = false;
+    private volatile int aeCompMin = 0;
+    private volatile int aeCompMax = 0;
+    private volatile float aeCompStep = 1f / 3f;
+    private volatile int currentAeCompIndex = 0;
+    @Nullable
+    private volatile MeteringRectangle activeAeRegion;
+
+    private int timerSeconds = 0;
+    private int countdownRemainingSeconds = 0;
+    private boolean isCountdownActive = false;
+    @Nullable
+    private Runnable countdownTickRunnable;
 
     @Nullable
     private String cameraId;
@@ -145,6 +229,8 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     private CameraDevice cameraDevice;
     @Nullable
     private CameraCaptureSession captureSession;
+    @Nullable
+    private volatile CaptureRequest.Builder previewRequestBuilder;
     @Nullable
     private ImageReader imageReader;
     @Nullable
@@ -197,14 +283,23 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
         ivReferenceOverlay = findViewById(R.id.ivGhostReferenceOverlay);
         gridOverlayView = findViewById(R.id.viewGhostGridOverlay);
         horizonLevelView = findViewById(R.id.viewGhostHorizonLevel);
+        focusReticleView = findViewById(R.id.viewGhostFocusReticle);
+        tvCountdown = findViewById(R.id.tvGhostCountdown);
+        bearingDialView = findViewById(R.id.viewGhostBearingDial);
         tvCompassBadge = findViewById(R.id.tvGhostCompassBadge);
+        tvSolarBadge = findViewById(R.id.tvGhostSolarBadge);
         shutterFlashView = findViewById(R.id.viewGhostShutterFlash);
         topBar = findViewById(R.id.layoutGhostTopBar);
         bottomDock = findViewById(R.id.layoutGhostBottomDock);
         layoutOpacityRow = findViewById(R.id.layoutGhostOpacityRow);
+        layoutExposureRow = findViewById(R.id.layoutGhostExposureRow);
+        seekExposure = findViewById(R.id.seekGhostExposure);
+        tvExposureValue = findViewById(R.id.tvGhostExposureValue);
         btnShutter = findViewById(R.id.btnGhostShutter);
         shutterRingView = findViewById(R.id.viewGhostShutterRing);
         shutterCoreView = findViewById(R.id.viewGhostShutterCore);
+        btnZoom = findViewById(R.id.btnGhostZoom);
+        btnTimer = findViewById(R.id.btnGhostTimer);
         btnClose = findViewById(R.id.btnGhostClose);
         btnLevel = findViewById(R.id.btnGhostLevel);
         btnGrid = findViewById(R.id.btnGhostGrid);
@@ -229,6 +324,19 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
         boolean hasUrl = url != null && !url.trim().isEmpty();
         hasReferenceImage = hasLocalPath || hasUrl;
 
+        double rawTargetLat = readDoubleExtra(getIntent(), EXTRA_TARGET_LATITUDE);
+        double rawTargetLng = readDoubleExtra(getIntent(), EXTRA_TARGET_LONGITUDE);
+        if (TravelDepartureHelper.isValidCoordinatePair(rawTargetLat, rawTargetLng)) {
+            hasTargetCoordinates = true;
+            targetLatitude = rawTargetLat;
+            targetLongitude = rawTargetLng;
+            solarSchedule = PilgrimSolarHelper.compute(
+                    targetLatitude,
+                    targetLongitude,
+                    System.currentTimeMillis()
+            );
+        }
+
         String spotTitle = getIntent().getStringExtra(EXTRA_SPOT_TITLE);
         String spotSubtitle = getIntent().getStringExtra(EXTRA_SPOT_SUBTITLE);
         if (spotTitle != null && !spotTitle.trim().isEmpty()) {
@@ -249,12 +357,19 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
             }
             btnFlip.setVisibility(View.GONE);
             btnToggleRef.setVisibility(View.GONE);
-            tvHint.setText(openInHomeOnCapture
+            defaultHintText = openInHomeOnCapture
                     ? "实景水平仪拍摄模式 · 拍后保存相册并直达首页识图"
-                    : "实景水平仪拍摄模式");
+                    : "实景水平仪拍摄模式";
+            tvHint.setText(defaultHintText);
         } else if (openInHomeOnCapture) {
-            tvHint.setText("拍摄后保存至相册并直达首页识图");
+            defaultHintText = "拍摄后保存至相册并直达首页识图";
+            tvHint.setText(defaultHintText);
+        } else {
+            defaultHintText = "拍摄后自动返回圣地同框对照台";
+            tvHint.setText(defaultHintText);
         }
+
+        renderSolarBadge();
     }
 
     private void applyInsets() {
@@ -293,10 +408,48 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
         core.setStroke(dp(2), activePalette.primary);
         shutterCoreView.setBackground(core);
 
+        if (focusReticleView != null) {
+            GradientDrawable reticleBg = new GradientDrawable();
+            reticleBg.setShape(GradientDrawable.RECTANGLE);
+            reticleBg.setCornerRadius(dp(12));
+            reticleBg.setColor(Color.parseColor("#1AFCD34D"));
+            reticleBg.setStroke(dp(2), Color.parseColor("#FCD34D"));
+            focusReticleView.setBackground(reticleBg);
+        }
+
+        if (bearingDialView != null) {
+            bearingDialView.setThemeColors(
+                    activePalette.primary,
+                    Color.parseColor("#10B981"),
+                    Color.parseColor("#B3131830"),
+                    Color.parseColor("#6693A5FF")
+            );
+        }
+
+        applySolarBadgeBackground(solarSchedule != null && solarSchedule.isGoldenOrBlueHour);
+
         AppThemeStyler.stylePrimaryFilledButton(btnFallbackAction, activePalette);
         updateToggleStyles();
+        updateZoomUi();
+        updateTimerButtonUi();
     }
 
+    private void applySolarBadgeBackground(boolean highlightGolden) {
+        if (tvSolarBadge == null) {
+            return;
+        }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(999));
+        bg.setColor(Color.parseColor(highlightGolden ? "#CC2A1B08" : "#B31B1610"));
+        bg.setStroke(
+                Math.max(1, dp(1)),
+                Color.parseColor(highlightGolden ? "#CCF59E0B" : "#73F59E0B")
+        );
+        tvSolarBadge.setBackground(bg);
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     private void setupControls() {
         btnClose.setOnClickListener(v -> finish());
         btnFallbackClose.setOnClickListener(v -> finish());
@@ -308,6 +461,8 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
         UiMotionHelper.attachSpringPress(btnFlip);
         UiMotionHelper.attachSpringPress(btnToggleRef);
         UiMotionHelper.attachSpringPress(btnShutter);
+        UiMotionHelper.attachSpringPress(btnZoom);
+        UiMotionHelper.attachSpringPress(btnTimer);
         UiMotionHelper.attachSpringPress(btnFallbackClose);
         UiMotionHelper.attachSpringPress(btnFallbackAction);
 
@@ -367,10 +522,599 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
             }
         });
 
-        btnShutter.setOnClickListener(v -> {
-            UiMotionHelper.confirm(v);
-            captureStillPicture();
+        if (seekExposure != null) {
+            seekExposure.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    if (!supportsExposureCompensation) {
+                        return;
+                    }
+                    int nextIndex = Math.max(aeCompMin, Math.min(aeCompMax, aeCompMin + progress));
+                    currentAeCompIndex = nextIndex;
+                    updateExposureLabel();
+                    if (fromUser) {
+                        updatePreviewRepeatingRequest();
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar bar) {
+                    mainHandler.removeCallbacks(hideExposureRowRunnable);
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar bar) {
+                    scheduleExposureRowAutoHide();
+                }
+            });
+        }
+
+        if (btnZoom != null) {
+            btnZoom.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                float nextZoom = nextCycleZoomRatio(currentZoomRatio, minZoomRatio, maxZoomRatio);
+                currentZoomRatio = clampZoomRatio(nextZoom, minZoomRatio, maxZoomRatio);
+                updateZoomUi();
+                updatePreviewRepeatingRequest();
+            });
+        }
+
+        if (btnTimer != null) {
+            btnTimer.setOnClickListener(v -> {
+                if (isCountdownActive) {
+                    cancelCountdown(true);
+                }
+                UiMotionHelper.tick(v);
+                timerSeconds = nextTimerSeconds(timerSeconds);
+                updateTimerButtonUi();
+            });
+        }
+
+        btnShutter.setOnClickListener(v -> handleShutterTriggered());
+
+        setupPreviewTouchGestures();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void setupPreviewTouchGestures() {
+        scaleGestureDetector = new ScaleGestureDetector(
+                this,
+                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    @Override
+                    public boolean onScaleBegin(@NonNull ScaleGestureDetector detector) {
+                        isScalingGesture = true;
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onScale(@NonNull ScaleGestureDetector detector) {
+                        float factor = detector.getScaleFactor();
+                        if (Float.isFinite(factor)
+                                && factor > 0f
+                                && maxZoomRatio > minZoomRatio + 0.01f) {
+                            float nextZoom = clampZoomRatio(
+                                    currentZoomRatio * factor,
+                                    minZoomRatio,
+                                    maxZoomRatio
+                            );
+                            if (Math.abs(nextZoom - currentZoomRatio) >= 0.01f) {
+                                currentZoomRatio = nextZoom;
+                                updateZoomUi();
+                                updatePreviewRepeatingRequest();
+                            }
+                        }
+                        return true;
+                    }
+                }
+        );
+
+        tapGestureDetector = new GestureDetector(
+                this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDown(@NonNull MotionEvent e) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onSingleTapUp(@NonNull MotionEvent e) {
+                        if (isScalingGesture) {
+                            return false;
+                        }
+                        handleTapToFocus(e.getX(), e.getY());
+                        return true;
+                    }
+                }
+        );
+
+        textureView.setOnTouchListener((v, event) -> {
+            if (layoutFallback != null && layoutFallback.getVisibility() == View.VISIBLE) {
+                return false;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                isScalingGesture = false;
+            }
+            if (scaleGestureDetector != null) {
+                scaleGestureDetector.onTouchEvent(event);
+            }
+            boolean scalingInProgress = scaleGestureDetector != null && scaleGestureDetector.isInProgress();
+            if (!scalingInProgress && !isScalingGesture && event.getPointerCount() == 1 && tapGestureDetector != null) {
+                tapGestureDetector.onTouchEvent(event);
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP
+                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                isScalingGesture = false;
+            }
+            return true;
         });
+    }
+
+    private void updateZoomUi() {
+        if (btnZoom == null) {
+            return;
+        }
+        float clamped = clampZoomRatio(currentZoomRatio, minZoomRatio, maxZoomRatio);
+        btnZoom.setText(formatZoomLabel(clamped));
+        styleTogglePill(btnZoom, Math.abs(clamped - 1.0f) > 0.05f);
+    }
+
+    private void updateTimerButtonUi() {
+        if (btnTimer == null) {
+            return;
+        }
+        if (timerSeconds > 0) {
+            btnTimer.setText(timerSeconds + "s");
+            styleTogglePill(btnTimer, true);
+        } else {
+            btnTimer.setText("定时关");
+            styleTogglePill(btnTimer, false);
+        }
+    }
+
+    private void updateExposureLabel() {
+        if (tvExposureValue == null) {
+            return;
+        }
+        float ev = currentAeCompIndex * aeCompStep;
+        if (Math.abs(ev) < 0.05f) {
+            tvExposureValue.setText("0.0 EV");
+        } else {
+            tvExposureValue.setText(String.format(Locale.US, "%+.1f EV", ev));
+        }
+    }
+
+    private void configureExposureSeekBarOnUi() {
+        if (seekExposure == null) {
+            return;
+        }
+        if (!supportsExposureCompensation || aeCompMax <= aeCompMin) {
+            if (layoutExposureRow != null) {
+                layoutExposureRow.setVisibility(View.GONE);
+            }
+            return;
+        }
+        int span = aeCompMax - aeCompMin;
+        int clampedIndex = Math.max(aeCompMin, Math.min(aeCompMax, currentAeCompIndex));
+        currentAeCompIndex = clampedIndex;
+        seekExposure.setMax(span);
+        seekExposure.setProgress(clampedIndex - aeCompMin);
+        updateExposureLabel();
+    }
+
+    private void showExposureRowIfSupported() {
+        if (!supportsExposureCompensation || layoutExposureRow == null) {
+            return;
+        }
+        mainHandler.removeCallbacks(hideExposureRowRunnable);
+        layoutExposureRow.animate().cancel();
+        if (layoutExposureRow.getVisibility() != View.VISIBLE) {
+            layoutExposureRow.setAlpha(0f);
+            layoutExposureRow.setVisibility(View.VISIBLE);
+            layoutExposureRow.animate().alpha(1f).setDuration(180L).start();
+        } else {
+            layoutExposureRow.setAlpha(1f);
+        }
+        scheduleExposureRowAutoHide();
+    }
+
+    private void scheduleExposureRowAutoHide() {
+        mainHandler.removeCallbacks(hideExposureRowRunnable);
+        mainHandler.postDelayed(hideExposureRowRunnable, EXPOSURE_AUTO_HIDE_MS);
+    }
+
+    private void hideExposureRowAnimated() {
+        if (layoutExposureRow == null || layoutExposureRow.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        layoutExposureRow.animate().cancel();
+        layoutExposureRow.animate()
+                .alpha(0f)
+                .setDuration(200L)
+                .withEndAction(() -> {
+                    if (layoutExposureRow != null) {
+                        layoutExposureRow.setVisibility(View.GONE);
+                        layoutExposureRow.setAlpha(1f);
+                    }
+                })
+                .start();
+    }
+
+    private void hideFocusReticleAnimated() {
+        if (focusReticleView == null || focusReticleView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        focusReticleView.animate().cancel();
+        focusReticleView.animate()
+                .alpha(0f)
+                .setDuration(220L)
+                .withEndAction(() -> {
+                    if (focusReticleView != null) {
+                        focusReticleView.setVisibility(View.GONE);
+                        focusReticleView.setAlpha(1f);
+                    }
+                })
+                .start();
+    }
+
+    private void handleTapToFocus(float touchX, float touchY) {
+        if (cameraDevice == null || captureSession == null || textureView == null) {
+            return;
+        }
+        int viewW = textureView.getWidth();
+        int viewH = textureView.getHeight();
+        if (viewW <= 0 || viewH <= 0) {
+            return;
+        }
+        showFocusReticleAt(touchX, touchY, viewW, viewH);
+        showExposureRowIfSupported();
+        triggerCameraTapFocus(touchX, touchY, viewW, viewH);
+    }
+
+    private void showFocusReticleAt(float touchX, float touchY, int viewW, int viewH) {
+        if (focusReticleView == null) {
+            return;
+        }
+        mainHandler.removeCallbacks(hideFocusReticleRunnable);
+        int size = focusReticleView.getWidth() > 0 ? focusReticleView.getWidth() : dp(56);
+        float maxTx = Math.max(0f, viewW - size);
+        float maxTy = Math.max(0f, viewH - size);
+        float tx = Math.max(0f, Math.min(maxTx, touchX - size * 0.5f));
+        float ty = Math.max(0f, Math.min(maxTy, touchY - size * 0.5f));
+
+        focusReticleView.animate().cancel();
+        focusReticleView.setTranslationX(tx);
+        focusReticleView.setTranslationY(ty);
+        focusReticleView.setVisibility(View.VISIBLE);
+        focusReticleView.setAlpha(0.96f);
+        focusReticleView.setScaleX(1.38f);
+        focusReticleView.setScaleY(1.38f);
+        UiMotionHelper.tick(focusReticleView);
+        focusReticleView.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(220L)
+                .setInterpolator(new OvershootInterpolator(1.6f))
+                .start();
+        mainHandler.postDelayed(hideFocusReticleRunnable, FOCUS_RETICLE_HIDE_MS);
+    }
+
+    private void triggerCameraTapFocus(float touchX, float touchY, int viewW, int viewH) {
+        Rect activeArray = sensorActiveArraySize;
+        if (activeArray == null || (maxAfRegions <= 0 && maxAeRegions <= 0)) {
+            return;
+        }
+        MeteringRectangle meteringRect = buildMeteringRectangle(
+                touchX,
+                touchY,
+                viewW,
+                viewH,
+                activeArray
+        );
+        if (meteringRect == null) {
+            return;
+        }
+        mainHandler.removeCallbacks(restoreContinuousAfRunnable);
+        Handler bg = backgroundHandler;
+        if (bg == null) {
+            return;
+        }
+        bg.post(() -> {
+            CameraCaptureSession session = captureSession;
+            CaptureRequest.Builder builder = previewRequestBuilder;
+            if (session == null || builder == null || cameraDevice == null) {
+                return;
+            }
+            try {
+                applyZoomAndExposureToBuilder(builder);
+                if (maxAfRegions > 0) {
+                    builder.set(
+                            CaptureRequest.CONTROL_AF_REGIONS,
+                            new MeteringRectangle[] { meteringRect }
+                    );
+                    builder.set(
+                            CaptureRequest.CONTROL_AF_MODE,
+                            CaptureRequest.CONTROL_AF_MODE_AUTO
+                    );
+                    builder.set(
+                            CaptureRequest.CONTROL_AF_TRIGGER,
+                            CameraMetadata.CONTROL_AF_TRIGGER_START
+                    );
+                }
+                if (maxAeRegions > 0) {
+                    activeAeRegion = meteringRect;
+                    builder.set(
+                            CaptureRequest.CONTROL_AE_REGIONS,
+                            new MeteringRectangle[] { meteringRect }
+                    );
+                }
+                session.capture(builder.build(), null, backgroundHandler);
+                builder.set(
+                        CaptureRequest.CONTROL_AF_TRIGGER,
+                        CameraMetadata.CONTROL_AF_TRIGGER_IDLE
+                );
+                session.setRepeatingRequest(builder.build(), null, backgroundHandler);
+                mainHandler.postDelayed(restoreContinuousAfRunnable, AF_CONTINUOUS_RESTORE_MS);
+            } catch (CameraAccessException | IllegalStateException | IllegalArgumentException | SecurityException e) {
+                Log.w(TAG, "Tap-to-focus metering skipped", e);
+            }
+        });
+    }
+
+    private void restoreContinuousAfMode() {
+        Handler bg = backgroundHandler;
+        if (bg == null) {
+            return;
+        }
+        bg.post(() -> {
+            CameraCaptureSession session = captureSession;
+            CaptureRequest.Builder builder = previewRequestBuilder;
+            if (session == null || builder == null || cameraDevice == null) {
+                return;
+            }
+            try {
+                builder.set(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                );
+                builder.set(
+                        CaptureRequest.CONTROL_AF_TRIGGER,
+                        CameraMetadata.CONTROL_AF_TRIGGER_IDLE
+                );
+                applyZoomAndExposureToBuilder(builder);
+                session.setRepeatingRequest(builder.build(), null, backgroundHandler);
+            } catch (CameraAccessException | IllegalStateException | SecurityException e) {
+                Log.w(TAG, "Unable to restore continuous AF mode", e);
+            }
+        });
+    }
+
+    @Nullable
+    private MeteringRectangle buildMeteringRectangle(
+            float touchX,
+            float touchY,
+            int viewW,
+            int viewH,
+            @NonNull Rect activeArray
+    ) {
+        if (viewW <= 0 || viewH <= 0 || activeArray.width() <= 0 || activeArray.height() <= 0) {
+            return null;
+        }
+        float nx = Math.max(0f, Math.min(1f, touchX / viewW));
+        float ny = Math.max(0f, Math.min(1f, touchY / viewH));
+        if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) {
+            nx = 1f - nx;
+        }
+
+        int relativeDegrees = computeJpegOrientation();
+        float sensorNormX;
+        float sensorNormY;
+        switch (relativeDegrees) {
+            case 90:
+                sensorNormX = ny;
+                sensorNormY = 1f - nx;
+                break;
+            case 180:
+                sensorNormX = 1f - nx;
+                sensorNormY = 1f - ny;
+                break;
+            case 270:
+                sensorNormX = 1f - ny;
+                sensorNormY = nx;
+                break;
+            case 0:
+            default:
+                sensorNormX = nx;
+                sensorNormY = ny;
+                break;
+        }
+
+        Rect meteringBounds = (!supportsZoomRatioApi && currentZoomRatio > 1.001f)
+                ? computeCropRegionForZoom(activeArray, currentZoomRatio)
+                : activeArray;
+
+        int centerX = meteringBounds.left + Math.round(sensorNormX * meteringBounds.width());
+        int centerY = meteringBounds.top + Math.round(sensorNormY * meteringBounds.height());
+        int halfSide = Math.max(40, Math.min(meteringBounds.width(), meteringBounds.height()) / 10);
+
+        int left = Math.max(activeArray.left, centerX - halfSide);
+        int top = Math.max(activeArray.top, centerY - halfSide);
+        int right = Math.min(activeArray.right, centerX + halfSide);
+        int bottom = Math.min(activeArray.bottom, centerY + halfSide);
+        if (right <= left) {
+            right = Math.min(activeArray.right, left + 2);
+        }
+        if (bottom <= top) {
+            bottom = Math.min(activeArray.bottom, top + 2);
+        }
+        if (right <= left || bottom <= top) {
+            return null;
+        }
+        return new MeteringRectangle(
+                new Rect(left, top, right, bottom),
+                MeteringRectangle.METERING_WEIGHT_MAX - 1
+        );
+    }
+
+    private void handleShutterTriggered() {
+        if (isCapturing) {
+            return;
+        }
+        if (cameraDevice == null || captureSession == null || imageReader == null) {
+            if (cameraDevice == null) {
+                Toast.makeText(this, "相机尚未就绪，请稍候", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (isCountdownActive) {
+            UiMotionHelper.tick(btnShutter);
+            cancelCountdown(true);
+            return;
+        }
+        if (timerSeconds > 0) {
+            startCountdown(timerSeconds);
+            return;
+        }
+        UiMotionHelper.confirm(btnShutter);
+        captureStillPicture();
+    }
+
+    private void startCountdown(int seconds) {
+        cancelCountdown(false);
+        isCountdownActive = true;
+        countdownRemainingSeconds = seconds;
+        if (tvHint != null) {
+            tvHint.setText("倒计时中 · 再次点击快门可取消");
+        }
+        displayCountdownStep(countdownRemainingSeconds);
+
+        countdownTickRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (!isCountdownActive || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                countdownRemainingSeconds--;
+                if (countdownRemainingSeconds > 0) {
+                    displayCountdownStep(countdownRemainingSeconds);
+                    mainHandler.postDelayed(this, 1000L);
+                } else {
+                    isCountdownActive = false;
+                    countdownTickRunnable = null;
+                    if (tvCountdown != null) {
+                        tvCountdown.animate().cancel();
+                        tvCountdown.setVisibility(View.GONE);
+                    }
+                    UiMotionHelper.confirm(btnShutter);
+                    captureStillPicture();
+                }
+            }
+        };
+        mainHandler.postDelayed(countdownTickRunnable, 1000L);
+    }
+
+    private void displayCountdownStep(int number) {
+        if (tvCountdown == null) {
+            return;
+        }
+        UiMotionHelper.tick(tvCountdown);
+        tvCountdown.animate().cancel();
+        tvCountdown.setText(String.valueOf(number));
+        tvCountdown.setVisibility(View.VISIBLE);
+        tvCountdown.setAlpha(0f);
+        tvCountdown.setScaleX(1.55f);
+        tvCountdown.setScaleY(1.55f);
+        tvCountdown.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(240L)
+                .setInterpolator(new OvershootInterpolator(1.5f))
+                .start();
+    }
+
+    private void cancelCountdown(boolean restoreHint) {
+        isCountdownActive = false;
+        countdownRemainingSeconds = 0;
+        if (countdownTickRunnable != null) {
+            mainHandler.removeCallbacks(countdownTickRunnable);
+            countdownTickRunnable = null;
+        }
+        if (tvCountdown != null) {
+            tvCountdown.animate().cancel();
+            tvCountdown.setVisibility(View.GONE);
+        }
+        if (restoreHint && tvHint != null) {
+            tvHint.setText(defaultHintText);
+        }
+    }
+
+    static int nextTimerSeconds(int currentSeconds) {
+        if (currentSeconds <= 0) {
+            return 3;
+        }
+        if (currentSeconds <= 3) {
+            return 5;
+        }
+        return 0;
+    }
+
+    static float clampZoomRatio(float requested, float minZoom, float maxZoom) {
+        float safeMin = (Float.isNaN(minZoom) || Float.isInfinite(minZoom) || minZoom <= 0f)
+                ? 1.0f
+                : minZoom;
+        float safeMax = (Float.isNaN(maxZoom) || Float.isInfinite(maxZoom) || maxZoom < safeMin)
+                ? safeMin
+                : maxZoom;
+        if (Float.isNaN(requested) || Float.isInfinite(requested)) {
+            return safeMin;
+        }
+        return Math.max(safeMin, Math.min(safeMax, requested));
+    }
+
+    @NonNull
+    static String formatZoomLabel(float zoomRatio) {
+        float safe = (Float.isNaN(zoomRatio) || Float.isInfinite(zoomRatio) || zoomRatio <= 0f)
+                ? 1.0f
+                : zoomRatio;
+        return String.format(Locale.US, "%.1fx", safe);
+    }
+
+    static float nextCycleZoomRatio(float currentZoom, float minZoom, float maxZoom) {
+        float baseZoom = clampZoomRatio(1.0f, minZoom, maxZoom);
+        float step2 = clampZoomRatio(2.0f, minZoom, maxZoom);
+        float step3 = clampZoomRatio(3.0f, minZoom, maxZoom);
+        if (currentZoom < baseZoom - 0.05f) {
+            return baseZoom;
+        }
+        if (currentZoom < step2 - 0.05f && step2 > baseZoom + 0.05f) {
+            return step2;
+        }
+        if (currentZoom < step3 - 0.05f && step3 > step2 + 0.05f) {
+            return step3;
+        }
+        return baseZoom;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static double readDoubleExtra(@Nullable Intent intent, @NonNull String key) {
+        if (intent == null || !intent.hasExtra(key)) {
+            return Double.NaN;
+        }
+        Bundle extras = intent.getExtras();
+        if (extras != null) {
+            Object raw = extras.get(key);
+            if (raw instanceof Number) {
+                return ((Number) raw).doubleValue();
+            }
+            if (raw instanceof String) {
+                try {
+                    return Double.parseDouble(((String) raw).trim());
+                } catch (NumberFormatException ignored) {
+                    return Double.NaN;
+                }
+            }
+        }
+        return intent.getDoubleExtra(key, Double.NaN);
     }
 
     private void applyOverlayOpacity(int percent) {
@@ -442,6 +1186,18 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        isResumedState = true;
+        if (hasTargetCoordinates) {
+            solarSchedule = PilgrimSolarHelper.compute(
+                    targetLatitude,
+                    targetLongitude,
+                    System.currentTimeMillis()
+            );
+            renderSolarBadge();
+        }
+        if (hasLocationPermission()) {
+            requestForegroundLocationOnce();
+        }
         sensorListener.start(this, (rollDegrees, azimuthDegrees, hasCompass) -> {
             if (isFinishing() || isDestroyed()) {
                 return;
@@ -449,15 +1205,9 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
             if (horizonLevelView != null) {
                 horizonLevelView.updateRollDegrees(rollDegrees);
             }
-            if (tvCompassBadge != null) {
-                if (hasCompass) {
-                    tvCompassBadge.setText(
-                            GhostCameraSensorHelper.formatCompassDirection(azimuthDegrees) + " · 音量键快门"
-                    );
-                } else {
-                    tvCompassBadge.setText("水平仪 · 音量键快门");
-                }
-            }
+            lastHasCompass = hasCompass;
+            lastAzimuthDegrees = azimuthDegrees;
+            updateDirectionalAndSolarHud(azimuthDegrees, hasCompass);
         });
         startBackgroundThread();
         if (hasCameraPermission()) {
@@ -477,10 +1227,197 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        isResumedState = false;
+        wasTargetAligned = false;
+        cancelCountdown(true);
+        mainHandler.removeCallbacks(locationRefreshRunnable);
+        mainHandler.removeCallbacks(hideExposureRowRunnable);
+        mainHandler.removeCallbacks(hideFocusReticleRunnable);
+        mainHandler.removeCallbacks(restoreContinuousAfRunnable);
+        if (focusReticleView != null) {
+            focusReticleView.animate().cancel();
+            focusReticleView.setVisibility(View.GONE);
+        }
+        if (layoutExposureRow != null) {
+            layoutExposureRow.animate().cancel();
+            layoutExposureRow.setVisibility(View.GONE);
+        }
+        if (locationHelper != null) {
+            locationHelper.stop();
+        }
         sensorListener.stop();
         closeCamera();
         stopBackgroundThread();
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null);
+        if (locationHelper != null) {
+            locationHelper.stop();
+        }
+        super.onDestroy();
+    }
+
+    private boolean hasLocationPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestForegroundLocationOnce() {
+        if (!isResumedState || isFinishing() || isDestroyed() || !hasLocationPermission()) {
+            return;
+        }
+        mainHandler.removeCallbacks(locationRefreshRunnable);
+        if (locationHelper == null) {
+            locationHelper = new NativeLocationHelper(this);
+        }
+        locationHelper.startSingleLocation(new DeviceLocationProvider.LocationCallback() {
+            @Override
+            public void onSuccess(double latitude, double longitude, @Nullable String address) {
+                if (!isResumedState || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (TravelDepartureHelper.isValidCoordinatePair(latitude, longitude)) {
+                    if (hasTargetCoordinates) {
+                        targetBearingDegrees = PilgrimSolarHelper.computeInitialBearingDegrees(
+                                latitude,
+                                longitude,
+                                targetLatitude,
+                                targetLongitude
+                        );
+                        targetDistanceMeters = TravelDepartureHelper.haversineMeters(
+                                latitude,
+                                longitude,
+                                targetLatitude,
+                                targetLongitude
+                        );
+                        hasLiveTargetBearing = true;
+                        solarSchedule = PilgrimSolarHelper.compute(
+                                targetLatitude,
+                                targetLongitude,
+                                System.currentTimeMillis()
+                        );
+                    } else {
+                        solarSchedule = PilgrimSolarHelper.compute(
+                                latitude,
+                                longitude,
+                                System.currentTimeMillis()
+                        );
+                    }
+                    updateDirectionalAndSolarHud(lastAzimuthDegrees, lastHasCompass);
+                }
+                if (isResumedState && hasTargetCoordinates) {
+                    mainHandler.removeCallbacks(locationRefreshRunnable);
+                    mainHandler.postDelayed(locationRefreshRunnable, LOCATION_REFRESH_INTERVAL_MS);
+                }
+            }
+
+            @Override
+            public void onFailure(@NonNull String reason) {
+                if (!isResumedState || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (hasTargetCoordinates) {
+                    mainHandler.removeCallbacks(locationRefreshRunnable);
+                    mainHandler.postDelayed(locationRefreshRunnable, LOCATION_REFRESH_INTERVAL_MS);
+                }
+            }
+        });
+    }
+
+    private void updateDirectionalAndSolarHud(float azimuthDegrees, boolean hasCompass) {
+        if (hasTargetCoordinates && hasLiveTargetBearing && hasCompass) {
+            float relTurn = PilgrimSolarHelper.computeRelativeTurnDegrees(
+                    azimuthDegrees,
+                    targetBearingDegrees
+            );
+            boolean aligned = PilgrimSolarHelper.isAlignedWithTarget(relTurn);
+            if (bearingDialView != null) {
+                if (bearingDialView.getVisibility() != View.VISIBLE) {
+                    bearingDialView.setVisibility(View.VISIBLE);
+                }
+                bearingDialView.setTargetState(relTurn, aligned);
+                if (solarSchedule != null) {
+                    float sunRel = PilgrimSolarHelper.computeRelativeTurnDegrees(
+                            azimuthDegrees,
+                            solarSchedule.currentAzimuthDegrees
+                    );
+                    bearingDialView.setSunRelativeAngle(
+                            sunRel,
+                            solarSchedule.currentElevationDegrees > -6.0
+                    );
+                } else {
+                    bearingDialView.setSunRelativeAngle(0f, false);
+                }
+            }
+            if (tvCompassBadge != null) {
+                tvCompassBadge.setText(
+                        PilgrimSolarHelper.formatTurnGuidance(relTurn, targetDistanceMeters)
+                );
+                tvCompassBadge.setTextColor(
+                        Color.parseColor(aligned ? "#D1FAE5" : "#F1F5F9")
+                );
+            }
+            if (!wasTargetAligned && aligned) {
+                long now = SystemClock.uptimeMillis();
+                if (now - lastTargetAlignedHapticMs >= TARGET_ALIGNED_HAPTIC_COOLDOWN_MS) {
+                    lastTargetAlignedHapticMs = now;
+                    UiMotionHelper.confirm(tvCompassBadge);
+                }
+            }
+            wasTargetAligned = aligned;
+        } else {
+            wasTargetAligned = false;
+            if (bearingDialView != null && bearingDialView.getVisibility() != View.GONE) {
+                bearingDialView.setVisibility(View.GONE);
+            }
+            if (tvCompassBadge != null) {
+                tvCompassBadge.setTextColor(Color.parseColor("#F1F5F9"));
+                if (hasCompass) {
+                    tvCompassBadge.setText(
+                            GhostCameraSensorHelper.formatCompassDirection(azimuthDegrees) + " · 音量键快门"
+                    );
+                } else {
+                    tvCompassBadge.setText("水平仪 · 音量键快门");
+                }
+            }
+        }
+        renderSolarBadge();
+    }
+
+    private void renderSolarBadge() {
+        if (tvSolarBadge == null) {
+            return;
+        }
+        PilgrimSolarHelper.SolarSchedule schedule = solarSchedule;
+        if (schedule == null) {
+            tvSolarBadge.setVisibility(View.GONE);
+            return;
+        }
+        String baseText = schedule.compactBadgeText != null ? schedule.compactBadgeText.trim() : "";
+        String finalText = baseText;
+        if (hasTargetCoordinates && hasLiveTargetBearing) {
+            String lightingHint = PilgrimSolarHelper.formatLightingRelativeToTarget(
+                    schedule.currentAzimuthDegrees,
+                    targetBearingDegrees,
+                    schedule.currentElevationDegrees
+            );
+            String cleanedHint = lightingHint.trim();
+            if (!cleanedHint.isEmpty()) {
+                finalText = baseText.isEmpty() ? cleanedHint : (baseText + " · " + cleanedHint);
+            }
+        }
+        if (finalText.isEmpty()) {
+            tvSolarBadge.setVisibility(View.GONE);
+            return;
+        }
+        applySolarBadgeBackground(schedule.isGoldenOrBlueHour);
+        tvSolarBadge.setText(finalText);
+        tvSolarBadge.setVisibility(View.VISIBLE);
     }
 
     @Override
@@ -491,8 +1428,7 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
                     && (layoutFallback == null || layoutFallback.getVisibility() != View.VISIBLE);
             if (cameraReady) {
                 if (event != null && event.getRepeatCount() == 0 && !isCapturing) {
-                    UiMotionHelper.confirm(btnShutter);
-                    captureStillPicture();
+                    handleShutterTriggered();
                 }
                 return true;
             }
@@ -618,6 +1554,8 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
             sensorOrientation = orientation != null ? orientation : 90;
             lensFacing = facing != null ? facing : CameraCharacteristics.LENS_FACING_BACK;
 
+            inspectCameraProCapabilities(selectedChars);
+
             Size[] jpegSizes = map.getOutputSizes(ImageFormat.JPEG);
             Size[] previewSizes = map.getOutputSizes(SurfaceTexture.class);
             if (jpegSizes == null || jpegSizes.length == 0 || previewSizes == null || previewSizes.length == 0) {
@@ -648,6 +1586,127 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
             Log.e(TAG, "Failed to inspect camera outputs", e);
             return false;
         }
+    }
+
+    private void inspectCameraProCapabilities(@NonNull CameraCharacteristics chars) {
+        sensorActiveArraySize = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        Integer afRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF);
+        Integer aeRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE);
+        maxAfRegions = afRegions != null ? afRegions : 0;
+        maxAeRegions = aeRegions != null ? aeRegions : 0;
+
+        float resolvedMinZoom = 1.0f;
+        float resolvedMaxZoom = 1.0f;
+        boolean resolvedZoomRatioApi = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Range<Float> zoomRange = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            if (zoomRange != null && zoomRange.getLower() != null && zoomRange.getUpper() != null) {
+                float lower = zoomRange.getLower();
+                float upper = zoomRange.getUpper();
+                if (Float.isFinite(lower) && Float.isFinite(upper) && lower > 0f && upper >= lower) {
+                    resolvedMinZoom = Math.max(0.5f, lower);
+                    resolvedMaxZoom = Math.max(resolvedMinZoom, Math.min(upper, MAX_ZOOM_CAP));
+                    resolvedZoomRatioApi = true;
+                }
+            }
+        }
+        if (!resolvedZoomRatioApi) {
+            Float hwMaxDigital = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+            float hwMax = (hwMaxDigital != null && Float.isFinite(hwMaxDigital) && hwMaxDigital >= 1.0f)
+                    ? hwMaxDigital
+                    : 1.0f;
+            resolvedMinZoom = 1.0f;
+            resolvedMaxZoom = (sensorActiveArraySize != null
+                    && sensorActiveArraySize.width() > 0
+                    && sensorActiveArraySize.height() > 0)
+                    ? Math.max(1.0f, Math.min(hwMax, MAX_ZOOM_CAP))
+                    : 1.0f;
+        }
+        minZoomRatio = resolvedMinZoom;
+        maxZoomRatio = resolvedMaxZoom;
+        supportsZoomRatioApi = resolvedZoomRatioApi;
+        currentZoomRatio = clampZoomRatio(currentZoomRatio, minZoomRatio, maxZoomRatio);
+
+        Range<Integer> aeRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+        Rational aeStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+        if (aeRange != null
+                && aeRange.getLower() != null
+                && aeRange.getUpper() != null
+                && aeRange.getUpper() > aeRange.getLower()) {
+            aeCompMin = aeRange.getLower();
+            aeCompMax = aeRange.getUpper();
+            aeCompStep = (aeStep != null && aeStep.getDenominator() != 0)
+                    ? aeStep.floatValue()
+                    : (1f / 3f);
+            supportsExposureCompensation = true;
+            currentAeCompIndex = Math.max(aeCompMin, Math.min(aeCompMax, currentAeCompIndex));
+        } else {
+            aeCompMin = 0;
+            aeCompMax = 0;
+            aeCompStep = 0f;
+            supportsExposureCompensation = false;
+            currentAeCompIndex = 0;
+        }
+
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                updateZoomUi();
+                configureExposureSeekBarOnUi();
+            }
+        });
+    }
+
+    private void applyZoomAndExposureToBuilder(@NonNull CaptureRequest.Builder builder) {
+        float clampedZoom = clampZoomRatio(currentZoomRatio, minZoomRatio, maxZoomRatio);
+        if (supportsZoomRatioApi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, clampedZoom);
+        } else if (sensorActiveArraySize != null
+                && sensorActiveArraySize.width() > 0
+                && sensorActiveArraySize.height() > 0) {
+            Rect cropRegion = computeCropRegionForZoom(sensorActiveArraySize, Math.max(1.0f, clampedZoom));
+            builder.set(CaptureRequest.SCALER_CROP_REGION, cropRegion);
+        }
+
+        if (supportsExposureCompensation) {
+            int clampedEv = Math.max(aeCompMin, Math.min(aeCompMax, currentAeCompIndex));
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, clampedEv);
+        }
+    }
+
+    @NonNull
+    private static Rect computeCropRegionForZoom(@NonNull Rect activeArray, float zoomRatio) {
+        float safeZoom = Math.max(1.0f, zoomRatio);
+        if (safeZoom <= 1.001f) {
+            return new Rect(activeArray);
+        }
+        int fullW = activeArray.width();
+        int fullH = activeArray.height();
+        int cropW = Math.max(2, Math.round(fullW / safeZoom));
+        int cropH = Math.max(2, Math.round(fullH / safeZoom));
+        int left = activeArray.left + (fullW - cropW) / 2;
+        int top = activeArray.top + (fullH - cropH) / 2;
+        return new Rect(left, top, left + cropW, top + cropH);
+    }
+
+    private void updatePreviewRepeatingRequest() {
+        Handler bg = backgroundHandler;
+        if (bg == null) {
+            return;
+        }
+        bg.post(() -> {
+            CameraCaptureSession session = captureSession;
+            CaptureRequest.Builder builder = previewRequestBuilder;
+            if (session == null || builder == null || cameraDevice == null) {
+                return;
+            }
+            try {
+                applyZoomAndExposureToBuilder(builder);
+                builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_IDLE);
+                session.setRepeatingRequest(builder.build(), null, backgroundHandler);
+            } catch (CameraAccessException | IllegalStateException | SecurityException e) {
+                Log.w(TAG, "Failed to update preview request", e);
+            }
+        });
     }
 
     @NonNull
@@ -719,17 +1778,19 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
             }
             texture.setDefaultBufferSize(pSize.getWidth(), pSize.getHeight());
             Surface previewSurface = new Surface(texture);
-            CaptureRequest.Builder previewRequestBuilder =
+            CaptureRequest.Builder builder =
                     device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            previewRequestBuilder.addTarget(previewSurface);
-            previewRequestBuilder.set(
+            builder.addTarget(previewSurface);
+            builder.set(
                     CaptureRequest.CONTROL_AF_MODE,
                     CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
             );
-            previewRequestBuilder.set(
+            builder.set(
                     CaptureRequest.CONTROL_AE_MODE,
                     CaptureRequest.CONTROL_AE_MODE_ON
             );
+            applyZoomAndExposureToBuilder(builder);
+            previewRequestBuilder = builder;
 
             device.createCaptureSession(
                     Arrays.asList(previewSurface, reader.getSurface()),
@@ -741,8 +1802,9 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
                             }
                             captureSession = session;
                             try {
+                                applyZoomAndExposureToBuilder(builder);
                                 session.setRepeatingRequest(
-                                        previewRequestBuilder.build(),
+                                        builder.build(),
                                         null,
                                         backgroundHandler
                                 );
@@ -840,6 +1902,14 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
                     CaptureRequest.CONTROL_MODE,
                     CameraMetadata.CONTROL_MODE_AUTO
             );
+            applyZoomAndExposureToBuilder(captureBuilder);
+            MeteringRectangle aeRegion = activeAeRegion;
+            if (aeRegion != null && maxAeRegions > 0) {
+                captureBuilder.set(
+                        CaptureRequest.CONTROL_AE_REGIONS,
+                        new MeteringRectangle[] { aeRegion }
+                );
+            }
             captureBuilder.set(CaptureRequest.JPEG_ORIENTATION, computeJpegOrientation());
             captureBuilder.set(CaptureRequest.JPEG_QUALITY, (byte) 95);
 
@@ -1015,6 +2085,8 @@ public class GhostOverlayCameraActivity extends AppCompatActivity {
                 captureSession.close();
                 captureSession = null;
             }
+            previewRequestBuilder = null;
+            activeAeRegion = null;
             if (cameraDevice != null) {
                 cameraDevice.close();
                 cameraDevice = null;

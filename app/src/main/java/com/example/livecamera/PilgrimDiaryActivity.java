@@ -51,6 +51,7 @@ import com.google.gson.JsonObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -62,6 +63,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class PilgrimDiaryActivity extends AppCompatActivity {
 
@@ -71,6 +74,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private static final String FILTER_ANIME = "动漫巡礼";
     private static final String FILTER_DOMESTIC = "国内旅行";
     private static final int MAX_WORK_CHIPS = 3;
+    private static final Pattern DESCRIPTION_COORD_PATTERN = Pattern.compile(
+            "(-?\\d{1,2}\\.\\d{3,})\\s*[,，\\s]+\\s*(-?\\d{1,3}\\.\\d{3,})"
+    );
 
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final List<PilgrimRecord> currentRecords = new ArrayList<>();
@@ -109,6 +115,31 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     }
             );
 
+    private final ActivityResultLauncher<String> createDiaryGpxLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument(PilgrimGpxKmlHelper.MIME_GPX),
+                    uri -> {
+                        if (uri != null) {
+                            performDiaryGpxExport(uri);
+                        }
+                    }
+            );
+
+    @Nullable
+    private PilgrimRecord pendingCompareDiaryRecord;
+    private final ActivityResultLauncher<String> pickCompareReferenceLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.GetContent(),
+                    uri -> {
+                        PilgrimRecord record = pendingCompareDiaryRecord;
+                        pendingCompareDiaryRecord = null;
+                        if (uri == null || record == null) {
+                            return;
+                        }
+                        launchDiaryCompareStudioWithUri(record, uri);
+                    }
+            );
+
     private View layoutDiaryHeader;
     private View layoutDiaryTools;
     private android.widget.EditText etDiarySearch;
@@ -142,8 +173,17 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private ImageView ivPassportEmblem;
     private TextView tvPassportTitle;
     private TextView tvPassportCompactSummary;
+    private MaterialButton btnDiaryAchievementGallery;
     private TextView tvPassportToggleLabel;
     private ImageView ivPassportChevron;
+    @Nullable
+    private PilgrimAudioGuideHelper.AudioGuidePlayer diaryAudioGuidePlayer;
+    @Nullable
+    private MaterialButton activeDetailAudioButton;
+    @Nullable
+    private TextView activeDetailAudioSpeed;
+    @Nullable
+    private String activeDetailAudioKey;
     private View layoutPassportBody;
     private View layoutPassportKpiTotal;
     private View layoutPassportKpiWorks;
@@ -194,6 +234,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        if (diaryAudioGuidePlayer != null) {
+            diaryAudioGuidePlayer.stop();
+        }
         AppFeedbackBarHelper.dismissActive(this, true);
         flushPendingDeleteNow();
         super.onPause();
@@ -202,6 +245,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         topologyGeneration++;
+        if (diaryAudioGuidePlayer != null) {
+            diaryAudioGuidePlayer.release();
+            diaryAudioGuidePlayer = null;
+        }
+        activeDetailAudioButton = null;
+        activeDetailAudioSpeed = null;
+        activeDetailAudioKey = null;
         AppFeedbackBarHelper.dismissActive(this, true);
         flushPendingDeleteNow();
         clearDiaryRecordImages();
@@ -318,6 +368,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         tvPassportCompactSummary = findViewById(R.id.tvPassportCompactSummary);
         tvPassportToggleLabel = findViewById(R.id.tvPassportToggleLabel);
         ivPassportChevron = findViewById(R.id.ivPassportChevron);
+        attachAchievementGalleryButton();
         layoutPassportBody = findViewById(R.id.layoutPassportBody);
         layoutPassportKpiTotal = findViewById(R.id.layoutPassportKpiTotal);
         layoutPassportKpiWorks = findViewById(R.id.layoutPassportKpiWorks);
@@ -429,6 +480,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             layoutPassportHeader.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 togglePassportExpanded();
+            });
+        }
+        if (btnDiaryAchievementGallery != null) {
+            UiMotionHelper.attachSpringPress(btnDiaryAchievementGallery);
+            btnDiaryAchievementGallery.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                PilgrimAchievementSheet.show(PilgrimDiaryActivity.this, new ArrayList<>(currentRecords));
             });
         }
         if (layoutDiaryTopologyHeader != null) {
@@ -560,6 +618,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             currentRecords.addAll(records);
         }
         updateHeaderBadge();
+        updateAchievementGalleryButton();
         updateExportButtonState();
         rebuildFilterChips();
         rebuildMonthChips();
@@ -966,6 +1025,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                             + stats.uniqueLocationsCount + " 地点"
             );
         }
+        updateAchievementGalleryButton();
         if (tvPassportTotalCount != null) {
             tvPassportTotalCount.setText(String.valueOf(stats.totalCheckIns));
         }
@@ -1169,6 +1229,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         }
         if (tvPassportLatestMeta != null) {
             tvPassportLatestMeta.setTextColor(palette.textSecondary);
+        }
+        if (btnDiaryAchievementGallery != null) {
+            btnDiaryAchievementGallery.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btnDiaryAchievementGallery.setTextColor(readableAccent);
+            btnDiaryAchievementGallery.setStrokeWidth(Math.max(1, dp(1)));
+            btnDiaryAchievementGallery.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btnDiaryAchievementGallery.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
         }
         stylePassportKpiTile(layoutPassportKpiTotal, tvPassportTotalCount, tvPassportTotalLabel, palette, readableAccent);
         stylePassportKpiTile(layoutPassportKpiWorks, tvPassportWorksCount, tvPassportWorksLabel, palette, readableAccent);
@@ -1515,10 +1582,14 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         TextView tvDetailTime = detailView.findViewById(R.id.tvDetailTime);
         TextView tvDetailDescription = detailView.findViewById(R.id.tvDetailDescription);
         MaterialButton btnDetailNavigate = detailView.findViewById(R.id.btnDetailNavigate);
+        MaterialButton btnDetailTaxiCard = detailView.findViewById(R.id.btnDetailTaxiCard);
         MaterialButton btnDetailAskAgent = detailView.findViewById(R.id.btnDetailAskAgent);
+        MaterialButton btnDetailAudioGuide = detailView.findViewById(R.id.btnDetailAudioGuide);
+        TextView tvDetailAudioSpeed = detailView.findViewById(R.id.tvDetailAudioSpeed);
         MaterialButton btnDetailClose = detailView.findViewById(R.id.btnDetailClose);
         MaterialButton btnDetailDelete = detailView.findViewById(R.id.btnDetailDelete);
         MaterialButton btnDetailShareCard = detailView.findViewById(R.id.btnDetailShareCard);
+        MaterialButton btnDetailCompareStudio = detailView.findViewById(R.id.btnDetailCompareStudio);
 
         tvDetailAnimeTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvDetailLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
@@ -1563,10 +1634,46 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 ColorStateList.valueOf(readableAccent)
         );
         styleDetailQuickActionButton(btnDetailNavigate, palette, readableAccent);
+        styleDetailQuickActionButton(btnDetailTaxiCard, palette, readableAccent);
         styleDetailQuickActionButton(btnDetailAskAgent, palette, readableAccent);
         if (btnDetailShareCard != null) {
             btnDetailShareCard.setTextColor(readableAccent);
             btnDetailShareCard.setIconTint(ColorStateList.valueOf(readableAccent));
+        }
+        if (btnDetailCompareStudio != null) {
+            styleDetailQuickActionButton(btnDetailCompareStudio, palette, readableAccent);
+        }
+
+        final String detailAudioKey = "diary_detail_" + (record.id != 0 ? record.id : record.timestamp);
+        final String detailSpeechText = buildDetailSpeechText(record);
+        activeDetailAudioButton = btnDetailAudioGuide;
+        activeDetailAudioSpeed = tvDetailAudioSpeed;
+        activeDetailAudioKey = detailAudioKey;
+        float initialAudioSpeed = diaryAudioGuidePlayer != null ? diaryAudioGuidePlayer.getCurrentSpeed() : 1.0f;
+        boolean initialAudioPlaying = diaryAudioGuidePlayer != null
+                && diaryAudioGuidePlayer.isPlaying()
+                && detailAudioKey.equals(diaryAudioGuidePlayer.getActiveKey());
+        styleDetailAudioGuideControls(
+                btnDetailAudioGuide,
+                tvDetailAudioSpeed,
+                initialAudioPlaying,
+                initialAudioSpeed,
+                palette
+        );
+        if (btnDetailAudioGuide != null) {
+            UiMotionHelper.attachSpringPress(btnDetailAudioGuide);
+            btnDetailAudioGuide.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                getOrCreateDiaryAudioGuidePlayer().toggleSpeak(detailAudioKey, detailSpeechText);
+            });
+        }
+        if (tvDetailAudioSpeed != null) {
+            UiMotionHelper.attachSpringPress(tvDetailAudioSpeed);
+            tvDetailAudioSpeed.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                float nextSpeed = getOrCreateDiaryAudioGuidePlayer().cycleSpeed();
+                tvDetailAudioSpeed.setText(PilgrimAudioGuideHelper.formatSpeedLabel(nextSpeed));
+            });
         }
 
         if (btnDetailNavigate != null) {
@@ -1576,6 +1683,23 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             btnDetailNavigate.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 openMapNavigation(navTarget);
+            });
+        }
+        if (btnDetailTaxiCard != null) {
+            UiMotionHelper.attachSpringPress(btnDetailTaxiCard);
+            btnDetailTaxiCard.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                double[] coords = resolveRecordCoordinates(record, false);
+                Double lat = coords != null ? coords[0] : null;
+                Double lng = coords != null ? coords[1] : null;
+                PilgrimTaxiCardHelper.TaxiCardPayload payload = PilgrimTaxiCardHelper.buildPayload(
+                        chooseFirstNonBlank(record.locationName, record.animeName, "目的地"),
+                        record.locationName,
+                        record.animeName,
+                        lat,
+                        lng
+                );
+                PilgrimTaxiCardHelper.show(PilgrimDiaryActivity.this, payload);
             });
         }
         if (btnDetailAskAgent != null) {
@@ -1594,6 +1718,14 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 shareCommemorativePostcard(record);
             });
         }
+        if (btnDetailCompareStudio != null) {
+            UiMotionHelper.attachSpringPress(btnDetailCompareStudio);
+            btnDetailCompareStudio.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                sheetDialog.dismiss();
+                openCompareStudioForRecord(record);
+            });
+        }
         btnDetailClose.setOnClickListener(view -> sheetDialog.dismiss());
         btnDetailDelete.setOnClickListener(view -> {
             sheetDialog.dismiss();
@@ -1601,6 +1733,16 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         });
 
         sheetDialog.setContentView(detailView);
+        sheetDialog.setOnDismissListener(dialogInterface -> {
+            if (diaryAudioGuidePlayer != null) {
+                diaryAudioGuidePlayer.stop();
+            }
+            if (activeDetailAudioButton == btnDetailAudioGuide) {
+                activeDetailAudioButton = null;
+                activeDetailAudioSpeed = null;
+                activeDetailAudioKey = null;
+            }
+        });
         sheetDialog.setOnShowListener(dialogInterface -> {
             View bottomSheet = sheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (bottomSheet != null) {
@@ -1611,6 +1753,130 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             }
         });
         sheetDialog.show();
+    }
+
+    private void attachAchievementGalleryButton() {
+        if (!(layoutPassportHeader instanceof LinearLayout)) {
+            return;
+        }
+        LinearLayout header = (LinearLayout) layoutPassportHeader;
+        btnDiaryAchievementGallery = new MaterialButton(this);
+        btnDiaryAchievementGallery.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnDiaryAchievementGallery.setContentDescription("巡礼朱印成就馆");
+        btnDiaryAchievementGallery.setAllCaps(false);
+        btnDiaryAchievementGallery.setSingleLine(true);
+        btnDiaryAchievementGallery.setTextSize(11.5f);
+        btnDiaryAchievementGallery.setTypeface(null, Typeface.BOLD);
+        btnDiaryAchievementGallery.setInsetTop(0);
+        btnDiaryAchievementGallery.setInsetBottom(0);
+        btnDiaryAchievementGallery.setMinWidth(0);
+        btnDiaryAchievementGallery.setMinimumWidth(0);
+        btnDiaryAchievementGallery.setMinHeight(dp(30));
+        btnDiaryAchievementGallery.setMinimumHeight(dp(30));
+        btnDiaryAchievementGallery.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnDiaryAchievementGallery.setCornerRadius(dp(999));
+        btnDiaryAchievementGallery.setElevation(0f);
+        btnDiaryAchievementGallery.setStateListAnimator(null);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.setMarginEnd(dp(8));
+        int insertIndex = tvPassportToggleLabel != null ? header.indexOfChild(tvPassportToggleLabel) : -1;
+        if (insertIndex >= 0) {
+            header.addView(btnDiaryAchievementGallery, insertIndex, lp);
+        } else {
+            header.addView(btnDiaryAchievementGallery, lp);
+        }
+        updateAchievementGalleryButton();
+    }
+
+    private void updateAchievementGalleryButton() {
+        if (btnDiaryAchievementGallery == null) {
+            return;
+        }
+        PilgrimAchievementHelper.AchievementSummary summary =
+                PilgrimAchievementHelper.evaluate(currentRecords);
+        btnDiaryAchievementGallery.setText(
+                "✦ 朱印馆 " + summary.unlockedCount + "/" + summary.totalCount
+        );
+    }
+
+    @NonNull
+    private PilgrimAudioGuideHelper.AudioGuidePlayer getOrCreateDiaryAudioGuidePlayer() {
+        if (diaryAudioGuidePlayer == null) {
+            diaryAudioGuidePlayer = new PilgrimAudioGuideHelper.AudioGuidePlayer(
+                    this,
+                    (playing, activeKey, speed, statusHint) -> runSafelyOnUiThread(() -> {
+                        if (statusHint != null && !statusHint.trim().isEmpty()) {
+                            Toast.makeText(PilgrimDiaryActivity.this, statusHint, Toast.LENGTH_SHORT).show();
+                        }
+                        if (activeDetailAudioButton != null) {
+                            boolean isThisPlaying = playing
+                                    && activeKey != null
+                                    && activeKey.equals(activeDetailAudioKey);
+                            styleDetailAudioGuideControls(
+                                    activeDetailAudioButton,
+                                    activeDetailAudioSpeed,
+                                    isThisPlaying,
+                                    speed,
+                                    AppThemeStyler.resolvePalette(PilgrimDiaryActivity.this)
+                            );
+                        }
+                    })
+            );
+        }
+        return diaryAudioGuidePlayer;
+    }
+
+    @NonNull
+    private String buildDetailSpeechText(@NonNull PilgrimRecord record) {
+        StringBuilder sb = new StringBuilder();
+        String title = chooseFirstNonBlank(record.animeName, "");
+        String location = chooseFirstNonBlank(record.locationName, "");
+        String description = chooseFirstNonBlank(record.description, "");
+        if (!title.isEmpty()) {
+            sb.append(title);
+        }
+        if (!location.isEmpty() && !location.equals(title)) {
+            if (sb.length() > 0) sb.append("，");
+            sb.append(location);
+        }
+        if (!description.isEmpty()) {
+            if (sb.length() > 0) sb.append("。");
+            sb.append(description);
+        }
+        return sb.toString();
+    }
+
+    private void styleDetailAudioGuideControls(
+            @Nullable MaterialButton btnAudio,
+            @Nullable TextView tvSpeed,
+            boolean isPlaying,
+            float speed,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        int readableAccent = palette.isDark ? palette.primary : palette.primaryButtonBg;
+        if (btnAudio != null) {
+            btnAudio.setText(isPlaying ? "⏹ 停止朗读" : "🎧 朗读解说");
+            btnAudio.setBackgroundTintList(ColorStateList.valueOf(
+                    isPlaying ? palette.softPrimaryBg : palette.surfaceElevated
+            ));
+            btnAudio.setTextColor(readableAccent);
+            btnAudio.setStrokeWidth(Math.max(1, dp(1)));
+            btnAudio.setStrokeColor(ColorStateList.valueOf(isPlaying ? readableAccent : palette.stroke));
+            btnAudio.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+        }
+        if (tvSpeed != null) {
+            tvSpeed.setText(PilgrimAudioGuideHelper.formatSpeedLabel(speed));
+            GradientDrawable speedBg = new GradientDrawable();
+            speedBg.setCornerRadius(dp(99));
+            speedBg.setColor(isPlaying ? palette.softPrimaryBg : palette.surfaceElevated);
+            speedBg.setStroke(Math.max(1, dp(1)), isPlaying ? readableAccent : palette.stroke);
+            tvSpeed.setBackground(speedBg);
+            tvSpeed.setTextColor(isPlaying ? readableAccent : palette.textSecondary);
+        }
     }
 
     private void styleDetailQuickActionButton(
@@ -1881,29 +2147,231 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         PilgrimPostcardSheet.show(this, record);
     }
 
+    private void openCompareStudioForRecord(@NonNull PilgrimRecord record) {
+        boolean hasLocal = !isBlank(record.localImageUri);
+        boolean hasRef = !isBlank(record.referenceImageUrl);
+        String title = chooseFirstNonBlank(record.animeName, record.locationName, "圣地同框对照");
+        String subtitle = chooseFirstNonBlank(record.locationName, formatTimestamp(record.timestamp), "巡礼手帐记录");
+        String themeKey = AppThemeStyler.resolvePalette(this).key;
+
+        if (hasLocal && hasRef) {
+            Object realSource = resolveDiaryImageModel(record.localImageUri);
+            MainCompareDialogController.openStandaloneSceneCompare(
+                    this,
+                    themeKey,
+                    backgroundExecutor,
+                    record.referenceImageUrl.trim(),
+                    realSource,
+                    title,
+                    subtitle,
+                    "巡礼手帐",
+                    msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            );
+            return;
+        }
+        if (!hasLocal && !hasRef) {
+            Toast.makeText(this, "该条手帐暂无图片，请从首页「同框对照」双图进入", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingCompareDiaryRecord = record;
+        Toast.makeText(
+                this,
+                hasLocal ? "请选择一张动漫原片 / 参考图进入同框对照" : "请选择一张实拍照片进入同框对照",
+                Toast.LENGTH_SHORT
+        ).show();
+        pickCompareReferenceLauncher.launch("image/*");
+    }
+
+    private void launchDiaryCompareStudioWithUri(@NonNull PilgrimRecord record, @NonNull Uri pickedUri) {
+        boolean hasLocal = !isBlank(record.localImageUri);
+        Object refSource = hasLocal ? pickedUri : record.referenceImageUrl.trim();
+        Object realSource = hasLocal ? resolveDiaryImageModel(record.localImageUri) : pickedUri;
+        String title = chooseFirstNonBlank(record.animeName, record.locationName, "圣地同框对照");
+        String subtitle = chooseFirstNonBlank(record.locationName, formatTimestamp(record.timestamp), "巡礼手帐记录");
+        String themeKey = AppThemeStyler.resolvePalette(this).key;
+        MainCompareDialogController.openStandaloneSceneCompare(
+                this,
+                themeKey,
+                backgroundExecutor,
+                refSource,
+                realSource,
+                title,
+                subtitle,
+                "巡礼手帐",
+                msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        );
+    }
+
+    @NonNull
+    private Object resolveDiaryImageModel(@NonNull String rawUriOrPath) {
+        String trimmed = rawUriOrPath.trim();
+        if (trimmed.startsWith("content://")
+                || trimmed.startsWith("file://")
+                || trimmed.startsWith("http://")
+                || trimmed.startsWith("https://")) {
+            return Uri.parse(trimmed);
+        }
+        File file = new File(trimmed);
+        return file.exists() ? file : Uri.parse(trimmed);
+    }
+
     private void showExportActionSheet() {
         AppThemeStyler.showChoiceBottomSheet(
                 this,
                 "导出与备份巡礼手帐",
-                "生成高清竖版战绩长图、导出归档或进行完整 ZIP 备份恢复",
-                new String[] {"生成巡礼战绩长图", "导出手帐数据文件", "完整备份与恢复 (.zip)"},
+                "生成高清竖版战绩长图、导出 GPX 轨迹或进行完整 ZIP 备份恢复",
+                new String[] {
+                        "生成巡礼战绩长图",
+                        "导出手帐数据文件",
+                        "完整备份与恢复 (.zip)",
+                        "导出足迹 GPX 轨迹 (.gpx)"
+                },
                 new String[] {
                         "直存系统相册「巡礼相机」或分享高清竖版手帐长图",
                         "导出原本的巡礼记录归档文件以便备份分享",
-                        "打包文字与实拍图，支持跨机无损去重恢复"
+                        "打包文字与实拍图，支持跨机无损去重恢复",
+                        "将含坐标的巡礼足迹导出为标准 GPX 1.1 轨迹文件"
                 },
-                new String[] {"long_image", "data_file", "backup_zip"},
+                new String[] {"long_image", "data_file", "backup_zip", "gpx_export"},
                 "",
                 selected -> {
                     if ("long_image".equals(selected)) {
                         openDiaryLongImageSheet();
                     } else if ("backup_zip".equals(selected)) {
                         openBackupRestoreSheet();
+                    } else if ("gpx_export".equals(selected)) {
+                        launchDiaryGpxExport();
                     } else {
                         showExportFormatDialog();
                     }
                 }
         );
+    }
+
+    private void launchDiaryGpxExport() {
+        if (currentRecords.isEmpty()) {
+            AppFeedbackBarHelper.show(this, "暂无可导出的巡礼日记", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        try {
+            String fileName = PilgrimGpxKmlHelper.buildExportFileName(
+                    "pilgrim_diary",
+                    "gpx",
+                    System.currentTimeMillis()
+            );
+            createDiaryGpxLauncher.launch(fileName);
+        } catch (Exception e) {
+            AppFeedbackBarHelper.show(this, "未找到可用的系统文件保存器", AppFeedbackBarHelper.Tone.ERROR);
+        }
+    }
+
+    private void performDiaryGpxExport(@NonNull Uri targetUri) {
+        final List<PilgrimRecord> snapshot = new ArrayList<>(currentRecords);
+        if (snapshot.isEmpty()) {
+            AppFeedbackBarHelper.show(this, "暂无可导出的巡礼日记", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        AppFeedbackBarHelper.show(this, "正在整理足迹坐标并生成 GPX 轨迹…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        backgroundExecutor.execute(() -> {
+            try {
+                List<PilgrimRecord> chronological = sortChronologicalOldestFirst(snapshot);
+                List<PilgrimGpxKmlHelper.TrackWaypoint> waypoints = new ArrayList<>();
+                for (PilgrimRecord rec : chronological) {
+                    if (rec == null) {
+                        continue;
+                    }
+                    double[] coords = resolveRecordCoordinates(rec, true);
+                    if (coords == null) {
+                        continue;
+                    }
+                    String name = chooseFirstNonBlank(rec.locationName, rec.animeName, "巡礼足迹");
+                    String desc = chooseFirstNonBlank(rec.animeName, rec.description, "");
+                    waypoints.add(new PilgrimGpxKmlHelper.TrackWaypoint(
+                            name,
+                            desc,
+                            coords[0],
+                            coords[1]
+                    ));
+                }
+                if (waypoints.isEmpty()) {
+                    runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            "当前手帐暂不含 GPS 坐标，请保存带定位信息的巡礼照片后再试",
+                            AppFeedbackBarHelper.Tone.WARNING
+                    ));
+                    return;
+                }
+                String gpxXml = PilgrimGpxKmlHelper.exportToGpx(
+                        "巡礼手帐足迹",
+                        waypoints,
+                        System.currentTimeMillis()
+                );
+                try (OutputStream out = getContentResolver().openOutputStream(targetUri)) {
+                    if (out == null) {
+                        throw new IllegalStateException("无法写入目标文件");
+                    }
+                    out.write(gpxXml.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                final int exportedCount = waypoints.size();
+                runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
+                        PilgrimDiaryActivity.this,
+                        "已导出足迹 GPX 轨迹（共 " + exportedCount + " 个坐标点）",
+                        AppFeedbackBarHelper.Tone.SUCCESS
+                ));
+            } catch (Exception e) {
+                String detail = e.getMessage();
+                String errMsg = isBlank(detail) ? "导出 GPX 轨迹失败，请稍后重试" : ("导出 GPX 失败：" + detail.trim());
+                runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
+                        PilgrimDiaryActivity.this,
+                        errMsg,
+                        AppFeedbackBarHelper.Tone.ERROR
+                ));
+            }
+        });
+    }
+
+    @Nullable
+    private double[] resolveRecordCoordinates(
+            @NonNull PilgrimRecord record,
+            boolean allowBlockingExifLookup
+    ) {
+        if (!isBlank(record.localImageUri)) {
+            String uriKey = record.localImageUri.trim();
+            PhotoExifMetadataHelper.ExifPhotoInfo cached = exifGpsCache.get(uriKey);
+            if (cached == null && allowBlockingExifLookup) {
+                try {
+                    cached = PhotoExifMetadataHelper.extractFromUri(getApplicationContext(), Uri.parse(uriKey));
+                } catch (Throwable ignored) {
+                    cached = PhotoExifMetadataHelper.ExifPhotoInfo.empty();
+                }
+                exifGpsCache.put(uriKey, cached);
+            }
+            if (cached != null && cached.isValid()) {
+                return new double[] {cached.latitude, cached.longitude};
+            }
+        }
+        return extractCoordinatesFromDescription(record.description);
+    }
+
+    @Nullable
+    private double[] extractCoordinatesFromDescription(@Nullable String description) {
+        if (isBlank(description)) {
+            return null;
+        }
+        Matcher matcher = DESCRIPTION_COORD_PATTERN.matcher(description);
+        while (matcher.find()) {
+            try {
+                double first = Double.parseDouble(matcher.group(1));
+                double second = Double.parseDouble(matcher.group(2));
+                if (TravelDepartureHelper.isValidCoordinatePair(first, second)) {
+                    return new double[] {first, second};
+                }
+            } catch (NumberFormatException ignored) {
+                // Skip malformed number pair
+            }
+        }
+        return null;
     }
 
     private void openBackupRestoreSheet() {

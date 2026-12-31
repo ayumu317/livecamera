@@ -15,7 +15,9 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -33,6 +35,7 @@ import com.google.android.material.button.MaterialButton;
 
 import java.io.File;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -89,6 +92,148 @@ final class MainCompareDialogController {
         if (hapticAnchor != null) {
             UiMotionHelper.tick(hapticAnchor);
         }
+        openCompareDialogInternal(
+                activity,
+                host.getColorTheme(),
+                host.getBackgroundExecutor(),
+                scene.imageUrl,
+                photo,
+                host.resolveCompareTitle(),
+                host.resolveCompareSubtitle(scene),
+                host.resolveSceneReferenceLabel(scene),
+                scene.source,
+                scene,
+                true
+        );
+    }
+
+    /**
+     * Standalone entry point allowing Home custom 2-photo studio or Diary records to launch the
+     * exact same fullscreen comparison studio (sync score, 5-color palette, 1440px PNG, 4s MP4).
+     */
+    static void openStandaloneSceneCompare(
+            @NonNull AppCompatActivity activity,
+            @NonNull String colorTheme,
+            @NonNull ExecutorService backgroundExecutor,
+            @NonNull Object referenceSource,
+            @NonNull Object realSource,
+            @NonNull String titleText,
+            @NonNull String subtitleText,
+            @Nullable String sourceAttribution,
+            @NonNull Consumer<String> toastCallback
+    ) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        MainCompareDialogController standalone = new MainCompareDialogController(new Host() {
+            @NonNull
+            @Override
+            public AppCompatActivity getActivity() {
+                return activity;
+            }
+
+            @NonNull
+            @Override
+            public String getColorTheme() {
+                return colorTheme;
+            }
+
+            @NonNull
+            @Override
+            public ExecutorService getBackgroundExecutor() {
+                return backgroundExecutor;
+            }
+
+            @Nullable
+            @Override
+            public ActivityResultLauncher<Intent> getGhostCameraLauncher() {
+                return null;
+            }
+
+            @Nullable
+            @Override
+            public SceneReference getCurrentSceneReference() {
+                return null;
+            }
+
+            @Nullable
+            @Override
+            public Uri getSelectedImageUri() {
+                return realSource instanceof Uri ? (Uri) realSource : null;
+            }
+
+            @NonNull
+            @Override
+            public String resolveCompareTitle() {
+                return titleText;
+            }
+
+            @NonNull
+            @Override
+            public String resolveCompareSubtitle(@NonNull SceneReference scene) {
+                return subtitleText;
+            }
+
+            @NonNull
+            @Override
+            public String resolveSceneReferenceLabel(@NonNull SceneReference scene) {
+                return "参考原片";
+            }
+
+            @Override
+            public void bindSceneSource(@NonNull TextView view, @NonNull SceneReference scene) {
+                view.setVisibility(View.GONE);
+            }
+
+            @Override
+            public void setActiveComparePhotoReloader(@Nullable Consumer<Uri> reloader) {
+            }
+
+            @Override
+            public void runSafelyOnUiThread(@NonNull Runnable action) {
+                if (activity.isFinishing() || activity.isDestroyed()) {
+                    return;
+                }
+                activity.runOnUiThread(() -> {
+                    if (!activity.isFinishing() && !activity.isDestroyed()) {
+                        action.run();
+                    }
+                });
+            }
+
+            @Override
+            public void showToast(@NonNull String message) {
+                toastCallback.accept(message);
+            }
+        });
+        standalone.openCompareDialogInternal(
+                activity,
+                colorTheme,
+                backgroundExecutor,
+                referenceSource,
+                realSource,
+                titleText,
+                subtitleText,
+                "参考原片",
+                sourceAttribution,
+                null,
+                false
+        );
+    }
+
+    private void openCompareDialogInternal(
+            @NonNull AppCompatActivity activity,
+            @NonNull String colorTheme,
+            @NonNull ExecutorService backgroundExecutor,
+            @NonNull Object referenceSource,
+            @Nullable Object realPhotoSource,
+            @NonNull String titleText,
+            @NonNull String subtitleText,
+            @NonNull String referenceLabel,
+            @Nullable String sourceAttribution,
+            @Nullable SceneReference boundScene,
+            boolean enableGhostCameraAndReloader
+    ) {
         Dialog dialog = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         View content = activity.getLayoutInflater().inflate(R.layout.dialog_scene_compare, null, false);
         dialog.setContentView(content);
@@ -110,22 +255,31 @@ final class MainCompareDialogController {
         TextView tvPercent = content.findViewById(R.id.tvComparePercent);
         TextView status = content.findViewById(R.id.tvCompareStatus);
         SeekBar seekBar = content.findViewById(R.id.seekCompareControl);
+        View layoutInsightStrip = content.findViewById(R.id.layoutCompareInsightStrip);
+        TextView tvSyncBadge = content.findViewById(R.id.tvCompareSyncBadge);
+        TextView tvSyncTip = content.findViewById(R.id.tvCompareSyncTip);
+        LinearLayout layoutPaletteSwatches = content.findViewById(R.id.layoutComparePaletteSwatches);
 
-        String titleText = host.resolveCompareTitle();
-        String subtitleText = host.resolveCompareSubtitle(scene);
         tvTitle.setText("✦ " + titleText);
         tvSub.setText(subtitleText);
-        compareView.setReferenceLabel(host.resolveSceneReferenceLabel(scene));
-        host.bindSceneSource(content.findViewById(R.id.tvCompareSource), scene);
+        compareView.setReferenceLabel(referenceLabel);
+        if (boundScene != null) {
+            host.bindSceneSource(content.findViewById(R.id.tvCompareSource), boundScene);
+        }
 
-        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(activity, host.getColorTheme());
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(activity, colorTheme);
         seekBar.setProgressTintList(ColorStateList.valueOf(palette.primary));
         if (btnExport != null) {
             AppThemeStyler.stylePrimaryFilledButton(btnExport, palette);
         }
         if (btnGhostCamera != null) {
-            btnGhostCamera.setStrokeColor(ColorStateList.valueOf(
-                    ColorUtils.setAlphaComponent(palette.primary, 140)));
+            if (enableGhostCameraAndReloader && host.getGhostCameraLauncher() != null) {
+                btnGhostCamera.setVisibility(View.VISIBLE);
+                btnGhostCamera.setStrokeColor(ColorStateList.valueOf(
+                        ColorUtils.setAlphaComponent(palette.primary, 140)));
+            } else {
+                btnGhostCamera.setVisibility(View.GONE);
+            }
         }
         if (btnResetAlign != null) {
             btnResetAlign.setStrokeColor(ColorStateList.valueOf(
@@ -160,11 +314,6 @@ final class MainCompareDialogController {
             int pct = Math.max(0, Math.min(100, Math.round(fraction * 100f)));
             seekBar.setProgress(pct);
             tvPercent.setText(pct + "%");
-        });
-        compareView.setOnAlignmentChangedListener((hasCustom, scale, ox, oy) -> {
-            if (btnResetAlign != null) {
-                btnResetAlign.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
-            }
         });
         if (btnResetAlign != null) {
             btnResetAlign.setOnClickListener(v -> {
@@ -208,11 +357,78 @@ final class MainCompareDialogController {
         dialog.show();
 
         Bitmap[] frames = new Bitmap[2];
-        Uri[] activePhotoHolder = {photo};
-        boolean[] finished = {false, photo == null};
+        Object[] activePhotoHolder = {realPhotoSource};
+        boolean[] finished = {false, realPhotoSource == null};
         boolean[] introDemoPlayed = {false};
+        SceneCompositionAnalyzer.SyncAnalysis[] latestSyncHolder = {null};
+        int[][] latestPaletteHolder = {null};
+        AtomicInteger analysisGeneration = new AtomicInteger(0);
+        Runnable[] pendingReanalyzeHolder = {null};
         @SuppressWarnings("unchecked")
         CustomTarget<Bitmap>[] photoTargetHolder = new CustomTarget[1];
+
+        Runnable triggerCompositionAnalysis = () -> {
+            Bitmap refBmp = frames[0];
+            Bitmap realBmp = frames[1];
+            if (refBmp == null || realBmp == null || refBmp.isRecycled() || realBmp.isRecycled()) {
+                if (layoutInsightStrip != null) {
+                    layoutInsightStrip.setVisibility(View.GONE);
+                }
+                return;
+            }
+            final int gen = analysisGeneration.incrementAndGet();
+            final float snapScale = compareView.getRealScale();
+            final float snapOx = compareView.getRealOffsetXFraction();
+            final float snapOy = compareView.getRealOffsetYFraction();
+            final Bitmap refCopy = refBmp.copy(Bitmap.Config.ARGB_8888, false);
+            final Bitmap realCopy = realBmp.copy(Bitmap.Config.ARGB_8888, false);
+            if (refCopy == null || realCopy == null) {
+                if (refCopy != null) refCopy.recycle();
+                if (realCopy != null) realCopy.recycle();
+                return;
+            }
+            final boolean needPalette = latestPaletteHolder[0] == null;
+            backgroundExecutor.execute(() -> {
+                try {
+                    SceneCompositionAnalyzer.SyncAnalysis analysis = SceneCompositionAnalyzer.analyzeBitmaps(
+                            refCopy, realCopy, snapScale, snapOx, snapOy);
+                    int[] extractedPalette = needPalette
+                            ? SceneCompositionAnalyzer.extractCinemaPalette(refCopy, realCopy)
+                            : latestPaletteHolder[0];
+                    host.runSafelyOnUiThread(() -> {
+                        if (!dialog.isShowing() || gen != analysisGeneration.get()) {
+                            return;
+                        }
+                        latestSyncHolder[0] = analysis;
+                        latestPaletteHolder[0] = extractedPalette;
+                        bindCompareInsightStrip(
+                                activity,
+                                layoutInsightStrip,
+                                tvSyncBadge,
+                                tvSyncTip,
+                                layoutPaletteSwatches,
+                                analysis,
+                                extractedPalette,
+                                palette
+                        );
+                    });
+                } finally {
+                    refCopy.recycle();
+                    realCopy.recycle();
+                }
+            });
+        };
+
+        compareView.setOnAlignmentChangedListener((hasCustom, scale, ox, oy) -> {
+            if (btnResetAlign != null) {
+                btnResetAlign.setVisibility(hasCustom ? View.VISIBLE : View.GONE);
+            }
+            if (pendingReanalyzeHolder[0] != null) {
+                compareView.removeCallbacks(pendingReanalyzeHolder[0]);
+            }
+            pendingReanalyzeHolder[0] = triggerCompositionAnalysis;
+            compareView.postDelayed(triggerCompositionAnalysis, 220L);
+        });
 
         Runnable refreshFrames = () -> {
             compareView.setBitmaps(frames[0], frames[1]);
@@ -223,13 +439,20 @@ final class MainCompareDialogController {
             if (btnExport != null) {
                 btnExport.setEnabled(ready);
             }
-            if (btnGhostCamera != null) {
+            if (btnGhostCamera != null && btnGhostCamera.getVisibility() == View.VISIBLE) {
                 btnGhostCamera.setEnabled(frames[0] != null);
             }
             status.setVisibility(ready ? View.GONE : View.VISIBLE);
-            if (ready && !introDemoPlayed[0]) {
-                introDemoPlayed[0] = true;
-                compareView.post(compareView::playIntroCurtainDemo);
+            if (ready) {
+                if (!introDemoPlayed[0]) {
+                    introDemoPlayed[0] = true;
+                    compareView.post(compareView::playIntroCurtainDemo);
+                }
+                triggerCompositionAnalysis.run();
+            } else {
+                if (layoutInsightStrip != null) {
+                    layoutInsightStrip.setVisibility(View.GONE);
+                }
             }
             if (!ready) {
                 if (!finished[0] || !finished[1]) {
@@ -254,58 +477,71 @@ final class MainCompareDialogController {
                         compareView,
                         titleText,
                         subtitleText,
-                        scene.source
+                        sourceAttribution,
+                        latestSyncHolder[0],
+                        latestPaletteHolder[0]
                 );
             });
         }
 
-        if (btnGhostCamera != null) {
+        if (btnGhostCamera != null && enableGhostCameraAndReloader && boundScene != null) {
             btnGhostCamera.setOnClickListener(v -> {
                 if (frames[0] == null) {
                     host.showToast("参考分镜尚未加载完成");
                     return;
                 }
                 UiMotionHelper.tick(v);
-                launchGhostOverlayCamera(frames[0], scene.imageUrl, titleText, subtitleText);
+                launchGhostOverlayCamera(frames[0], boundScene.imageUrl, titleText, subtitleText);
             });
         }
 
         refreshFrames.run();
-        CustomTarget<Bitmap> sceneTarget = loadCompareImage(activity, scene.imageUrl, bitmap -> {
+        CustomTarget<Bitmap> sceneTarget = loadCompareImage(activity, referenceSource, bitmap -> {
             frames[0] = bitmap;
             finished[0] = true;
             refreshFrames.run();
         });
-        if (photo != null) {
-            photoTargetHolder[0] = loadCompareImage(activity, photo, bitmap -> {
+        if (realPhotoSource != null) {
+            photoTargetHolder[0] = loadCompareImage(activity, realPhotoSource, bitmap -> {
                 frames[1] = bitmap;
                 finished[1] = true;
                 refreshFrames.run();
             });
         }
 
-        host.setActiveComparePhotoReloader(newPhotoUri -> {
-            if (!dialog.isShowing() || newPhotoUri == null) {
-                return;
-            }
-            if (photoTargetHolder[0] != null) {
-                Glide.with(activity.getApplicationContext()).clear(photoTargetHolder[0]);
-                photoTargetHolder[0] = null;
-            }
-            activePhotoHolder[0] = newPhotoUri;
-            frames[1] = null;
-            finished[1] = false;
-            compareView.resetAlignment();
-            refreshFrames.run();
-            photoTargetHolder[0] = loadCompareImage(activity, newPhotoUri, bitmap -> {
-                frames[1] = bitmap;
-                finished[1] = true;
+        if (enableGhostCameraAndReloader) {
+            host.setActiveComparePhotoReloader(newPhotoUri -> {
+                if (!dialog.isShowing() || newPhotoUri == null) {
+                    return;
+                }
+                if (photoTargetHolder[0] != null) {
+                    Glide.with(activity.getApplicationContext()).clear(photoTargetHolder[0]);
+                    photoTargetHolder[0] = null;
+                }
+                activePhotoHolder[0] = newPhotoUri;
+                frames[1] = null;
+                finished[1] = false;
+                latestSyncHolder[0] = null;
+                latestPaletteHolder[0] = null;
+                compareView.resetAlignment();
                 refreshFrames.run();
+                photoTargetHolder[0] = loadCompareImage(activity, newPhotoUri, bitmap -> {
+                    frames[1] = bitmap;
+                    finished[1] = true;
+                    refreshFrames.run();
+                });
             });
-        });
+        }
 
         dialog.setOnDismissListener(closed -> {
-            host.setActiveComparePhotoReloader(null);
+            analysisGeneration.incrementAndGet();
+            if (pendingReanalyzeHolder[0] != null) {
+                compareView.removeCallbacks(pendingReanalyzeHolder[0]);
+                pendingReanalyzeHolder[0] = null;
+            }
+            if (enableGhostCameraAndReloader) {
+                host.setActiveComparePhotoReloader(null);
+            }
             Glide.with(activity.getApplicationContext()).clear(sceneTarget);
             if (photoTargetHolder[0] != null) {
                 Glide.with(activity.getApplicationContext()).clear(photoTargetHolder[0]);
@@ -366,6 +602,28 @@ final class MainCompareDialogController {
             @NonNull String spotSubtitle,
             @Nullable String sourceAttribution
     ) {
+        showSceneCompareExportSheet(
+                animeBitmap,
+                realBitmap,
+                compareView,
+                animeTitle,
+                spotSubtitle,
+                sourceAttribution,
+                null,
+                null
+        );
+    }
+
+    void showSceneCompareExportSheet(
+            @NonNull Bitmap animeBitmap,
+            @NonNull Bitmap realBitmap,
+            @NonNull SceneCompareView compareView,
+            @NonNull String animeTitle,
+            @NonNull String spotSubtitle,
+            @Nullable String sourceAttribution,
+            @Nullable SceneCompositionAnalyzer.SyncAnalysis syncAnalysis,
+            @Nullable int[] paletteColors
+    ) {
         AppCompatActivity activity = host.getActivity();
         if (activity.isFinishing() || activity.isDestroyed()) {
             return;
@@ -389,21 +647,58 @@ final class MainCompareDialogController {
         root.addView(handle, handleLp);
 
         TextView tvSheetTitle = new TextView(activity);
-        tvSheetTitle.setText("导出高清巡礼对照图");
+        tvSheetTitle.setText("导出巡礼对照成片");
         tvSheetTitle.setTextColor(palette.textPrimary);
         tvSheetTitle.setTextSize(18f);
         tvSheetTitle.setTypeface(tvSheetTitle.getTypeface(), Typeface.BOLD);
         root.addView(tvSheetTitle);
 
         TextView tvSheetSub = new TextView(activity);
-        tvSheetSub.setText("生成 1440px 高清纪念图，保留你微调后的机位对齐比例");
+        tvSheetSub.setText("支持 1440px 高清对照图与 4 秒拉帘穿梭短视频，保留你的对齐比例");
         tvSheetSub.setTextColor(palette.textSecondary);
         tvSheetSub.setTextSize(12.5f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(activity, 4);
-        subLp.bottomMargin = dp(activity, 16);
+        subLp.bottomMargin = dp(activity, 12);
         root.addView(tvSheetSub, subLp);
+
+        if (syncAnalysis != null || (paletteColors != null && paletteColors.length > 0)) {
+            LinearLayout insightCard = new LinearLayout(activity);
+            insightCard.setOrientation(LinearLayout.HORIZONTAL);
+            insightCard.setGravity(Gravity.CENTER_VERTICAL);
+            insightCard.setPadding(dp(activity, 12), dp(activity, 9), dp(activity, 12), dp(activity, 9));
+            GradientDrawable insightBg = new GradientDrawable();
+            insightBg.setCornerRadius(dp(activity, 14));
+            insightBg.setColor(palette.surfaceElevated);
+            insightBg.setStroke(dp(activity, 1), palette.stroke);
+            insightCard.setBackground(insightBg);
+            LinearLayout.LayoutParams insightLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            insightLp.bottomMargin = dp(activity, 14);
+
+            if (syncAnalysis != null) {
+                TextView tvSync = new TextView(activity);
+                tvSync.setText(syncAnalysis.formatBadgeText());
+                tvSync.setTextSize(12f);
+                tvSync.setTypeface(tvSync.getTypeface(), Typeface.BOLD);
+                boolean highMatch = syncAnalysis.scorePercent >= 72;
+                tvSync.setTextColor(highMatch
+                        ? (palette.isDark ? Color.parseColor("#6EE7B7") : Color.parseColor("#0F7B58"))
+                        : palette.primary);
+                LinearLayout.LayoutParams syncLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                insightCard.addView(tvSync, syncLp);
+            }
+            if (paletteColors != null && paletteColors.length > 0) {
+                LinearLayout swatchRow = new LinearLayout(activity);
+                swatchRow.setOrientation(LinearLayout.HORIZONTAL);
+                swatchRow.setGravity(Gravity.CENTER_VERTICAL);
+                populatePaletteSwatches(activity, swatchRow, paletteColors, palette.stroke, 18, 14);
+                insightCard.addView(swatchRow);
+            }
+            root.addView(insightCard, insightLp);
+        }
 
         final int[] selectedLayout = {SceneCompareExportHelper.LAYOUT_CURTAIN};
         String[] layoutNames = {"拉帘同框", "上下双联", "左右双联"};
@@ -461,10 +756,10 @@ final class MainCompareDialogController {
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams actionRowLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        actionRowLp.topMargin = dp(activity, 18);
+        actionRowLp.topMargin = dp(activity, 14);
 
         MaterialButton btnSaveGallery = new MaterialButton(activity);
-        btnSaveGallery.setText("保存到相册");
+        btnSaveGallery.setText("保存图片");
         btnSaveGallery.setAllCaps(false);
         btnSaveGallery.setTextSize(13.5f);
         btnSaveGallery.setTypeface(btnSaveGallery.getTypeface(), Typeface.BOLD);
@@ -475,7 +770,7 @@ final class MainCompareDialogController {
         btnSaveGallery.setTextColor(palette.primary);
         btnSaveGallery.setStrokeColor(ColorStateList.valueOf(palette.stroke));
         btnSaveGallery.setStrokeWidth(dp(activity, 1));
-        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(activity, 44), 1f);
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(activity, 42), 1f);
         saveLp.setMarginEnd(dp(activity, 8));
         btnSaveGallery.setLayoutParams(saveLp);
 
@@ -487,8 +782,11 @@ final class MainCompareDialogController {
         btnShareImage.setCornerRadius(dp(activity, 16));
         btnShareImage.setInsetTop(0);
         btnShareImage.setInsetBottom(0);
-        AppThemeStyler.stylePrimaryFilledButton(btnShareImage, palette);
-        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(0, dp(activity, 44), 1f);
+        btnShareImage.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+        btnShareImage.setTextColor(palette.textPrimary);
+        btnShareImage.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnShareImage.setStrokeWidth(dp(activity, 1));
+        LinearLayout.LayoutParams shareLp = new LinearLayout.LayoutParams(0, dp(activity, 42), 1f);
         shareLp.setMarginStart(dp(activity, 8));
         btnShareImage.setLayoutParams(shareLp);
 
@@ -498,7 +796,103 @@ final class MainCompareDialogController {
         actionRow.addView(btnShareImage);
         root.addView(actionRow, actionRowLp);
 
+        // Stage 5A: Animated Curtain Reveal MP4 Card
+        LinearLayout videoCard = new LinearLayout(activity);
+        videoCard.setOrientation(LinearLayout.VERTICAL);
+        videoCard.setPadding(dp(activity, 14), dp(activity, 13), dp(activity, 14), dp(activity, 14));
+        GradientDrawable videoCardBg = new GradientDrawable();
+        videoCardBg.setCornerRadius(dp(activity, 18));
+        videoCardBg.setColor(palette.surfaceElevated);
+        videoCardBg.setStroke(dp(activity, 1), ColorUtils.setAlphaComponent(palette.primary, 100));
+        videoCard.setBackground(videoCardBg);
+        LinearLayout.LayoutParams videoCardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        videoCardLp.topMargin = dp(activity, 16);
+
+        TextView tvVideoTitle = new TextView(activity);
+        tvVideoTitle.setText("✦ 拉帘穿梭短视频（MP4 · 1080p）");
+        tvVideoTitle.setTextColor(palette.textPrimary);
+        tvVideoTitle.setTextSize(14f);
+        tvVideoTitle.setTypeface(tvVideoTitle.getTypeface(), Typeface.BOLD);
+        videoCard.addView(tvVideoTitle);
+
+        TextView tvVideoSub = new TextView(activity);
+        tvVideoSub.setText("4 秒丝滑拉帘动画 + 电影帧色卡 + 「巡礼済」朱印，直存相册 Movies/巡礼相机");
+        tvVideoSub.setTextColor(palette.textSecondary);
+        tvVideoSub.setTextSize(11.5f);
+        LinearLayout.LayoutParams vSubLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vSubLp.topMargin = dp(activity, 3);
+        vSubLp.bottomMargin = dp(activity, 10);
+        videoCard.addView(tvVideoSub, vSubLp);
+
+        ProgressBar pbVideoExport = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        pbVideoExport.setMax(100);
+        pbVideoExport.setProgress(0);
+        pbVideoExport.setProgressTintList(ColorStateList.valueOf(palette.primary));
+        pbVideoExport.setVisibility(View.GONE);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 6));
+        pbLp.bottomMargin = dp(activity, 6);
+        videoCard.addView(pbVideoExport, pbLp);
+
+        TextView tvVideoProgress = new TextView(activity);
+        tvVideoProgress.setTextColor(palette.primary);
+        tvVideoProgress.setTextSize(11.5f);
+        tvVideoProgress.setTypeface(tvVideoProgress.getTypeface(), Typeface.BOLD);
+        tvVideoProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams vpLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vpLp.bottomMargin = dp(activity, 8);
+        videoCard.addView(tvVideoProgress, vpLp);
+
+        LinearLayout videoBtnRow = new LinearLayout(activity);
+        videoBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        MaterialButton btnSaveVideo = new MaterialButton(activity);
+        btnSaveVideo.setText("保存拉帘视频");
+        btnSaveVideo.setAllCaps(false);
+        btnSaveVideo.setTextSize(13f);
+        btnSaveVideo.setTypeface(btnSaveVideo.getTypeface(), Typeface.BOLD);
+        btnSaveVideo.setCornerRadius(dp(activity, 16));
+        btnSaveVideo.setInsetTop(0);
+        btnSaveVideo.setInsetBottom(0);
+        btnSaveVideo.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+        btnSaveVideo.setTextColor(palette.primary);
+        btnSaveVideo.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+        btnSaveVideo.setStrokeWidth(dp(activity, 1));
+        LinearLayout.LayoutParams saveVidLp = new LinearLayout.LayoutParams(0, dp(activity, 44), 1f);
+        saveVidLp.setMarginEnd(dp(activity, 8));
+        btnSaveVideo.setLayoutParams(saveVidLp);
+
+        MaterialButton btnShareVideo = new MaterialButton(activity);
+        btnShareVideo.setText("导出并分享 MP4");
+        btnShareVideo.setAllCaps(false);
+        btnShareVideo.setTextSize(13f);
+        btnShareVideo.setTypeface(btnShareVideo.getTypeface(), Typeface.BOLD);
+        btnShareVideo.setCornerRadius(dp(activity, 16));
+        btnShareVideo.setInsetTop(0);
+        btnShareVideo.setInsetBottom(0);
+        AppThemeStyler.stylePrimaryFilledButton(btnShareVideo, palette);
+        LinearLayout.LayoutParams shareVidLp = new LinearLayout.LayoutParams(0, dp(activity, 44), 1f);
+        shareVidLp.setMarginStart(dp(activity, 8));
+        btnShareVideo.setLayoutParams(shareVidLp);
+
+        UiMotionHelper.attachSpringPress(btnSaveVideo);
+        UiMotionHelper.attachSpringPress(btnShareVideo);
+        videoBtnRow.addView(btnSaveVideo);
+        videoBtnRow.addView(btnShareVideo);
+        videoCard.addView(videoBtnRow);
+        root.addView(videoCard, videoCardLp);
+
+        final int syncScoreVal = syncAnalysis != null ? syncAnalysis.scorePercent : 0;
+        final String syncGradeVal = syncAnalysis != null ? syncAnalysis.gradeLabel : null;
+        final boolean[] videoBusy = {false};
+
         Consumer<Boolean> runExport = saveToGalleryOnly -> {
+            if (videoBusy[0]) {
+                return;
+            }
             if (animeBitmap.isRecycled() || realBitmap.isRecycled()) {
                 host.showToast("对照图片正在刷新，请稍后重试");
                 return;
@@ -524,7 +918,10 @@ final class MainCompareDialogController {
                     animeTitle,
                     spotSubtitle,
                     sourceAttribution,
-                    System.currentTimeMillis()
+                    System.currentTimeMillis(),
+                    syncScoreVal,
+                    syncGradeVal,
+                    paletteColors
             );
             sheet.dismiss();
             host.showToast(saveToGalleryOnly ? "正在保存高清对照图到相册…" : "正在绘制 1440px 高清对照图…");
@@ -556,6 +953,102 @@ final class MainCompareDialogController {
             });
         };
 
+        Consumer<Boolean> runVideoExport = saveOnly -> {
+            if (videoBusy[0]) {
+                return;
+            }
+            if (animeBitmap.isRecycled() || realBitmap.isRecycled()) {
+                host.showToast("对照图片正在刷新，请稍后重试");
+                return;
+            }
+            Bitmap animeCopy = animeBitmap.copy(Bitmap.Config.ARGB_8888, false);
+            Bitmap realCopy = realBitmap.copy(Bitmap.Config.ARGB_8888, false);
+            if (animeCopy == null || realCopy == null) {
+                if (animeCopy != null) animeCopy.recycle();
+                if (realCopy != null) realCopy.recycle();
+                host.showToast("视频渲染初始化失败，请稍后重试");
+                return;
+            }
+            videoBusy[0] = true;
+            btnSaveGallery.setEnabled(false);
+            btnShareImage.setEnabled(false);
+            btnSaveVideo.setEnabled(false);
+            btnShareVideo.setEnabled(false);
+            pbVideoExport.setVisibility(View.VISIBLE);
+            pbVideoExport.setProgress(4);
+            tvVideoProgress.setVisibility(View.VISIBLE);
+            tvVideoProgress.setText("正在渲染拉帘穿梭视频 0%…");
+
+            SceneCurtainVideoExporter.VideoExportRequest videoRequest =
+                    new SceneCurtainVideoExporter.VideoExportRequest(
+                            animeCopy,
+                            realCopy,
+                            compareView.getRealScale(),
+                            compareView.getRealOffsetXFraction(),
+                            compareView.getRealOffsetYFraction(),
+                            animeTitle,
+                            spotSubtitle,
+                            sourceAttribution,
+                            syncScoreVal,
+                            syncGradeVal,
+                            paletteColors,
+                            System.currentTimeMillis()
+                    );
+
+            host.getBackgroundExecutor().execute(() -> {
+                try {
+                    File mp4File = SceneCurtainVideoExporter.exportCurtainMp4(
+                            activity,
+                            videoRequest,
+                            (percent, stageLabel) -> host.runSafelyOnUiThread(() -> {
+                                if (!sheet.isShowing()) return;
+                                pbVideoExport.setProgress(percent);
+                                tvVideoProgress.setText("正在渲染「" + stageLabel + "」" + percent + "%…");
+                            })
+                    );
+                    if (saveOnly) {
+                        SceneCurtainVideoExporter.saveVideoToGallery(activity, mp4File, animeTitle);
+                        host.runSafelyOnUiThread(() -> {
+                            videoBusy[0] = false;
+                            if (sheet.isShowing()) {
+                                sheet.dismiss();
+                            }
+                            UiMotionHelper.confirm(compareView);
+                            host.showToast("拉帘视频已保存到系统相册「Movies/巡礼相机」");
+                        });
+                    } else {
+                        Intent shareIntent = SceneCurtainVideoExporter.createShareVideoIntent(
+                                activity, mp4File, animeTitle);
+                        host.runSafelyOnUiThread(() -> {
+                            videoBusy[0] = false;
+                            if (sheet.isShowing()) {
+                                sheet.dismiss();
+                            }
+                            UiMotionHelper.confirm(compareView);
+                            activity.startActivity(shareIntent);
+                        });
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "Curtain reveal MP4 export failed", e);
+                    host.runSafelyOnUiThread(() -> {
+                        videoBusy[0] = false;
+                        if (sheet.isShowing()) {
+                            btnSaveGallery.setEnabled(true);
+                            btnShareImage.setEnabled(true);
+                            btnSaveVideo.setEnabled(true);
+                            btnShareVideo.setEnabled(true);
+                            pbVideoExport.setVisibility(View.GONE);
+                            tvVideoProgress.setVisibility(View.GONE);
+                        }
+                        host.showToast("拉帘视频导出失败，请稍后重试");
+                    });
+                } finally {
+                    animeCopy.recycle();
+                    realCopy.recycle();
+                }
+            });
+        };
+
         btnSaveGallery.setOnClickListener(v -> {
             UiMotionHelper.confirm(v);
             runExport.accept(true);
@@ -564,8 +1057,329 @@ final class MainCompareDialogController {
             UiMotionHelper.confirm(v);
             runExport.accept(false);
         });
+        btnSaveVideo.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            runVideoExport.accept(true);
+        });
+        btnShareVideo.setOnClickListener(v -> {
+            UiMotionHelper.confirm(v);
+            runVideoExport.accept(false);
+        });
 
         AppThemeStyler.presentBottomSheet(sheet, root);
+    }
+
+    private static void bindCompareInsightStrip(
+            @NonNull Context context,
+            @Nullable View container,
+            @Nullable TextView tvSyncBadge,
+            @Nullable TextView tvSyncTip,
+            @Nullable LinearLayout layoutPaletteSwatches,
+            @NonNull SceneCompositionAnalyzer.SyncAnalysis analysis,
+            @Nullable int[] paletteColors,
+            @NonNull AppThemeStyler.Palette themePalette
+    ) {
+        if (container == null) {
+            return;
+        }
+        if (tvSyncBadge != null) {
+            tvSyncBadge.setText(analysis.formatBadgeText());
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setCornerRadius(dp(context, 999));
+            int bgColor;
+            int fgColor;
+            int strokeColor;
+            if (analysis.tier == SceneCompositionAnalyzer.SyncTier.S) {
+                bgColor = Color.parseColor("#3310B981");
+                fgColor = Color.parseColor("#6EE7B7");
+                strokeColor = Color.parseColor("#6634D399");
+            } else if (analysis.tier == SceneCompositionAnalyzer.SyncTier.A) {
+                bgColor = ColorUtils.setAlphaComponent(themePalette.primary, 52);
+                fgColor = Color.parseColor("#C7D2FE");
+                strokeColor = ColorUtils.setAlphaComponent(themePalette.primary, 130);
+            } else if (analysis.tier == SceneCompositionAnalyzer.SyncTier.B) {
+                bgColor = Color.parseColor("#33F59E0B");
+                fgColor = Color.parseColor("#FDE68A");
+                strokeColor = Color.parseColor("#66F59E0B");
+            } else {
+                bgColor = Color.parseColor("#26FFFFFF");
+                fgColor = Color.parseColor("#CBD5E1");
+                strokeColor = Color.parseColor("#4D94A3B8");
+            }
+            badgeBg.setColor(bgColor);
+            badgeBg.setStroke(dp(context, 1), strokeColor);
+            tvSyncBadge.setBackground(badgeBg);
+            tvSyncBadge.setTextColor(fgColor);
+        }
+        if (tvSyncTip != null) {
+            tvSyncTip.setText(analysis.alignmentTip);
+            tvSyncTip.setVisibility(analysis.alignmentTip.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (layoutPaletteSwatches != null && paletteColors != null && paletteColors.length > 0) {
+            populatePaletteSwatches(
+                    context,
+                    layoutPaletteSwatches,
+                    paletteColors,
+                    Color.parseColor("#55FFFFFF"),
+                    18,
+                    14
+            );
+        }
+        if (container.getVisibility() != View.VISIBLE) {
+            container.setAlpha(0f);
+            container.setVisibility(View.VISIBLE);
+            container.animate().alpha(1f).setDuration(200L).start();
+        }
+    }
+
+    private static void populatePaletteSwatches(
+            @NonNull Context context,
+            @NonNull LinearLayout container,
+            @NonNull int[] colors,
+            int strokeColor,
+            int widthDp,
+            int heightDp
+    ) {
+        container.removeAllViews();
+        int count = Math.min(5, colors.length);
+        for (int i = 0; i < count; i++) {
+            View chip = new View(context);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(context, 5));
+            bg.setColor(colors[i] | 0xFF000000);
+            bg.setStroke(Math.max(1, dp(context, 1)), strokeColor);
+            chip.setBackground(bg);
+            chip.setContentDescription(SceneCompositionAnalyzer.toHexColor(colors[i]));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    dp(context, widthDp), dp(context, heightDp));
+            if (i > 0) {
+                lp.setMarginStart(dp(context, 5));
+            }
+            container.addView(chip, lp);
+        }
+    }
+
+    /**
+     * Interactive two-photo picker sheet so users can launch the fullscreen comparison studio
+     * and 4-second curtain MP4 exporter at any time, even without an online Anitabi match.
+     */
+    static final class CustomComparePickerSession {
+        @Nullable Uri refUri;
+        @Nullable Uri realUri;
+        @Nullable ImageView ivRefPreview;
+        @Nullable ImageView ivRealPreview;
+        @Nullable TextView tvRefHint;
+        @Nullable TextView tvRealHint;
+        @Nullable MaterialButton btnLaunch;
+        boolean pickingRef;
+
+        void syncUi(@NonNull AppCompatActivity activity) {
+            if (ivRefPreview != null && refUri != null) {
+                Glide.with(activity).load(refUri).centerCrop().into(ivRefPreview);
+                if (tvRefHint != null) {
+                    tvRefHint.setText("✓ 已选参考原片（点击更换）");
+                }
+            }
+            if (ivRealPreview != null && realUri != null) {
+                Glide.with(activity).load(realUri).centerCrop().into(ivRealPreview);
+                if (tvRealHint != null) {
+                    tvRealHint.setText("✓ 已选实拍照片（点击更换）");
+                }
+            }
+            if (btnLaunch != null) {
+                boolean ready = refUri != null && realUri != null;
+                btnLaunch.setEnabled(ready);
+                btnLaunch.setAlpha(ready ? 1f : 0.5f);
+            }
+        }
+    }
+
+    @NonNull
+    static CustomComparePickerSession showCustomComparePickerSheet(
+            @NonNull AppCompatActivity activity,
+            @NonNull String colorTheme,
+            @NonNull ExecutorService backgroundExecutor,
+            @Nullable Uri prefilledRealUri,
+            @NonNull String defaultTitle,
+            @NonNull String defaultSubtitle,
+            @NonNull Runnable pickImageAction,
+            @NonNull Consumer<String> toastCallback
+    ) {
+        CustomComparePickerSession session = new CustomComparePickerSession();
+        session.realUri = prefilledRealUri;
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            return session;
+        }
+
+        AppThemeStyler.Palette palette = AppThemeStyler.paletteForKey(activity, colorTheme);
+        BottomSheetDialog sheet = new BottomSheetDialog(activity);
+
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(activity, 20), dp(activity, 14), dp(activity, 20), dp(activity, 26));
+        AppThemeStyler.applyToBottomSheet(activity, root);
+
+        View handle = new View(activity);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setCornerRadius(dp(activity, 99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(activity, 42), dp(activity, 4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(activity, 14);
+        root.addView(handle, handleLp);
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText("✦ 同框对照台 · 拉帘成片工坊");
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(18f);
+        tvTitle.setTypeface(tvTitle.getTypeface(), Typeface.BOLD);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(activity);
+        tvSub.setText("任选「参考原片」与「实拍照片」，即可实时查看机位同步率、提取 5 色电影色卡并导出拉帘短视频");
+        tvSub.setTextColor(palette.textSecondary);
+        tvSub.setTextSize(12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(activity, 4);
+        subLp.bottomMargin = dp(activity, 16);
+        root.addView(tvSub, subLp);
+
+        LinearLayout slotsRow = new LinearLayout(activity);
+        slotsRow.setOrientation(LinearLayout.HORIZONTAL);
+        slotsRow.setBaselineAligned(false);
+
+        // Slot 1: Reference Frame
+        LinearLayout refSlot = buildPickerSlot(
+                activity,
+                palette,
+                "1. 动画原片 / 参考图",
+                "点击从相册选择参考图",
+                img -> session.ivRefPreview = img,
+                hint -> session.tvRefHint = hint
+        );
+        LinearLayout.LayoutParams refSlotLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        refSlotLp.setMarginEnd(dp(activity, 8));
+        refSlot.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            session.pickingRef = true;
+            pickImageAction.run();
+        });
+        UiMotionHelper.attachSpringPress(refSlot);
+        slotsRow.addView(refSlot, refSlotLp);
+
+        // Slot 2: Real Shot
+        LinearLayout realSlot = buildPickerSlot(
+                activity,
+                palette,
+                "2. 实拍巡礼照片",
+                prefilledRealUri != null ? "✓ 已载入当前照片（点击更换）" : "点击从相册选择实拍图",
+                img -> session.ivRealPreview = img,
+                hint -> session.tvRealHint = hint
+        );
+        LinearLayout.LayoutParams realSlotLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        realSlotLp.setMarginStart(dp(activity, 8));
+        realSlot.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            session.pickingRef = false;
+            pickImageAction.run();
+        });
+        UiMotionHelper.attachSpringPress(realSlot);
+        slotsRow.addView(realSlot, realSlotLp);
+        root.addView(slotsRow);
+
+        MaterialButton btnLaunch = new MaterialButton(activity);
+        btnLaunch.setText("✦ 进入同框对照台 / 导出拉帘视频");
+        btnLaunch.setAllCaps(false);
+        btnLaunch.setTextSize(14f);
+        btnLaunch.setTypeface(btnLaunch.getTypeface(), Typeface.BOLD);
+        btnLaunch.setCornerRadius(dp(activity, 16));
+        btnLaunch.setInsetTop(0);
+        btnLaunch.setInsetBottom(0);
+        AppThemeStyler.stylePrimaryFilledButton(btnLaunch, palette);
+        LinearLayout.LayoutParams launchLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 46));
+        launchLp.topMargin = dp(activity, 18);
+        btnLaunch.setLayoutParams(launchLp);
+        UiMotionHelper.attachSpringPress(btnLaunch);
+        btnLaunch.setOnClickListener(v -> {
+            if (session.refUri == null || session.realUri == null) {
+                toastCallback.accept("请先选择「参考原片」和「实拍照片」");
+                return;
+            }
+            UiMotionHelper.confirm(v);
+            sheet.dismiss();
+            openStandaloneSceneCompare(
+                    activity,
+                    colorTheme,
+                    backgroundExecutor,
+                    session.refUri,
+                    session.realUri,
+                    defaultTitle,
+                    defaultSubtitle,
+                    null,
+                    toastCallback
+            );
+        });
+        session.btnLaunch = btnLaunch;
+        root.addView(btnLaunch);
+
+        session.syncUi(activity);
+        AppThemeStyler.presentBottomSheet(sheet, root);
+        return session;
+    }
+
+    @NonNull
+    private static LinearLayout buildPickerSlot(
+            @NonNull AppCompatActivity activity,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull String title,
+            @NonNull String hint,
+            @NonNull Consumer<ImageView> imageHolder,
+            @NonNull Consumer<TextView> hintHolder
+    ) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(activity, 10), dp(activity, 10), dp(activity, 10), dp(activity, 10));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setCornerRadius(dp(activity, 16));
+        cardBg.setColor(palette.surfaceElevated);
+        cardBg.setStroke(dp(activity, 1), palette.stroke);
+        card.setBackground(cardBg);
+
+        TextView tvLabel = new TextView(activity);
+        tvLabel.setText(title);
+        tvLabel.setTextColor(palette.textPrimary);
+        tvLabel.setTextSize(12.5f);
+        tvLabel.setTypeface(tvLabel.getTypeface(), Typeface.BOLD);
+        card.addView(tvLabel);
+
+        ImageView preview = new ImageView(activity);
+        preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable imgPlaceholder = new GradientDrawable();
+        imgPlaceholder.setCornerRadius(dp(activity, 12));
+        imgPlaceholder.setColor(palette.softPrimaryBg);
+        preview.setBackground(imgPlaceholder);
+        preview.setClipToOutline(true);
+        LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 112));
+        imgLp.topMargin = dp(activity, 8);
+        card.addView(preview, imgLp);
+        imageHolder.accept(preview);
+
+        TextView tvHint = new TextView(activity);
+        tvHint.setText(hint);
+        tvHint.setTextColor(palette.textSecondary);
+        tvHint.setTextSize(11f);
+        tvHint.setMaxLines(2);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = dp(activity, 6);
+        card.addView(tvHint, hintLp);
+        hintHolder.accept(tvHint);
+
+        return card;
     }
 
     @NonNull

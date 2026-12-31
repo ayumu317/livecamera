@@ -58,6 +58,7 @@ public final class PilgrimPostcardSheet {
     private TextView chipShowLocation;
     private TextView chipShowCommentary;
     private TextView chipShowDate;
+    private TextView chipShowPalette;
     private MaterialButton btnSaveGallery;
     private MaterialButton btnShare;
 
@@ -99,6 +100,7 @@ public final class PilgrimPostcardSheet {
         chipShowLocation = root.findViewById(R.id.chipPostcardShowLocation);
         chipShowCommentary = root.findViewById(R.id.chipPostcardShowCommentary);
         chipShowDate = root.findViewById(R.id.chipPostcardShowDate);
+        chipShowPalette = root.findViewById(R.id.chipPostcardShowPalette);
         btnSaveGallery = root.findViewById(R.id.btnPostcardSaveGallery);
         btnShare = root.findViewById(R.id.btnPostcardShare);
     }
@@ -158,6 +160,16 @@ public final class PilgrimPostcardSheet {
             updateToggleChipStyles();
             schedulePreviewRender(true);
         });
+
+        if (chipShowPalette != null) {
+            UiMotionHelper.attachSpringPress(chipShowPalette);
+            chipShowPalette.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                options = options.withShowColorPalette(!options.showColorPalette);
+                updateToggleChipStyles();
+                schedulePreviewRender(true);
+            });
+        }
 
         UiMotionHelper.attachSpringPress(btnSaveGallery);
         btnSaveGallery.setOnClickListener(v -> {
@@ -250,6 +262,9 @@ public final class PilgrimPostcardSheet {
         applyToggleChipStyle(chipShowLocation, "显示地点", options.showLocation);
         applyToggleChipStyle(chipShowCommentary, "显示解说", options.showCommentary);
         applyToggleChipStyle(chipShowDate, "显示日期", options.showDate);
+        if (chipShowPalette != null) {
+            applyToggleChipStyle(chipShowPalette, "叠加 5 色电影帧色卡", options.showColorPalette);
+        }
     }
 
     private void applyToggleChipStyle(@NonNull TextView chip, @NonNull String label, boolean enabled) {

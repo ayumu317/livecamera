@@ -322,6 +322,20 @@
                         android:tag="divider_hairline" />
 
                     <include
+                        android:id="@+id/rowSystemTtsSettings"
+                        layout="@layout/item_settings_row"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="68dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/card_stroke"
+                        android:tag="divider_hairline" />
+
+                    <include
                         android:id="@+id/rowFeatureGuide"
                         layout="@layout/item_settings_row"
                         android:layout_width="match_parent"

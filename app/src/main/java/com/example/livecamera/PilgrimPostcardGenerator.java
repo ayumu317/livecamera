@@ -166,6 +166,7 @@ public final class PilgrimPostcardGenerator {
         public final boolean showLocation;
         public final boolean showCommentary;
         public final boolean showDate;
+        public final boolean showColorPalette;
 
         public PostcardOptions(
                 @Nullable PostcardTemplate template,
@@ -174,6 +175,18 @@ public final class PilgrimPostcardGenerator {
                 boolean showLocation,
                 boolean showCommentary,
                 boolean showDate
+        ) {
+            this(template, themeKey, palette, showLocation, showCommentary, showDate, true);
+        }
+
+        public PostcardOptions(
+                @Nullable PostcardTemplate template,
+                @Nullable String themeKey,
+                @Nullable AppThemeStyler.Palette palette,
+                boolean showLocation,
+                boolean showCommentary,
+                boolean showDate,
+                boolean showColorPalette
         ) {
             this.template = template == null ? PostcardTemplate.SKY_POLAROID : template;
             this.palette = palette;
@@ -185,6 +198,7 @@ public final class PilgrimPostcardGenerator {
             this.showLocation = showLocation;
             this.showCommentary = showCommentary;
             this.showDate = showDate;
+            this.showColorPalette = showColorPalette;
         }
 
         @NonNull
@@ -193,6 +207,7 @@ public final class PilgrimPostcardGenerator {
                     PostcardTemplate.SKY_POLAROID,
                     AppThemeStyler.THEME_DEFAULT,
                     null,
+                    true,
                     true,
                     true,
                     true
@@ -208,18 +223,19 @@ public final class PilgrimPostcardGenerator {
                     activePalette,
                     true,
                     true,
+                    true,
                     true
             );
         }
 
         @NonNull
         public PostcardOptions withTemplate(@NonNull PostcardTemplate newTemplate) {
-            return new PostcardOptions(newTemplate, themeKey, palette, showLocation, showCommentary, showDate);
+            return new PostcardOptions(newTemplate, themeKey, palette, showLocation, showCommentary, showDate, showColorPalette);
         }
 
         @NonNull
         public PostcardOptions withThemeKey(@Nullable String newThemeKey) {
-            return new PostcardOptions(template, newThemeKey, null, showLocation, showCommentary, showDate);
+            return new PostcardOptions(template, newThemeKey, null, showLocation, showCommentary, showDate, showColorPalette);
         }
 
         @NonNull
@@ -230,23 +246,29 @@ public final class PilgrimPostcardGenerator {
                     newPalette,
                     showLocation,
                     showCommentary,
-                    showDate
+                    showDate,
+                    showColorPalette
             );
         }
 
         @NonNull
         public PostcardOptions withShowLocation(boolean value) {
-            return new PostcardOptions(template, themeKey, palette, value, showCommentary, showDate);
+            return new PostcardOptions(template, themeKey, palette, value, showCommentary, showDate, showColorPalette);
         }
 
         @NonNull
         public PostcardOptions withShowCommentary(boolean value) {
-            return new PostcardOptions(template, themeKey, palette, showLocation, value, showDate);
+            return new PostcardOptions(template, themeKey, palette, showLocation, value, showDate, showColorPalette);
         }
 
         @NonNull
         public PostcardOptions withShowDate(boolean value) {
-            return new PostcardOptions(template, themeKey, palette, showLocation, showCommentary, value);
+            return new PostcardOptions(template, themeKey, palette, showLocation, showCommentary, value, showColorPalette);
+        }
+
+        @NonNull
+        public PostcardOptions withShowColorPalette(boolean value) {
+            return new PostcardOptions(template, themeKey, palette, showLocation, showCommentary, showDate, value);
         }
     }
 
@@ -730,7 +752,7 @@ public final class PilgrimPostcardGenerator {
 
         // 4. Rounded photo window
         RectF photoRect = new RectF(108f, 196f, FULL_WIDTH - 108f, 804f);
-        drawPhotoFrame(canvas, photoRect, 34f, photo, content.photoPlaceholder, scheme.cardStroke, scheme.isDark);
+        drawPhotoFrame(canvas, photoRect, 34f, photo, content.photoPlaceholder, scheme.cardStroke, scheme.isDark, options.showColorPalette);
 
         // 5. Dashed ticket divider + punch notches
         float dividerY = 850f;
@@ -866,10 +888,13 @@ public final class PilgrimPostcardGenerator {
         canvas.drawRoundRect(gateOuter, 20f, 20f, gatePaint);
 
         RectF photoRect = new RectF(122f, 148f, FULL_WIDTH - 122f, 760f);
-        drawPhotoFrame(canvas, photoRect, 14f, photo, content.photoPlaceholder, withAlpha(scheme.filmAccent, 110), true);
+        drawPhotoFrame(canvas, photoRect, 14f, photo, content.photoPlaceholder, withAlpha(scheme.filmAccent, 110), true, options.showColorPalette);
 
         // Viewfinder corner brackets inside photo gate
-        drawCornerBrackets(canvas, new RectF(photoRect.left + 16f, photoRect.top + 16f, photoRect.right - 16f, photoRect.bottom - 16f), 26f, withAlpha(Color.WHITE, 170), 3f);
+        float gateBottom = (options.showColorPalette && photo != null && !photo.isRecycled())
+                ? (photoRect.bottom - PHOTO_PALETTE_BAR_RESERVE)
+                : photoRect.bottom;
+        drawCornerBrackets(canvas, new RectF(photoRect.left + 16f, photoRect.top + 16f, photoRect.right - 16f, gateBottom - 16f), 26f, withAlpha(Color.WHITE, 170), 3f);
 
         // 5. Lower cinema ticket stub card
         RectF stubRect = new RectF(108f, 816f, FULL_WIDTH - 108f, FULL_HEIGHT - 72f);
@@ -1026,7 +1051,7 @@ public final class PilgrimPostcardGenerator {
 
         // 4. Framed photo window
         RectF photoRect = new RectF(innerFrame.left + 28f, headerBar.bottom + 28f, innerFrame.right - 28f, headerBar.bottom + 584f);
-        drawPhotoFrame(canvas, photoRect, 14f, photo, content.photoPlaceholder, scheme.ticketRule, scheme.isDark);
+        drawPhotoFrame(canvas, photoRect, 14f, photo, content.photoPlaceholder, scheme.ticketRule, scheme.isDark, options.showColorPalette);
 
         // 5. Title row beneath photo
         float cursorY = photoRect.bottom + 30f;
@@ -1186,7 +1211,7 @@ public final class PilgrimPostcardGenerator {
 
         // 4. Photo window with gold hairline mount
         RectF photoRect = new RectF(112f, 204f, FULL_WIDTH - 112f, 804f);
-        drawPhotoFrame(canvas, photoRect, 26f, photo, content.photoPlaceholder, withAlpha(scheme.starGold, 130), true);
+        drawPhotoFrame(canvas, photoRect, 26f, photo, content.photoPlaceholder, withAlpha(scheme.starGold, 130), true, options.showColorPalette);
 
         // 5. Luminous gold/sakura diamond divider
         float divY = 848f;
@@ -1251,6 +1276,8 @@ public final class PilgrimPostcardGenerator {
     // -------------------------------------------------------------------------
     // Shared Drawing Primitives
     // -------------------------------------------------------------------------
+    private static final float PHOTO_PALETTE_BAR_RESERVE = 78f;
+
     private static void drawPhotoFrame(
             @NonNull Canvas canvas,
             @NonNull RectF photoRect,
@@ -1258,26 +1285,32 @@ public final class PilgrimPostcardGenerator {
             @Nullable Bitmap photo,
             @NonNull String placeholderText,
             int borderColor,
-            boolean darkStyle
+            boolean darkStyle,
+            boolean showColorPalette
     ) {
+        boolean renderPaletteBar = showColorPalette && photo != null && !photo.isRecycled();
+        RectF imageRect = renderPaletteBar
+                ? new RectF(photoRect.left, photoRect.top, photoRect.right, photoRect.bottom - PHOTO_PALETTE_BAR_RESERVE)
+                : photoRect;
+
         Path photoClip = new Path();
-        photoClip.addRoundRect(photoRect, radius, radius, Path.Direction.CW);
+        photoClip.addRoundRect(imageRect, radius, radius, Path.Direction.CW);
         canvas.save();
         canvas.clipPath(photoClip);
         if (photo != null && !photo.isRecycled()) {
-            drawBitmapCenterCrop(canvas, photo, photoRect);
+            drawBitmapCenterCrop(canvas, photo, imageRect);
         } else {
             Paint placeholder = new Paint(Paint.ANTI_ALIAS_FLAG);
             placeholder.setShader(new LinearGradient(
-                    photoRect.left, photoRect.top, photoRect.right, photoRect.bottom,
+                    imageRect.left, imageRect.top, imageRect.right, imageRect.bottom,
                     darkStyle ? Color.parseColor("#182140") : Color.parseColor("#212B52"),
                     darkStyle ? Color.parseColor("#2B234F") : Color.parseColor("#3B3068"),
                     Shader.TileMode.CLAMP
             ));
-            canvas.drawRect(photoRect, placeholder);
+            canvas.drawRect(imageRect, placeholder);
             Paint phText = createBoldPaint(Color.parseColor("#E2E8FF"), 32f);
             phText.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(placeholderText, photoRect.centerX(), photoRect.centerY() + 10f, phText);
+            canvas.drawText(placeholderText, imageRect.centerX(), imageRect.centerY() + 10f, phText);
         }
         canvas.restore();
 
@@ -1285,7 +1318,72 @@ public final class PilgrimPostcardGenerator {
         frameBorder.setStyle(Paint.Style.STROKE);
         frameBorder.setStrokeWidth(2.5f);
         frameBorder.setColor(borderColor);
-        canvas.drawRoundRect(photoRect, radius, radius, frameBorder);
+        canvas.drawRoundRect(imageRect, radius, radius, frameBorder);
+
+        if (renderPaletteBar) {
+            int[] filmColors = SceneCompositionAnalyzer.extractCinemaPalette(photo, null);
+            RectF barRect = new RectF(
+                    photoRect.left,
+                    imageRect.bottom + 14f,
+                    photoRect.right,
+                    photoRect.bottom
+            );
+            drawEditorialCinemaPaletteStrip(canvas, barRect, filmColors, darkStyle);
+        }
+    }
+
+    /**
+     * Draws a non-occluding, Pantone-inspired 5-swatch cinema palette strip directly beneath
+     * the photo window with crisp monospace HEX captions and subtle hairline framing.
+     */
+    private static void drawEditorialCinemaPaletteStrip(
+            @NonNull Canvas canvas,
+            @NonNull RectF barRect,
+            @NonNull int[] filmColors,
+            boolean darkStyle
+    ) {
+        if (filmColors.length == 0 || barRect.width() <= 0f || barRect.height() <= 0f) {
+            return;
+        }
+        int count = Math.min(5, filmColors.length);
+        float gap = 12f;
+        float tileW = (barRect.width() - gap * (count - 1)) / count;
+        float colorH = 38f;
+
+        Paint swatchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint swatchBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+        swatchBorder.setStyle(Paint.Style.STROKE);
+        swatchBorder.setStrokeWidth(1.6f);
+        swatchBorder.setColor(darkStyle ? Color.parseColor("#4DFFFFFF") : Color.parseColor("#2E181D31"));
+
+        Paint hexPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        hexPaint.setTypeface(Typeface.MONOSPACE);
+        hexPaint.setTextSize(15.5f);
+        hexPaint.setFakeBoldText(true);
+        hexPaint.setTextAlign(Paint.Align.CENTER);
+        hexPaint.setColor(darkStyle ? Color.parseColor("#B6C2E2") : Color.parseColor("#56627F"));
+
+        for (int i = 0; i < count; i++) {
+            float left = barRect.left + i * (tileW + gap);
+            float right = left + tileW;
+            RectF colorRect = new RectF(left, barRect.top, right, barRect.top + colorH);
+            int swatchColor = filmColors[i] | 0xFF000000;
+
+            swatchPaint.setColor(swatchColor);
+            canvas.drawRoundRect(colorRect, 11f, 11f, swatchPaint);
+            canvas.drawRoundRect(colorRect, 11f, 11f, swatchBorder);
+
+            // Delicate top specular sheen inside each swatch for crisp film-chip finish
+            Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            sheenPaint.setShader(new LinearGradient(
+                    colorRect.left, colorRect.top, colorRect.left, colorRect.top + 14f,
+                    Color.parseColor("#2EFFFFFF"), Color.TRANSPARENT, Shader.TileMode.CLAMP
+            ));
+            canvas.drawRoundRect(colorRect, 11f, 11f, sheenPaint);
+
+            String hex = SceneCompositionAnalyzer.toHexColor(swatchColor);
+            canvas.drawText(hex, colorRect.centerX(), colorRect.bottom + 20f, hexPaint);
+        }
     }
 
     private static void drawCircularStationStamp(
