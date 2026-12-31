@@ -1,8 +1,8 @@
 # Project Agent Notes
 
-## Shared Android baseline (2026-12-31, Stage 5)
+## Android coordination P0 (2026-12-31)
 
-The integrated baseline includes both 04ec0d1 (assistant, Maps and model routing) and 6b2b0e1 (Stage 5A-D). Keep both histories. Before editing or installing the daily app, check git status and compare ui/anime-visual-redesign and codex/maps-stage1 with the latest LiveCamera handoff in D:/codex/pa/chat. Fast-forward a clean lagging checkout or integrate divergent changes and test them before installing. Never overwrite another session's work. Record the tested commit and installed APK hash in the handoff. Use D:/codex/livecamera-lbs for the shared daily build.
+Read [the shared protocol](docs/android-coordination.md) and current PA chat status/logs before work. Run git fetch origin, python scripts/coord.py check and start with task owner and repository-relative scopes before editing. Extend before expanding scope. Finish after tested local commits. Do not bypass conflicts or take over another task. Both feature branches must include develop. Integrate in D:/codex/livecamera-integration on develop. Only use python scripts/coord.py install SERIAL --execute there for authorized daily PJZ110 installations. No direct adb/IDE daily installs. Record commit and installed hash in chat. These rules supersede older daily build instructions below.
 
 ## Current Status
 
