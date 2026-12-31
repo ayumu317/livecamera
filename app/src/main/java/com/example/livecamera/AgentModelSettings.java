@@ -149,6 +149,18 @@ public final class AgentModelSettings {
             this.supportsReasoning = supportsReasoning;
         }
 
+        String channelName() {
+            try {
+                String host = java.net.URI.create(baseUrl).getHost();
+                if ("opencode.ai".equalsIgnoreCase(host)) return "OpenCode";
+                if ("api.deepseek.com".equalsIgnoreCase(host)) return "DeepSeek";
+                if (host != null) return host;
+            } catch (IllegalArgumentException ignored) {
+                // Never display an unparsed endpoint, which could include credentials.
+            }
+            return "自定义渠道";
+        }
+
         @NonNull
         public JsonObject toJson() {
             JsonObject obj = new JsonObject();
@@ -349,6 +361,17 @@ public final class AgentModelSettings {
             }
         }
         return new ArrayList<>(map.values());
+    }
+
+    List<ModelOption> modelsForProfile(CustomModelProfile profile) {
+        List<ModelOption> options = getChannelModelOptions(profile.baseUrl);
+        if (!profile.modelId.isEmpty()) {
+            options.removeIf(option -> option.id.equalsIgnoreCase(profile.modelId));
+            options.add(0, new ModelOption(profile.modelId,
+                    profile.label.isEmpty() ? profile.modelId : profile.label,
+                    "渠道默认", profile.protocol, profile.supportsReasoning));
+        }
+        return options;
     }
 
     public void saveDiscoveredChannelModels(@NonNull String baseUrl, @NonNull List<String> modelIds) {
@@ -692,12 +715,8 @@ public final class AgentModelSettings {
         }
     }
 
-    @NonNull
-    public ResolvedEndpoint resolveActiveEndpoint() {
-        String effort = getReasoningEffort();
-        boolean ultraFast = isUltraFastEnabled();
-        int contextWindow = getContextWindowTokens();
-        List<CustomModelProfile> profiles = getCustomProfiles();
+    @Nullable
+    CustomModelProfile resolveCustomProfile(List<CustomModelProfile> profiles) {
         String customId = getActiveCustomProfileId();
         CustomModelProfile chosen = null;
         if (!customId.isEmpty()) {
@@ -719,6 +738,15 @@ public final class AgentModelSettings {
                 chosen = profiles.get(0);
             }
         }
+        return chosen;
+    }
+
+    @NonNull
+    public ResolvedEndpoint resolveActiveEndpoint() {
+        String effort = getReasoningEffort();
+        boolean ultraFast = isUltraFastEnabled();
+        int contextWindow = getContextWindowTokens();
+        CustomModelProfile chosen = resolveCustomProfile(getCustomProfiles());
         if (chosen != null) {
             return new ResolvedEndpoint(
                     PROVIDER_CUSTOM,

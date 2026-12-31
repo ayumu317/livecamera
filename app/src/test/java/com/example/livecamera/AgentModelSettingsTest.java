@@ -23,6 +23,42 @@ import java.util.Set;
 public class AgentModelSettingsTest {
 
     @Test
+    public void channelSwitch_sameModelIdKeepsProfileOrderAndRoutesToSelectedEndpoint() {
+        InMemorySharedPreferences prefs = new InMemorySharedPreferences();
+        prefs.edit().putBoolean("agent_legacy_opencode_migrated", true).apply();
+        AgentModelSettings settings = new AgentModelSettings(prefs);
+        String go = "https://opencode.ai/zen/go/v1";
+        String ds = "https://api.deepseek.com";
+        settings.upsertCustomProfile(new AgentModelSettings.CustomModelProfile(
+                "go", "Flash", go, "shared", null, "test-go", true));
+        settings.upsertCustomProfile(new AgentModelSettings.CustomModelProfile(
+                "ds", "Manual", ds, "manual", null, "test-ds", true));
+        settings.selectCustomProfile("go");
+        settings.saveDiscoveredChannelModels(ds, java.util.Arrays.asList("shared", "pro"));
+        java.util.List<AgentModelSettings.CustomModelProfile> profiles = settings.getCustomProfiles();
+        assertEquals(2, profiles.size());
+        assertEquals("OpenCode", profiles.get(0).channelName());
+        assertEquals("DeepSeek", profiles.get(1).channelName());
+        assertEquals("manual", settings.modelsForProfile(profiles.get(1)).get(0).id);
+        assertEquals(go, settings.resolveActiveEndpoint().baseUrl);
+
+        settings.switchCustomProfileModel("ds", "shared", "Flash");
+        AgentModelSettings reloaded = new AgentModelSettings(prefs);
+        profiles = reloaded.getCustomProfiles();
+        assertEquals(2, profiles.size());
+        assertEquals("go", profiles.get(0).id);
+        assertEquals("ds", reloaded.resolveCustomProfile(profiles).id);
+        assertEquals(ds, reloaded.resolveActiveEndpoint().baseUrl);
+        assertEquals("test-ds", reloaded.resolveActiveEndpoint().credential);
+        java.util.List<AgentModelSettings.ModelOption> options = reloaded.modelsForProfile(profiles.get(1));
+        assertEquals(2, options.size());
+        assertEquals("shared", options.get(0).id);
+        assertEquals("pro", options.get(1).id);
+        reloaded.selectCustomProfile("go");
+        assertEquals("test-go", reloaded.resolveActiveEndpoint().credential);
+    }
+
+    @Test
     public void defaultEffort_mapsToBalancedMiddleStop() {
         assertEquals("low", AgentModelSettings.DEFAULT_EFFORT);
         assertEquals(2, AgentModelSettings.DEFAULT_EFFORT_INDEX);
