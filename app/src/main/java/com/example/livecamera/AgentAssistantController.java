@@ -700,11 +700,11 @@ public final class AgentAssistantController {
         int request = ++planActionId;
         planConversation.bind(sessionId, authSession.getToken());
         int originPlan = currentContext.travelPlanId;
-        boolean followRoute = planConversation.route.accepts(clean)
-                && (originPlan > 0 || planConversation.hasContext() || clean.matches(".*(计划|行程).*"));
+        boolean followRoute = TripRevision.explicitEdit(clean) || (planConversation.route.accepts(clean)
+                && (originPlan > 0 || planConversation.hasContext() || clean.matches(".*(计划|行程).*")));
         TravelPlanCommand planCommand = followRoute || TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
                 ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
-        if (((TripDiscovery.preferDiscovery(clean, followRoute, planConversation.hasContext())
+        if (!planConversation.route.editing(clean) && ((TripDiscovery.preferDiscovery(clean, followRoute, planConversation.hasContext())
                     && (planCommand == TravelPlanCommand.LIST || planCommand == TravelPlanCommand.FIELD))
                 || (planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
                 || (planCommand == TravelPlanCommand.FIELD && TripComparisonTool.duration(clean) > 0
@@ -726,7 +726,9 @@ public final class AgentAssistantController {
                     }, () -> TravelPlanActivity.notifyPlansChanged(activity), planConversation).handle(planCommand, clean, originPlan);
             return;
         }
-        planConversation.clear();
+        // A side question must not discard a local multi-day draft. The next edit
+        // still reloads the plan and checks its exact snapshot before using it.
+        if (planConversation.route.draft == null) planConversation.clear();
 
         AgentModelSettings.ResolvedEndpoint endpoint = modelSettings.resolveEffectiveDirectEndpoint();
         String query = clean;

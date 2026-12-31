@@ -20,6 +20,16 @@ final class RouteDialogue {
     private int nights;
     boolean wantsNight;
     DayEdit.Draft draft;
+    final TripRevision.History versions = new TripRevision.History();
+
+    boolean editing(String prompt) {
+        return DayEdit.requested(prompt) || TripRevision.explicitEdit(prompt) || (draft != null && TripRevision.accepts(prompt));
+    }
+
+    void resetDraft() {
+        draft = null;
+        versions.clear();
+    }
 
     static boolean complex(String s) {
         return s.matches(".*(出发|返程|回到|返回|赶到|落脚|动身|启程|终点|收尾|赶回|出门).*")
@@ -29,7 +39,7 @@ final class RouteDialogue {
 
     boolean accepts(String prompt) {
         String s = TravelPlanCommand.masked(prompt);
-        if (DayEdit.requested(s)) return true;
+        if (editing(prompt)) return true;
         if (TripSchedule.request(s)) return true;
         if (s.matches("(分日规划|安排住宿|分两天走|住一晚)[。！]?")) return true;
         if (complex(s)) return true;

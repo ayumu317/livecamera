@@ -36,6 +36,7 @@ final class DayEdit {
     final JsonObject schedule, request;
     final int index;
     final String clock;
+    final boolean start;
     DayEdit(String prompt, JsonObject base, List<JsonObject> requests) throws Exception {
         Matcher m=COMMAND.matcher(normalize(prompt));
         if (!m.matches() || (m.group(2)==null)==(m.group(5)==null) || (m.group(5)!=null && m.group(5).equals("出发") && m.group().contains("前出发")))
@@ -46,7 +47,7 @@ final class DayEdit {
         if(index<0 || index>rows.size() || requests.size()!=rows.size()+1)
             throw new IllegalArgumentException("请核对天数，当前试算共"+(rows.size()+1)+"天。");
         String kind=m.group(2)==null?m.group(5):m.group(2);
-        boolean start=kind.startsWith("出发");
+        start=kind.startsWith("出发");
         if(!start && kind.startsWith("到店")==(index==rows.size()))
             throw new IllegalArgumentException("中间日请指定到店时间，最后一天请指定返程时间。");
         JsonObject a=index==0?schedule:rows.get(index-1), b=index==rows.size()?schedule:rows.get(index);
@@ -70,6 +71,25 @@ final class DayEdit {
     static final class Draft {
         JsonObject schedule;
         final int skip;
+        final List<TourTravelAttractionResult> path = new ArrayList<>();
+        final Set<Integer> locked = new HashSet<>();
+        final Set<TourTravelAttractionResult> pinned = new HashSet<>();
+        int focus = -1;
+        boolean departure = true;
+        String change = "初始分日方案";
+        Draft copy() {
+            Draft next = new Draft(schedule, skip);
+            next.path.addAll(path); // stops are immutable, edits replace whole rows
+            for (JsonObject request : requests) next.requests.add(request.deepCopy());
+            next.verified.addAll(verified);
+            next.locked.addAll(locked);
+            next.pinned.addAll(pinned);
+            next.focus = focus;
+            next.departure = departure;
+            next.change = change;
+            return next;
+        }
+
         final List<JsonObject> requests=new ArrayList<>();
         final List<Boolean> verified=new ArrayList<>();
         Draft(JsonObject schedule,int skip) { this.schedule=schedule.deepCopy(); this.skip=skip; }

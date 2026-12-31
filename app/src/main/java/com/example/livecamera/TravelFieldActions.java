@@ -75,7 +75,7 @@ final class TravelFieldActions {
             reply.accept(title + "还没有站点，请先添加并确认地点。");
             return;
         }
-        if (DayEdit.requested(prompt)) {
+        if (dialogue.editing(prompt)) {
             editDay(prompt);
             return;
         }
@@ -133,36 +133,98 @@ final class TravelFieldActions {
             reply.accept(saved==null ? "请先完成一次分日试算，再指定要调整的日期。" : "请先说「按原安排重排」核实住宿和返程地点，再修改单日。");
             return;
         }
-        DayEdit edit;
-        try { edit=new DayEdit(prompt,draft.schedule,draft.requests); }
-        catch (IllegalArgumentException invalid) { reply.accept(invalid.getMessage()+"原安排保留。"); return; }
-        catch (Exception invalid) { reply.accept("无法核对该时刻，原安排保留。"); return; }
-        if (edit.request.equals(draft.requests.get(edit.index))) {
-            reply.accept("当天已是这个时间，未重复查询。");
-            return;
-        }
-        List<TourTravelAttractionResult> path=new ArrayList<>(stops);
-        if (draft.skip>0) path.remove(draft.skip);
-        List<JsonObject> rows=TripSchedule.nights(edit.schedule);
-        int i=edit.index;
-        int begin=i==0?1:rows.get(i-1).get("after").getAsInt();
-        int end=i==rows.size()?path.size():rows.get(i).get("after").getAsInt();
-        String origin=i==0?path.get(0).getAttractionName():str(rows.get(i-1),"hotel");
-        post(edit.request,data->{
-            if (dialogue.draft!=draft) return;
-            String result=describe(data,path.subList(begin-1,end),origin)
-                    .replace("返回起点",i==rows.size()?"返回"+str(edit.schedule,"finish"):"到住宿点");
-            if (!RouteDialogue.verified(data,true)) {
-                reply.accept("第"+(i+1)+"天调整未通过，保留原方案。\n"+result);
+        String command=TripRevision.clean(prompt);
+        try {
+            if (TripRevision.historyCommand(command)) {
+                DayEdit.Draft chosen=dialogue.versions.select(command);
+                publish(chosen);
+                reply.accept(("对比上一版".equals(command)?dialogue.versions.comparison():dialogue.versions.overview())+"\n"+TripRevision.itinerary(chosen)
+                        +"\n沿用当时试算，未重查地图，未写入。"+saveHint(chosen));
                 return;
             }
-            draft.schedule=edit.schedule;
-            draft.requests.set(i,edit.request);
-            draft.verified.set(i,true);
-            boolean ok=!draft.verified.contains(false);
-            if (ok) selection.accept(draft.skip,edit.schedule);
-            reply.accept("仅重算第"+(i+1)+"天，其他日期不变。未写入。\n"+TripSchedule.summary(edit.schedule)
-                    +"\n"+result+(ok?"\n可回复「应用备选」确认另存。":"\n仍有其他日期待核实。"));
+            TripRevision edit=new TripRevision(draft,prompt);
+            if (edit.lockOnly) {
+                dialogue.versions.add(edit.next);
+                publish(edit.next);
+                reply.accept("草稿第"+dialogue.versions.version()+"版 · "+edit.next.change+"。未重算地图，未写入。锁定仅在本次试算内生效。");
+            } else if (edit.rain) {
+                box("请选择一个室外站点").setItems(edit.rainChoices(),(d,i)->{
+                    if (!active.getAsBoolean() || dialogue.draft!=edit.base) return;
+                    edit.rainChoice(i);
+                    enterLocation(edit);
+                }).show();
+            } else if (edit.query==null) {
+                verifyEdit(edit,0,new StringBuilder());
+            } else if (edit.query.isEmpty()) {
+                enterLocation(edit);
+            } else resolveEdit(edit,edit.query);
+        } catch (IllegalArgumentException invalid) {
+            reply.accept(invalid.getMessage()+"原安排保留。");
+        }
+    }
+
+    private void enterLocation(TripRevision edit) {
+        EditText field=new EditText(host);
+        field.setHint("城市和具体地点名称");
+        box(edit.hotel?"更换住宿点":edit.rain?"选择室内备选":"选择替换或新增地点").setView(field)
+                .setMessage("请输入具体地点，室内条件和营业状态需自行核实。")
+                .setPositiveButton("查找地点",(d,w)->resolveEdit(edit,field.getText().toString().trim())).show();
+    }
+
+    private void resolveEdit(TripRevision edit,String query) {
+        if (!active.getAsBoolean() || dialogue.draft!=edit.base) return;
+        if (query.isEmpty()) { reply.accept("未指定地点，原安排保留。"); return; }
+        chooseLocation(query,edit.hotel?"住宿点":"游览点",(point,label)->{
+            if (dialogue.draft!=edit.base) return;
+            try {
+                edit.choose(point,label);
+                verifyEdit(edit,0,new StringBuilder());
+            } catch (IllegalArgumentException invalid) {
+                reply.accept(invalid.getMessage()+"原安排保留。");
+            }
+        });
+    }
+
+    private void publish(DayEdit.Draft chosen) {
+        dialogue.draft=chosen;
+        if (chosen.verified.contains(false)) selection.accept(0,null);
+        else selection.accept(chosen.skip,chosen.schedule);
+    }
+
+    private static String saveHint(DayEdit.Draft chosen) {
+        return chosen.verified.contains(false) ? "仍有日期待核实，不能另存。" : "可回复「应用备选」预览并确认另存。";
+    }
+
+    private void verifyEdit(TripRevision edit,int cursor,StringBuilder details) {
+        if (!active.getAsBoolean() || dialogue.draft!=edit.base) return;
+        if (edit.affected.isEmpty()) {
+            reply.accept("与当前安排一致，未重复查询。");
+            return;
+        }
+        int i=edit.affected.get(cursor);
+        post(edit.next.requests.get(i),data->{
+            if (dialogue.draft!=edit.base) return;
+            String result=edit.describeDay(i,data);
+            if (!edit.verifyDay(i,data)) {
+                reply.accept("第"+(i+1)+"天调整未通过，请核对抵达时段和开放时间。整次调整未生效，保留原方案。\n"+result);
+                return;
+            }
+            details.append("\n第").append(i+1).append("天\n").append(result);
+            if (cursor+1<edit.affected.size()) {
+                verifyEdit(edit,cursor+1,details);
+                return;
+            }
+            if (!edit.ready()) return;
+            dialogue.versions.add(edit.next);
+            publish(edit.next);
+            StringBuilder scope=new StringBuilder();
+            for (int index:edit.affected) {
+                if (scope.length()>0) scope.append("、");
+                scope.append("第").append(index+1).append("天");
+            }
+            reply.accept("草稿第"+dialogue.versions.version()+"版 · "+edit.next.change+"\n仅重算"+scope
+                    +"，其他日期不变。未写入。\n"+TripRevision.itinerary(edit.next)+details
+                    +"\n可回复「撤销上一步」「查看版本」。"+saveHint(edit.next));
         });
     }
 
@@ -557,6 +619,7 @@ final class TravelFieldActions {
         int i=rows.size(), total=TripSchedule.span(str(schedule,"from"),str(schedule,"by"));
         if (i==total) {
             building=new DayEdit.Draft(schedule,skip);
+            building.path.addAll(path);
             runDay(path,rows,0,start,by,local,utc,true,new StringBuilder(title+TripSchedule.summary(schedule)
                     +"\n住宿仅作路线衔接，入住条件请自行核实。"),skip);
             return;
@@ -697,8 +760,10 @@ final class TravelFieldActions {
                 text.append("\n第").append(i+1).append("天\n").append(result);
                 if (next!=null) runDay(path,rows,i+1,start,by,local,utc,ok,text,skip);
                 else {
-                    dialogue.draft=building;
-                    if (ok) selection.accept(skip,schedule);
+                    dialogue.versions.clear();
+                    dialogue.versions.add(building);
+                    publish(building);
+                    text.append("\n草稿第1版。回复「查看草稿」核对每天的站序，或说「第二天晚一小时出发」。");
                     reply.accept(text+(ok?"\n回复「应用备选」预览并确认另存。":"\n未核实所有路段、开放时间或到达时限，暂不另存。"));
                 }
             });

@@ -18,14 +18,20 @@ final class TravelRouteCopy {
     }
 
     TravelRouteCopy(TourTravelPlanOverviewResult source, int skip, JsonObject schedule) {
+        this(source, skip, schedule, null);
+    }
+
+    TravelRouteCopy(TourTravelPlanOverviewResult source, int skip, JsonObject schedule,
+                    java.util.List<TourTravelAttractionResult> edited) {
         this.schedule = schedule == null ? null : schedule.deepCopy();
         this.source = source;
         this.skip = skip;
         if ((skip < 1 && !(skip == -1 && schedule != null)) || skip >= source.getAttractions().size()) throw new IllegalArgumentException();
         title = source.getPlan().getPlanName() + "（备选）";
-        for (int i = 0; i < source.getAttractions().size(); i++) {
-            if (i == skip) continue;
-            TourTravelAttractionResult stop = source.getAttractions().get(i);
+        java.util.List<TourTravelAttractionResult> path = edited == null ? source.getAttractions() : edited;
+        for (int i = 0; i < path.size(); i++) {
+            if (edited == null && i == skip) continue;
+            TourTravelAttractionResult stop = path.get(i);
             JsonObject item = point(stop);
             item.addProperty("name", stop.getAttractionName());
             items.add(item);
