@@ -174,6 +174,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private TextView tvPassportTitle;
     private TextView tvPassportCompactSummary;
     private MaterialButton btnDiaryAchievementGallery;
+    private MaterialButton btnDiaryRecap;
     private TextView tvPassportToggleLabel;
     private ImageView ivPassportChevron;
     @Nullable
@@ -487,6 +488,16 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             btnDiaryAchievementGallery.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 PilgrimAchievementSheet.show(PilgrimDiaryActivity.this, new ArrayList<>(currentRecords));
+            });
+        }
+        if (btnDiaryRecap != null) {
+            UiMotionHelper.attachSpringPress(btnDiaryRecap);
+            btnDiaryRecap.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                PilgrimDiaryRecapHelper.showRecapSheet(
+                        PilgrimDiaryActivity.this,
+                        new ArrayList<>(currentRecords)
+                );
             });
         }
         if (layoutDiaryTopologyHeader != null) {
@@ -1237,6 +1248,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             btnDiaryAchievementGallery.setStrokeColor(ColorStateList.valueOf(palette.stroke));
             btnDiaryAchievementGallery.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
         }
+        if (btnDiaryRecap != null) {
+            btnDiaryRecap.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btnDiaryRecap.setTextColor(readableAccent);
+            btnDiaryRecap.setStrokeWidth(Math.max(1, dp(1)));
+            btnDiaryRecap.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btnDiaryRecap.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+        }
         stylePassportKpiTile(layoutPassportKpiTotal, tvPassportTotalCount, tvPassportTotalLabel, palette, readableAccent);
         stylePassportKpiTile(layoutPassportKpiWorks, tvPassportWorksCount, tvPassportWorksLabel, palette, readableAccent);
         stylePassportKpiTile(layoutPassportKpiLocations, tvPassportLocationsCount, tvPassportLocationsLabel, palette, readableAccent);
@@ -1468,8 +1486,10 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         View card = inflater.inflate(R.layout.item_pilgrim_grid, parent, false);
         ShapeableImageView ivPhoto = card.findViewById(R.id.ivGridPhoto);
         TextView tvModeBadge = card.findViewById(R.id.tvGridModeBadge);
+        TextView tvMetaBadge = card.findViewById(R.id.tvGridMetaBadge);
         TextView tvTitle = card.findViewById(R.id.tvGridTitle);
         TextView tvLocation = card.findViewById(R.id.tvGridLocation);
+        TextView tvDate = card.findViewById(R.id.tvGridDate);
         boolean domestic = isDomesticRecord(record);
         if (tvModeBadge != null) {
             tvModeBadge.setText(domestic ? "✦ 国内" : "✦ 动漫");
@@ -1477,8 +1497,38 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     ? R.drawable.bg_diary_badge_domestic
                     : R.drawable.bg_diary_badge_anime);
         }
+        if (tvMetaBadge != null) {
+            double[] coords = resolveRecordCoordinates(record, false);
+            String metaBadge = coords != null
+                    ? PilgrimDiaryRecapHelper.resolveGridMetaBadge(record, coords[0], coords[1])
+                    : PilgrimDiaryRecapHelper.resolveGridMetaBadge(record);
+            if (!isBlank(metaBadge)) {
+                tvMetaBadge.setText(metaBadge);
+                tvMetaBadge.setTextColor(Color.WHITE);
+                tvMetaBadge.setTextSize(9.5f);
+                tvMetaBadge.setTypeface(null, Typeface.BOLD);
+                GradientDrawable metaBg = new GradientDrawable();
+                metaBg.setShape(GradientDrawable.RECTANGLE);
+                metaBg.setCornerRadius(dp(999));
+                metaBg.setColor(Color.parseColor("#B8111827"));
+                metaBg.setStroke(Math.max(1, dp(1)), Color.parseColor("#38FFFFFF"));
+                tvMetaBadge.setBackground(metaBg);
+                tvMetaBadge.setVisibility(View.VISIBLE);
+            } else {
+                tvMetaBadge.setVisibility(View.GONE);
+            }
+        }
         tvTitle.setText(chooseFirstNonBlank(record.animeName, record.locationName, "未命名记录"));
         tvLocation.setText(chooseFirstNonBlank(record.locationName, "地点待补充"));
+        if (tvDate != null) {
+            String shortDate = record.timestamp > 0L ? formatShortDate(record.timestamp) : "";
+            if (!isBlank(shortDate)) {
+                tvDate.setText(shortDate);
+                tvDate.setVisibility(View.VISIBLE);
+            } else {
+                tvDate.setVisibility(View.GONE);
+            }
+        }
         bindRecordImage(ivPhoto, record);
         if (ivPhoto.getVisibility() != View.VISIBLE) {
             ivPhoto.setVisibility(View.VISIBLE);
@@ -1760,20 +1810,24 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             return;
         }
         LinearLayout header = (LinearLayout) layoutPassportHeader;
+        if (tvPassportTitle != null) {
+            tvPassportTitle.setSingleLine(true);
+            tvPassportTitle.setEllipsize(TextUtils.TruncateAt.END);
+        }
         btnDiaryAchievementGallery = new MaterialButton(this);
         btnDiaryAchievementGallery.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         btnDiaryAchievementGallery.setContentDescription("巡礼朱印成就馆");
         btnDiaryAchievementGallery.setAllCaps(false);
         btnDiaryAchievementGallery.setSingleLine(true);
-        btnDiaryAchievementGallery.setTextSize(11.5f);
+        btnDiaryAchievementGallery.setTextSize(11f);
         btnDiaryAchievementGallery.setTypeface(null, Typeface.BOLD);
         btnDiaryAchievementGallery.setInsetTop(0);
         btnDiaryAchievementGallery.setInsetBottom(0);
         btnDiaryAchievementGallery.setMinWidth(0);
         btnDiaryAchievementGallery.setMinimumWidth(0);
-        btnDiaryAchievementGallery.setMinHeight(dp(30));
-        btnDiaryAchievementGallery.setMinimumHeight(dp(30));
-        btnDiaryAchievementGallery.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnDiaryAchievementGallery.setMinHeight(dp(28));
+        btnDiaryAchievementGallery.setMinimumHeight(dp(28));
+        btnDiaryAchievementGallery.setPadding(dp(8), dp(4), dp(8), dp(4));
         btnDiaryAchievementGallery.setCornerRadius(dp(999));
         btnDiaryAchievementGallery.setElevation(0f);
         btnDiaryAchievementGallery.setStateListAnimator(null);
@@ -1782,13 +1836,45 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        lp.setMarginEnd(dp(8));
+        lp.setMarginEnd(dp(5));
         int insertIndex = tvPassportToggleLabel != null ? header.indexOfChild(tvPassportToggleLabel) : -1;
         if (insertIndex >= 0) {
             header.addView(btnDiaryAchievementGallery, insertIndex, lp);
         } else {
             header.addView(btnDiaryAchievementGallery, lp);
         }
+
+        btnDiaryRecap = new MaterialButton(this);
+        btnDiaryRecap.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnDiaryRecap.setContentDescription("巡礼足迹回顾");
+        btnDiaryRecap.setText("✦ 回顾");
+        btnDiaryRecap.setAllCaps(false);
+        btnDiaryRecap.setSingleLine(true);
+        btnDiaryRecap.setTextSize(11f);
+        btnDiaryRecap.setTypeface(null, Typeface.BOLD);
+        btnDiaryRecap.setInsetTop(0);
+        btnDiaryRecap.setInsetBottom(0);
+        btnDiaryRecap.setMinWidth(0);
+        btnDiaryRecap.setMinimumWidth(0);
+        btnDiaryRecap.setMinHeight(dp(28));
+        btnDiaryRecap.setMinimumHeight(dp(28));
+        btnDiaryRecap.setPadding(dp(8), dp(4), dp(8), dp(4));
+        btnDiaryRecap.setCornerRadius(dp(999));
+        btnDiaryRecap.setElevation(0f);
+        btnDiaryRecap.setStateListAnimator(null);
+
+        LinearLayout.LayoutParams recapLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        recapLp.setMarginEnd(dp(6));
+        int recapInsertIndex = tvPassportToggleLabel != null ? header.indexOfChild(tvPassportToggleLabel) : -1;
+        if (recapInsertIndex >= 0) {
+            header.addView(btnDiaryRecap, recapInsertIndex, recapLp);
+        } else {
+            header.addView(btnDiaryRecap, recapLp);
+        }
+
         updateAchievementGalleryButton();
     }
 

@@ -3403,27 +3403,18 @@ public class MainActivity extends AppCompatActivity {
             }
             content.addView(nameView);
         }
+        AppThemeStyler.Palette candidatePalette = AppThemeStyler.paletteForKey(this, colorTheme);
         if (animeName.equals(parsedResult.personalCorrectionWork)) {
             content.addView(createCandidateEvidenceBadge("来自你对这张照片的纠正", 1));
         }
         String evidence = work.landmarkEvidenceLabel();
         if (!evidence.isEmpty()) {
-            int tier;
-            if (work.hasLandmarkSceneEvidence()) {
-                tier = 2; // verified scene evidence (emerald)
-            } else if ("live".equals(work.landmarkRelation) || "collaboration".equals(work.landmarkRelation) || "pilgrimage".equals(work.landmarkRelation)) {
-                tier = 1; // official collaboration / pilgrimage (primary)
-            } else {
-                tier = 0; // web search / pending clue (amber)
-            }
-            content.addView(createCandidateEvidenceBadge(evidence, tier));
+            content.addView(PilgrimEvidenceCardHelper.createEvidenceBadgeRow(this, work, candidatePalette));
             if (!work.sources.isEmpty()) {
-                TextView refs = createCandidateText(ResearchLinks.caption(work.sources), 12, false);
-                refs.setOnClickListener(view -> ResearchLinks.open(this, work.sources));
-                content.addView(refs);
+                content.addView(PilgrimEvidenceCardHelper.createSourcePillButton(this, work.sources, candidatePalette));
             }
         } else if (expandSeries && !animeName.equals(parsedResult.personalCorrectionWork)) {
-            content.addView(createCandidateEvidenceBadge("AI 推测 · 待核实", 0));
+            content.addView(PilgrimEvidenceCardHelper.createEvidenceBadgeRow(this, work, candidatePalette));
         }
         if (showConfirm) {
             MaterialButton button = createCandidateActionButton("选定此作品", true);

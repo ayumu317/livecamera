@@ -175,6 +175,7 @@ public final class AgentModelPickerSheet {
                 customList.addView(empty);
             } else {
                 String activeCustomId = agentSettings.getActiveCustomProfileId();
+                boolean directEnabled = agentSettings.isAdvancedDirectModelEnabled();
                 for (int i = 0; i < customs.size(); i++) {
                     final AgentModelSettings.CustomModelProfile p = customs.get(i);
                     boolean selected = p.id.equals(activeCustomId)
@@ -183,6 +184,7 @@ public final class AgentModelPickerSheet {
                             activity,
                             p,
                             selected,
+                            selected && directEnabled,
                             palette,
                             () -> {
                                 agentSettings.selectCustomProfile(p.id);
@@ -335,10 +337,13 @@ public final class AgentModelPickerSheet {
         list.setOrientation(LinearLayout.VERTICAL);
 
         // First option: Pilgrimage Server Default
-        list.addView(createModelRow(
+        list.addView(createChannelRow(
                 activity,
                 "巡礼服务端（默认）",
                 "默认云端巡礼对话通道",
+                "巡礼云端",
+                "",
+                true,
                 !directEnabled,
                 palette,
                 () -> {
@@ -353,8 +358,17 @@ public final class AgentModelPickerSheet {
         for (AgentModelSettings.CustomModelProfile profile : customs) {
             list.addView(createDivider(activity, palette));
             String label = profile.label.isEmpty() ? profile.modelId : profile.label;
-            list.addView(createModelRow(activity, profile.channelName() + "  ›", label,
-                    directEnabled && profile == activeProfile, palette, () -> {
+            String hostTag = PilgrimEvidenceCardHelper.extractEndpointHost(profile.baseUrl);
+            list.addView(createChannelRow(
+                    activity,
+                    profile.channelName() + "  ›",
+                    label,
+                    shortProtocolBadgeLabel(profile.protocol),
+                    hostTag,
+                    false,
+                    directEnabled && profile == activeProfile,
+                    palette,
+                    () -> {
                         if (profile.credential.isEmpty() || profile.baseUrl.isEmpty()) {
                             Toast.makeText(activity, "请先完善渠道地址与密钥", Toast.LENGTH_SHORT).show();
                             return;
@@ -364,7 +378,8 @@ public final class AgentModelPickerSheet {
                             onChanged.run();
                             parentDialog.dismiss();
                         });
-                    }));
+                    }
+            ));
         }
 
         card.addView(list);
@@ -463,15 +478,18 @@ public final class AgentModelPickerSheet {
                 editing == null ? AgentModelSettings.PROTOCOL_OPENAI_CHAT : editing.protocol
         };
         TextView tvProtoVal = new TextView(activity);
+        tvProtoVal.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         tvProtoVal.setText("接口协议：" + protocolLabel(selectedProtocol[0]) + "（点此切换）");
         tvProtoVal.setTextSize(13f);
         tvProtoVal.setTypeface(null, Typeface.BOLD);
-        tvProtoVal.setTextColor(palette.primary);
+        tvProtoVal.setTextColor(readableAccent(palette));
         tvProtoVal.setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10));
         GradientDrawable protoBg = new GradientDrawable();
         protoBg.setCornerRadius(dp(activity, 16));
         protoBg.setColor(palette.softPrimaryBg);
+        protoBg.setStroke(Math.max(1, dp(activity, 1)), withAlpha(palette.primary, palette.isDark ? 115 : 80));
         tvProtoVal.setBackground(protoBg);
+        UiMotionHelper.attachSpringPress(tvProtoVal);
         LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pLp.topMargin = dp(activity, 10);
         tvProtoVal.setLayoutParams(pLp);
@@ -786,18 +804,20 @@ public final class AgentModelPickerSheet {
         texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView tvTitle = new TextView(activity);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         tvTitle.setText("使用自定义模型直连");
         tvTitle.setTextSize(14.5f);
         tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setTextColor(directEnabled ? palette.primary : palette.textPrimary);
+        tvTitle.setTextColor(directEnabled ? readableAccent(palette) : palette.textPrimary);
         texts.addView(tvTitle);
 
         TextView tvStatus = new TextView(activity);
+        tvStatus.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         if (directEnabled) {
             tvStatus.setText(activeEp.isReady()
                     ? "当前：已启用自配直连"
                     : "已开启，请在下方添加自定义第三方模型");
-            tvStatus.setTextColor(activeEp.isReady() ? palette.primary : palette.textSecondary);
+            tvStatus.setTextColor(activeEp.isReady() ? readableAccent(palette) : palette.textSecondary);
         } else {
             tvStatus.setText(activeEp.isReady()
                     ? "当前：巡礼服务端（云端暂不可用时自动切换自配通道）"
@@ -867,49 +887,176 @@ public final class AgentModelPickerSheet {
     }
 
     @NonNull
-    private static View createModelRow(
+    private static View createChannelRow(
             @NonNull AppCompatActivity activity,
             @NonNull String title,
             @NonNull String subtitle,
-            boolean selected,
+            @NonNull String channelBadgeText,
+            @NonNull String hostTag,
+            boolean cloudBadge,
+            boolean active,
             @NonNull AppThemeStyler.Palette palette,
             @NonNull Runnable onClick
     ) {
+        int accent = readableAccent(palette);
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
         row.setClickable(true);
         row.setFocusable(true);
-        if (selected) row.setBackgroundColor(palette.softPrimaryBg);
+        if (active) {
+            row.setBackgroundColor(withAlpha(palette.softPrimaryBg, palette.isDark ? 210 : 230));
+        }
+
+        row.addView(createStatusDot(activity, active, false, palette));
 
         LinearLayout texts = new LinearLayout(activity);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tLp.setMarginStart(dp(activity, 10));
+        tLp.setMarginEnd(dp(activity, 8));
+        texts.setLayoutParams(tLp);
 
         TextView tvTitle = new TextView(activity);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         tvTitle.setText(title);
         tvTitle.setTextSize(14f);
-        tvTitle.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
-        tvTitle.setTextColor(selected ? palette.primary : palette.textPrimary);
+        tvTitle.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        tvTitle.setTextColor(active ? accent : palette.textPrimary);
+        tvTitle.setMaxLines(1);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(tvTitle);
+
+        LinearLayout metaRow = new LinearLayout(activity);
+        metaRow.setOrientation(LinearLayout.HORIZONTAL);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaLp.topMargin = dp(activity, 4);
+        metaRow.setLayoutParams(metaLp);
+        metaRow.addView(createChannelPillBadge(activity, channelBadgeText, cloudBadge, palette));
+        if (!hostTag.isEmpty()) {
+            metaRow.addView(createHostTag(activity, hostTag, palette));
+        }
+        texts.addView(metaRow);
 
         if (!subtitle.isEmpty()) {
             TextView tvSub = new TextView(activity);
+            tvSub.setTag(AppThemeStyler.TAG_KEEP_STYLE);
             tvSub.setText(subtitle);
-            tvSub.setTextSize(11.5f);
+            tvSub.setTextSize(11.6f);
             tvSub.setTextColor(palette.textSecondary);
+            tvSub.setMaxLines(1);
+            tvSub.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(activity, 4);
+            tvSub.setLayoutParams(subLp);
             texts.addView(tvSub);
         }
         row.addView(texts);
 
         TextView tvCheck = new TextView(activity);
-        tvCheck.setText(selected ? "✓" : "");
-        tvCheck.setTextSize(16f);
+        tvCheck.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvCheck.setText(active ? "✓" : "");
+        tvCheck.setTextSize(15.5f);
         tvCheck.setTypeface(null, Typeface.BOLD);
-        tvCheck.setTextColor(palette.primary);
+        tvCheck.setTextColor(accent);
         row.addView(tvCheck);
 
+        UiMotionHelper.attachSpringPress(row);
+        row.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            onClick.run();
+        });
+        return row;
+    }
+
+    @NonNull
+    private static View createModelRow(
+            @NonNull AppCompatActivity activity,
+            @NonNull String title,
+            @NonNull String subtitle,
+            boolean selected,
+            boolean showDefaultPill,
+            @NonNull AppThemeStyler.Palette palette,
+            @NonNull Runnable onClick
+    ) {
+        int accent = readableAccent(palette);
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12));
+        row.setClickable(true);
+        row.setFocusable(true);
+        if (selected) {
+            row.setBackgroundColor(withAlpha(palette.softPrimaryBg, palette.isDark ? 210 : 230));
+        }
+
+        row.addView(createStatusDot(activity, selected, false, palette));
+
+        LinearLayout texts = new LinearLayout(activity);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tLp.setMarginStart(dp(activity, 10));
+        tLp.setMarginEnd(dp(activity, 8));
+        texts.setLayoutParams(tLp);
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(14f);
+        tvTitle.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        tvTitle.setTextColor(selected ? accent : palette.textPrimary);
+        tvTitle.setMaxLines(1);
+        tvTitle.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(tvTitle);
+
+        if (!subtitle.isEmpty()) {
+            TextView tvSub = new TextView(activity);
+            tvSub.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvSub.setText(subtitle);
+            tvSub.setTextSize(11.5f);
+            tvSub.setTextColor(palette.textSecondary);
+            tvSub.setMaxLines(2);
+            tvSub.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            subLp.topMargin = dp(activity, 2);
+            tvSub.setLayoutParams(subLp);
+            texts.addView(tvSub);
+        }
+        row.addView(texts);
+
+        if (showDefaultPill) {
+            TextView tvDefaultBadge = new TextView(activity);
+            tvDefaultBadge.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvDefaultBadge.setText("★ 当前默认");
+            tvDefaultBadge.setTextSize(10.8f);
+            tvDefaultBadge.setTypeface(null, Typeface.BOLD);
+            tvDefaultBadge.setIncludeFontPadding(false);
+            tvDefaultBadge.setTextColor(accent);
+            tvDefaultBadge.setPadding(dp(activity, 8), dp(activity, 4), dp(activity, 8), dp(activity, 4));
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setCornerRadius(dp(activity, 999));
+            badgeBg.setColor(palette.isDark
+                    ? withAlpha(palette.surfaceElevated, 235)
+                    : withAlpha(Color.WHITE, 230));
+            badgeBg.setStroke(Math.max(1, dp(activity, 1)), withAlpha(palette.primary, palette.isDark ? 135 : 95));
+            tvDefaultBadge.setBackground(badgeBg);
+            row.addView(tvDefaultBadge);
+        } else if (selected) {
+            TextView tvCheck = new TextView(activity);
+            tvCheck.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvCheck.setText("✓");
+            tvCheck.setTextSize(15.5f);
+            tvCheck.setTypeface(null, Typeface.BOLD);
+            tvCheck.setTextColor(accent);
+            row.addView(tvCheck);
+        }
+
+        UiMotionHelper.attachSpringPress(row);
         row.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             onClick.run();
@@ -922,41 +1069,71 @@ public final class AgentModelPickerSheet {
             @NonNull AppCompatActivity activity,
             @NonNull AgentModelSettings.CustomModelProfile p,
             boolean selected,
+            boolean activeDirect,
             @NonNull AppThemeStyler.Palette palette,
             @NonNull Runnable onSelect,
             @NonNull Runnable onPickChannelModel,
             @NonNull Runnable onEdit
     ) {
+        int accent = readableAccent(palette);
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(activity, 14), dp(activity, 11), dp(activity, 10), dp(activity, 11));
-        if (selected) row.setBackgroundColor(palette.softPrimaryBg);
+        row.setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 10), dp(activity, 12));
+        if (selected) {
+            row.setBackgroundColor(withAlpha(palette.softPrimaryBg, palette.isDark ? 195 : 225));
+        }
+
+        row.addView(createStatusDot(activity, activeDirect, selected && !activeDirect, palette));
 
         LinearLayout texts = new LinearLayout(activity);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tLp.setMarginStart(dp(activity, 10));
+        texts.setLayoutParams(tLp);
         texts.setClickable(true);
+        texts.setFocusable(true);
+        UiMotionHelper.attachSpringPress(texts);
         texts.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             onSelect.run();
         });
 
         TextView tvTitle = new TextView(activity);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         tvTitle.setText((selected ? "✓ " : "") + p.label);
         tvTitle.setTextSize(14f);
         tvTitle.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
-        tvTitle.setTextColor(selected ? palette.primary : palette.textPrimary);
+        tvTitle.setTextColor(selected ? accent : palette.textPrimary);
         tvTitle.setMaxLines(1);
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(tvTitle);
 
+        LinearLayout metaRow = new LinearLayout(activity);
+        metaRow.setOrientation(LinearLayout.HORIZONTAL);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaLp.topMargin = dp(activity, 4);
+        metaRow.setLayoutParams(metaLp);
+        metaRow.addView(createChannelPillBadge(activity, shortProtocolBadgeLabel(p.protocol), false, palette));
+        String hostTag = PilgrimEvidenceCardHelper.extractEndpointHost(p.baseUrl);
+        if (!hostTag.isEmpty()) {
+            metaRow.addView(createHostTag(activity, hostTag, palette));
+        }
+        texts.addView(metaRow);
+
         TextView tvSub = new TextView(activity);
-        tvSub.setText(p.modelId + " · " + protocolLabel(p.protocol) + " · " + AgentModelSettings.maskCredential(p.credential));
-        tvSub.setTextSize(11.5f);
+        tvSub.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvSub.setText(p.modelId + " · " + AgentModelSettings.maskCredential(p.credential));
+        tvSub.setTextSize(11.3f);
         tvSub.setTextColor(palette.textSecondary);
-        tvSub.setMaxLines(2);
+        tvSub.setMaxLines(1);
         tvSub.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(activity, 4);
+        tvSub.setLayoutParams(subLp);
         texts.addView(tvSub);
         row.addView(texts);
 
@@ -1061,14 +1238,28 @@ public final class AgentModelPickerSheet {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bLp.bottomMargin = dp(activity, 8);
+        bLp.bottomMargin = dp(activity, 10);
         bar.setLayoutParams(bLp);
 
+        LinearLayout countWrap = new LinearLayout(activity);
+        countWrap.setOrientation(LinearLayout.HORIZONTAL);
+        countWrap.setGravity(Gravity.CENTER_VERTICAL);
+        countWrap.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         TextView tvCount = new TextView(activity);
-        tvCount.setTextSize(12f);
-        tvCount.setTextColor(palette.textSecondary);
-        tvCount.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        bar.addView(tvCount);
+        tvCount.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvCount.setTextSize(11.6f);
+        tvCount.setTypeface(null, Typeface.BOLD);
+        tvCount.setIncludeFontPadding(false);
+        tvCount.setTextColor(readableAccent(palette));
+        tvCount.setPadding(dp(activity, 10), dp(activity, 5), dp(activity, 10), dp(activity, 5));
+        GradientDrawable countBg = new GradientDrawable();
+        countBg.setCornerRadius(dp(activity, 999));
+        countBg.setColor(palette.surfaceElevated);
+        countBg.setStroke(Math.max(1, dp(activity, 1)), palette.stroke);
+        tvCount.setBackground(countBg);
+        countWrap.addView(tvCount);
+        bar.addView(countWrap);
 
         MaterialButton btnRefresh = createPillButton(activity, "↻ 刷新列表", palette, false);
         bar.addView(btnRefresh);
@@ -1092,7 +1283,8 @@ public final class AgentModelPickerSheet {
             listBox.removeAllViews();
             List<AgentModelSettings.ModelOption> options = profile == null
                     ? agentSettings.getChannelModelOptions(baseUrl) : agentSettings.modelsForProfile(profile);
-            tvCount.setText(options.isEmpty() ? "暂未发现模型，请点右侧刷新" : ("共 " + options.size() + " 个可选模型"));
+            tvCount.setText(options.isEmpty() ? "暂未发现模型" : ("✦ 共 " + options.size() + " 个可选模型"));
+            tvCount.setTextColor(options.isEmpty() ? palette.textSecondary : readableAccent(palette));
             if (options.isEmpty()) {
                 TextView empty = new TextView(activity);
                 empty.setText("正在或尚未获取到该渠道的模型列表，点击右上角「↻ 刷新列表」尝试从 /models 拉取。");
@@ -1105,12 +1297,14 @@ public final class AgentModelPickerSheet {
             for (int i = 0; i < options.size(); i++) {
                 final AgentModelSettings.ModelOption opt = options.get(i);
                 boolean isCurrent = opt.id.equalsIgnoreCase(currentModelId);
+                boolean isDefaultEntry = isCurrent || "渠道默认".equals(opt.subtitle);
                 String sub = opt.subtitle.isEmpty() ? opt.id : (opt.id + " · " + opt.subtitle);
                 listBox.addView(createModelRow(
                         activity,
                         opt.label,
                         sub,
                         isCurrent,
+                        isDefaultEntry,
                         palette,
                         () -> {
                             callback.onPicked(opt.id, opt.label);
@@ -1220,6 +1414,7 @@ public final class AgentModelPickerSheet {
             boolean primary
     ) {
         MaterialButton btn = new MaterialButton(activity);
+        btn.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         btn.setText(text);
         btn.setAllCaps(false);
         btn.setTextSize(12f);
@@ -1227,15 +1422,124 @@ public final class AgentModelPickerSheet {
         btn.setInsetTop(0);
         btn.setInsetBottom(0);
         btn.setMinWidth(0);
+        btn.setMinimumWidth(0);
         btn.setMinHeight(dp(activity, 34));
         btn.setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6));
         btn.setCornerRadius(dp(activity, 12));
         btn.setElevation(0f);
         btn.setStateListAnimator(null);
         btn.setBackgroundTintList(ColorStateList.valueOf(primary ? palette.primaryButtonBg : palette.softPrimaryBg));
-        btn.setTextColor(primary ? palette.primaryButtonFg : palette.primary);
+        btn.setTextColor(primary ? palette.primaryButtonFg : readableAccent(palette));
+        if (!primary) {
+            btn.setStrokeWidth(Math.max(1, dp(activity, 1)));
+            btn.setStrokeColor(ColorStateList.valueOf(withAlpha(palette.primary, palette.isDark ? 110 : 72)));
+        }
         UiMotionHelper.attachSpringPress(btn);
         return btn;
+    }
+
+    @NonNull
+    private static View createStatusDot(
+            @NonNull AppCompatActivity activity,
+            boolean liveActive,
+            boolean standbySelected,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        View dot = new View(activity);
+        dot.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        int size = dp(activity, 10);
+        dot.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        if (liveActive) {
+            int emerald = 0xFF1EC497;
+            bg.setColor(emerald);
+            bg.setStroke(Math.max(1, dp(activity, 2)), withAlpha(emerald, palette.isDark ? 96 : 72));
+        } else if (standbySelected) {
+            bg.setColor(Color.TRANSPARENT);
+            bg.setStroke(Math.max(1, dp(activity, 2)), readableAccent(palette));
+        } else {
+            bg.setColor(Color.TRANSPARENT);
+            bg.setStroke(Math.max(1, dp(activity, 2)), withAlpha(palette.textSecondary, palette.isDark ? 110 : 92));
+        }
+        dot.setBackground(bg);
+        return dot;
+    }
+
+    @NonNull
+    private static TextView createChannelPillBadge(
+            @NonNull AppCompatActivity activity,
+            @NonNull String label,
+            boolean cloudBadge,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        TextView badge = new TextView(activity);
+        badge.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        badge.setText(label);
+        badge.setTextSize(10.4f);
+        badge.setTypeface(null, Typeface.BOLD);
+        badge.setIncludeFontPadding(false);
+        badge.setSingleLine(true);
+        badge.setPadding(dp(activity, 7), dp(activity, 3), dp(activity, 7), dp(activity, 3));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(activity, 999));
+        if (cloudBadge) {
+            bg.setColor(palette.isDark ? 0xFF133329 : 0xFFE6F8F0);
+            bg.setStroke(Math.max(1, dp(activity, 1)), palette.isDark ? 0xFF236E55 : 0xFFA6E5C8);
+            badge.setTextColor(palette.isDark ? 0xFF6EE7B7 : 0xFF0A6C4F);
+        } else {
+            bg.setColor(palette.softPrimaryBg);
+            bg.setStroke(Math.max(1, dp(activity, 1)), withAlpha(palette.primary, palette.isDark ? 118 : 82));
+            badge.setTextColor(readableAccent(palette));
+        }
+        badge.setBackground(bg);
+        return badge;
+    }
+
+    @NonNull
+    private static TextView createHostTag(
+            @NonNull AppCompatActivity activity,
+            @NonNull String host,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        TextView tvHost = new TextView(activity);
+        tvHost.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvHost.setText(host);
+        tvHost.setTextSize(10.4f);
+        tvHost.setIncludeFontPadding(false);
+        tvHost.setSingleLine(true);
+        tvHost.setEllipsize(TextUtils.TruncateAt.END);
+        tvHost.setTextColor(palette.textSecondary);
+        tvHost.setPadding(dp(activity, 7), dp(activity, 3), dp(activity, 7), dp(activity, 3));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(activity, 8));
+        bg.setColor(palette.surfaceElevated);
+        bg.setStroke(Math.max(1, dp(activity, 1)), palette.stroke);
+        tvHost.setBackground(bg);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMarginStart(dp(activity, 6));
+        tvHost.setLayoutParams(lp);
+        return tvHost;
+    }
+
+    @NonNull
+    private static String shortProtocolBadgeLabel(@NonNull String protocol) {
+        if (AgentModelSettings.PROTOCOL_OPENAI_RESPONSES.equals(protocol)) return "Responses";
+        if (AgentModelSettings.PROTOCOL_ANTHROPIC_MESSAGES.equals(protocol)) return "Anthropic";
+        return "OpenAI Chat";
+    }
+
+    private static int readableAccent(@NonNull AppThemeStyler.Palette palette) {
+        return palette.isDark ? palette.primary : palette.primaryButtonBg;
+    }
+
+    private static int withAlpha(int color, int alpha) {
+        int clamped = Math.max(0, Math.min(255, alpha));
+        return Color.argb(clamped, Color.red(color), Color.green(color), Color.blue(color));
     }
 
     @NonNull
