@@ -51,6 +51,7 @@ import com.google.gson.JsonObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -62,6 +63,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class PilgrimDiaryActivity extends AppCompatActivity {
 
@@ -71,6 +74,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private static final String FILTER_ANIME = "动漫巡礼";
     private static final String FILTER_DOMESTIC = "国内旅行";
     private static final int MAX_WORK_CHIPS = 3;
+    private static final Pattern DESCRIPTION_COORD_PATTERN = Pattern.compile(
+            "(-?\\d{1,2}\\.\\d{3,})\\s*[,，\\s]+\\s*(-?\\d{1,3}\\.\\d{3,})"
+    );
 
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
     private final List<PilgrimRecord> currentRecords = new ArrayList<>();
@@ -105,6 +111,16 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     uri -> {
                         if (uri != null) {
                             performDiaryBackupRestore(uri);
+                        }
+                    }
+            );
+
+    private final ActivityResultLauncher<String> createDiaryGpxLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument(PilgrimGpxKmlHelper.MIME_GPX),
+                    uri -> {
+                        if (uri != null) {
+                            performDiaryGpxExport(uri);
                         }
                     }
             );
@@ -1530,6 +1546,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         TextView tvDetailTime = detailView.findViewById(R.id.tvDetailTime);
         TextView tvDetailDescription = detailView.findViewById(R.id.tvDetailDescription);
         MaterialButton btnDetailNavigate = detailView.findViewById(R.id.btnDetailNavigate);
+        MaterialButton btnDetailTaxiCard = detailView.findViewById(R.id.btnDetailTaxiCard);
         MaterialButton btnDetailAskAgent = detailView.findViewById(R.id.btnDetailAskAgent);
         MaterialButton btnDetailClose = detailView.findViewById(R.id.btnDetailClose);
         MaterialButton btnDetailDelete = detailView.findViewById(R.id.btnDetailDelete);
@@ -1579,6 +1596,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                 ColorStateList.valueOf(readableAccent)
         );
         styleDetailQuickActionButton(btnDetailNavigate, palette, readableAccent);
+        styleDetailQuickActionButton(btnDetailTaxiCard, palette, readableAccent);
         styleDetailQuickActionButton(btnDetailAskAgent, palette, readableAccent);
         if (btnDetailShareCard != null) {
             btnDetailShareCard.setTextColor(readableAccent);
@@ -1595,6 +1613,23 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             btnDetailNavigate.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 openMapNavigation(navTarget);
+            });
+        }
+        if (btnDetailTaxiCard != null) {
+            UiMotionHelper.attachSpringPress(btnDetailTaxiCard);
+            btnDetailTaxiCard.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                double[] coords = resolveRecordCoordinates(record, false);
+                Double lat = coords != null ? coords[0] : null;
+                Double lng = coords != null ? coords[1] : null;
+                PilgrimTaxiCardHelper.TaxiCardPayload payload = PilgrimTaxiCardHelper.buildPayload(
+                        chooseFirstNonBlank(record.locationName, record.animeName, "目的地"),
+                        record.locationName,
+                        record.animeName,
+                        lat,
+                        lng
+                );
+                PilgrimTaxiCardHelper.show(PilgrimDiaryActivity.this, payload);
             });
         }
         if (btnDetailAskAgent != null) {
@@ -1980,25 +2015,159 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         AppThemeStyler.showChoiceBottomSheet(
                 this,
                 "导出与备份巡礼手帐",
-                "生成高清竖版战绩长图、导出归档或进行完整 ZIP 备份恢复",
-                new String[] {"生成巡礼战绩长图", "导出手帐数据文件", "完整备份与恢复 (.zip)"},
+                "生成高清竖版战绩长图、导出 GPX 轨迹或进行完整 ZIP 备份恢复",
+                new String[] {
+                        "生成巡礼战绩长图",
+                        "导出手帐数据文件",
+                        "完整备份与恢复 (.zip)",
+                        "导出足迹 GPX 轨迹 (.gpx)"
+                },
                 new String[] {
                         "直存系统相册「巡礼相机」或分享高清竖版手帐长图",
                         "导出原本的巡礼记录归档文件以便备份分享",
-                        "打包文字与实拍图，支持跨机无损去重恢复"
+                        "打包文字与实拍图，支持跨机无损去重恢复",
+                        "将含坐标的巡礼足迹导出为标准 GPX 1.1 轨迹文件"
                 },
-                new String[] {"long_image", "data_file", "backup_zip"},
+                new String[] {"long_image", "data_file", "backup_zip", "gpx_export"},
                 "",
                 selected -> {
                     if ("long_image".equals(selected)) {
                         openDiaryLongImageSheet();
                     } else if ("backup_zip".equals(selected)) {
                         openBackupRestoreSheet();
+                    } else if ("gpx_export".equals(selected)) {
+                        launchDiaryGpxExport();
                     } else {
                         showExportFormatDialog();
                     }
                 }
         );
+    }
+
+    private void launchDiaryGpxExport() {
+        if (currentRecords.isEmpty()) {
+            AppFeedbackBarHelper.show(this, "暂无可导出的巡礼日记", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        try {
+            String fileName = PilgrimGpxKmlHelper.buildExportFileName(
+                    "pilgrim_diary",
+                    "gpx",
+                    System.currentTimeMillis()
+            );
+            createDiaryGpxLauncher.launch(fileName);
+        } catch (Exception e) {
+            AppFeedbackBarHelper.show(this, "未找到可用的系统文件保存器", AppFeedbackBarHelper.Tone.ERROR);
+        }
+    }
+
+    private void performDiaryGpxExport(@NonNull Uri targetUri) {
+        final List<PilgrimRecord> snapshot = new ArrayList<>(currentRecords);
+        if (snapshot.isEmpty()) {
+            AppFeedbackBarHelper.show(this, "暂无可导出的巡礼日记", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        AppFeedbackBarHelper.show(this, "正在整理足迹坐标并生成 GPX 轨迹…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        backgroundExecutor.execute(() -> {
+            try {
+                List<PilgrimRecord> chronological = sortChronologicalOldestFirst(snapshot);
+                List<PilgrimGpxKmlHelper.TrackWaypoint> waypoints = new ArrayList<>();
+                for (PilgrimRecord rec : chronological) {
+                    if (rec == null) {
+                        continue;
+                    }
+                    double[] coords = resolveRecordCoordinates(rec, true);
+                    if (coords == null) {
+                        continue;
+                    }
+                    String name = chooseFirstNonBlank(rec.locationName, rec.animeName, "巡礼足迹");
+                    String desc = chooseFirstNonBlank(rec.animeName, rec.description, "");
+                    waypoints.add(new PilgrimGpxKmlHelper.TrackWaypoint(
+                            name,
+                            desc,
+                            coords[0],
+                            coords[1]
+                    ));
+                }
+                if (waypoints.isEmpty()) {
+                    runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            "当前手帐暂不含 GPS 坐标，请保存带定位信息的巡礼照片后再试",
+                            AppFeedbackBarHelper.Tone.WARNING
+                    ));
+                    return;
+                }
+                String gpxXml = PilgrimGpxKmlHelper.exportToGpx(
+                        "巡礼手帐足迹",
+                        waypoints,
+                        System.currentTimeMillis()
+                );
+                try (OutputStream out = getContentResolver().openOutputStream(targetUri)) {
+                    if (out == null) {
+                        throw new IllegalStateException("无法写入目标文件");
+                    }
+                    out.write(gpxXml.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                final int exportedCount = waypoints.size();
+                runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
+                        PilgrimDiaryActivity.this,
+                        "已导出足迹 GPX 轨迹（共 " + exportedCount + " 个坐标点）",
+                        AppFeedbackBarHelper.Tone.SUCCESS
+                ));
+            } catch (Exception e) {
+                String detail = e.getMessage();
+                String errMsg = isBlank(detail) ? "导出 GPX 轨迹失败，请稍后重试" : ("导出 GPX 失败：" + detail.trim());
+                runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
+                        PilgrimDiaryActivity.this,
+                        errMsg,
+                        AppFeedbackBarHelper.Tone.ERROR
+                ));
+            }
+        });
+    }
+
+    @Nullable
+    private double[] resolveRecordCoordinates(
+            @NonNull PilgrimRecord record,
+            boolean allowBlockingExifLookup
+    ) {
+        if (!isBlank(record.localImageUri)) {
+            String uriKey = record.localImageUri.trim();
+            PhotoExifMetadataHelper.ExifPhotoInfo cached = exifGpsCache.get(uriKey);
+            if (cached == null && allowBlockingExifLookup) {
+                try {
+                    cached = PhotoExifMetadataHelper.extractFromUri(getApplicationContext(), Uri.parse(uriKey));
+                } catch (Throwable ignored) {
+                    cached = PhotoExifMetadataHelper.ExifPhotoInfo.empty();
+                }
+                exifGpsCache.put(uriKey, cached);
+            }
+            if (cached != null && cached.isValid()) {
+                return new double[] {cached.latitude, cached.longitude};
+            }
+        }
+        return extractCoordinatesFromDescription(record.description);
+    }
+
+    @Nullable
+    private double[] extractCoordinatesFromDescription(@Nullable String description) {
+        if (isBlank(description)) {
+            return null;
+        }
+        Matcher matcher = DESCRIPTION_COORD_PATTERN.matcher(description);
+        while (matcher.find()) {
+            try {
+                double first = Double.parseDouble(matcher.group(1));
+                double second = Double.parseDouble(matcher.group(2));
+                if (TravelDepartureHelper.isValidCoordinatePair(first, second)) {
+                    return new double[] {first, second};
+                }
+            } catch (NumberFormatException ignored) {
+                // Skip malformed number pair
+            }
+        }
+        return null;
     }
 
     private void openBackupRestoreSheet() {

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.util.Log;
@@ -152,6 +153,75 @@ final class MainLocationSheetHelper {
         }
 
         MaterialButton btnCancel = sheetView.findViewById(R.id.btnLocationSheetCancel);
+        if (sheetView instanceof LinearLayout) {
+            LinearLayout sheetRoot = (LinearLayout) sheetView;
+            MaterialButton btnTaxiCard = new MaterialButton(activity);
+            btnTaxiCard.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            btnTaxiCard.setText("出示问路大字卡");
+            btnTaxiCard.setAllCaps(false);
+            btnTaxiCard.setTextSize(14f);
+            btnTaxiCard.setTypeface(null, Typeface.BOLD);
+            btnTaxiCard.setInsetTop(0);
+            btnTaxiCard.setInsetBottom(0);
+            btnTaxiCard.setMinHeight(dp(activity, 46));
+            btnTaxiCard.setCornerRadius(dp(activity, 16));
+            btnTaxiCard.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+            btnTaxiCard.setTextColor(palette.textPrimary);
+            btnTaxiCard.setIconResource(R.drawable.ic_compass_domestic);
+            btnTaxiCard.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+            btnTaxiCard.setIconPadding(dp(activity, 7));
+            btnTaxiCard.setIconSize(dp(activity, 17));
+            btnTaxiCard.setIconTint(ColorStateList.valueOf(palette.primary));
+            btnTaxiCard.setStrokeWidth(Math.max(1, dp(activity, 1)));
+            btnTaxiCard.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btnTaxiCard.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+            UiMotionHelper.attachSpringPress(btnTaxiCard);
+
+            LocationSearchClient.LocationResult primaryCandidate =
+                    (!choices.isEmpty() && choices.get(0) != null) ? choices.get(0) : locationResult;
+            String taxiPlaceName = chooseFirstNonBlank(
+                    displayName,
+                    primaryCandidate.getName(),
+                    locationResult.getName(),
+                    "目的地"
+            );
+            String taxiAddress = chooseFirstNonBlank(
+                    primaryCandidate.getAddress(),
+                    locationResult.getAddress()
+            );
+            String taxiSubtitle = isDomestic ? "国内地标" : "动漫圣地巡礼";
+            Double taxiLat = primaryCandidate.hasCoordinates()
+                    ? primaryCandidate.getLatitude()
+                    : (locationResult.hasCoordinates() ? locationResult.getLatitude() : null);
+            Double taxiLng = primaryCandidate.hasCoordinates()
+                    ? primaryCandidate.getLongitude()
+                    : (locationResult.hasCoordinates() ? locationResult.getLongitude() : null);
+
+            btnTaxiCard.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                PilgrimTaxiCardHelper.TaxiCardPayload payload = PilgrimTaxiCardHelper.buildPayload(
+                        taxiPlaceName,
+                        taxiAddress,
+                        taxiSubtitle,
+                        taxiLat,
+                        taxiLng
+                );
+                PilgrimTaxiCardHelper.show(activity, payload);
+            });
+
+            LinearLayout.LayoutParams taxiLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            taxiLp.topMargin = dp(activity, 8);
+            int cancelIndex = btnCancel != null ? sheetRoot.indexOfChild(btnCancel) : -1;
+            if (cancelIndex >= 0) {
+                sheetRoot.addView(btnTaxiCard, cancelIndex, taxiLp);
+            } else {
+                sheetRoot.addView(btnTaxiCard, taxiLp);
+            }
+        }
+
         if (btnCancel != null) {
             btnCancel.setBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
             btnCancel.setTextColor(palette.textSecondary);

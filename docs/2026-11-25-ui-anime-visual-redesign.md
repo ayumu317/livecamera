@@ -669,3 +669,16 @@
 3. **待出行计划 · 近点指向罗盘与离线追光时刻表（`TravelPlanActivity.java`、`activity_travel_plan.xml`）**
    - 在 `cardTravelOnsiteRadar` 内联动前台姿态传感器（`onPause`/`onDestroy` 自动停表）实时显示指向罗盘表盘与转向距离提示；新增离线 `cardTravelSolarLightStrip` 摘要条及 5 主题「追光时刻表」BottomSheet，并向所有叠影相机入口自动透传目标站点经纬度。
 4. **验收记录**：零权限变更、零 Room 表结构改动、`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **54 suites / 330 tests / 0 failures**；`PJZ110` 全量 **20 套离线仪器测试（含 `Stage5BBearingAndSolarTest` 3/3）58/58 通过**并经用户真机确认；测后已自动清理临时 APK。
+
+---
+
+## 二十一、Stage 5C：离线巡礼急救包、全屏问路大字卡与 GPX/KML 路线互通（2026-12-31）
+
+1. **GPX 1.1 / KML 2.2 双向编解码与离线巡礼急救包（`PilgrimGpxKmlHelper.java`、`TravelOfflinePackHelper.java`）**
+   - 配套 `PilgrimGpxKmlHelperTest`（6/6）：纯 Java GPX 1.1 / KML 2.2 导出与解析，内置 XXE / 外部实体防护与 4 MB / 200 点位安全上限，支持与高德、Google My Maps、奥维、两步路等工具双向互通。
+   - 配套 `TravelOfflinePackHelperTest`（5/5）：按行程原子落盘 `files/offline_packs/plan_<id>.json`，一键并发预热浅/深色 `RouteMapTileLoader` 磁盘底图瓦片与站点缩略图，无网/飞行模式自动回退载入。
+2. **全屏通用问路大字卡与零权限智能降级播报（`PilgrimTaxiCardHelper.java`）**
+   - 配套 `PilgrimTaxiCardHelperTest`（6/6）：高亮高对比全屏卡片（自动提亮至 `0.92f` 并在关闭时恢复），自动区分日本/国内地点并采用通用礼貌问路短语（`すみません、ここへ行きたいです` / `您好，请问这里怎么走？谢谢！`），不限定特定人群；内置零权限 `TextToSpeech` 语音播报，在 ColorOS 缺失日语语音包时自动平滑降级为中文语音播报 `fallbackChineseTtsText`。
+3. **全场景接入与验收记录**
+   - `TravelPlanActivity` 新增工具栏「离线急救包」「GPX / KML」（含导入轨迹 `RouteTopologyCanvasView` 实时拓扑预览）及站点/雷达「问路卡」入口；`PilgrimDiaryActivity` 新增详情「问路卡」与足迹 GPX 导出；`MainLocationSheetHelper` 新增「出示问路大字卡」。零 `MainActivity.java` 改动、零 Room 表改动、零新增权限。
+   - **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **57 suites / 347 tests / 0 failures**；`PJZ110` 全量 **21 套件（62/62）及通用文案/降级播报专项复测 9/9 通过**并经用户实机确认；测后已自动删除临时 APK。

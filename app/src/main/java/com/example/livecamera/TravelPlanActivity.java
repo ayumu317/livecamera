@@ -4,9 +4,11 @@ import android.Manifest;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ClipDrawable;
@@ -19,6 +21,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -54,9 +57,18 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class TravelPlanActivity extends AppCompatActivity {
 
@@ -131,6 +143,8 @@ public class TravelPlanActivity extends AppCompatActivity {
     private MaterialButton btnToggleCompanionNotification;
     private MaterialButton btnToggleOnsiteRadar;
     private MaterialButton btnExportSystemCalendar;
+    private MaterialButton btnTravelOfflinePack;
+    private MaterialButton btnTravelGpxKml;
     private LinearLayout layoutTravelTopologyPanel;
     private RouteTopologyCanvasView viewTravelTopologyCanvas;
     private TextView tvTravelTopologyHint;
@@ -146,8 +160,11 @@ public class TravelPlanActivity extends AppCompatActivity {
     private TextView tvOnsiteRadarDirection;
     private TextView tvOnsiteRadarSunHint;
     private LinearLayout layoutOnsiteRadarActions;
+    private MaterialButton btnOnsiteRadarTaxiCard;
     private MaterialButton btnOnsiteRadarShoot;
     private MaterialButton btnOnsiteRadarCheckIn;
+    private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean offlinePackTaskRunning = false;
     private boolean travelTopologyExpanded = false;
     private boolean onsiteRadarActive = false;
     private boolean onsiteRadarLocating = false;
@@ -240,6 +257,36 @@ public class TravelPlanActivity extends AppCompatActivity {
                 }
             });
 
+    private final ActivityResultLauncher<String> createGpxLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument(PilgrimGpxKmlHelper.MIME_GPX),
+                    uri -> {
+                        if (uri != null) {
+                            performTravelGpxKmlExport(uri, false);
+                        }
+                    }
+            );
+
+    private final ActivityResultLauncher<String> createKmlLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument(PilgrimGpxKmlHelper.MIME_KML),
+                    uri -> {
+                        if (uri != null) {
+                            performTravelGpxKmlExport(uri, true);
+                        }
+                    }
+            );
+
+    private final ActivityResultLauncher<String[]> openGpxKmlLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.OpenDocument(),
+                    uri -> {
+                        if (uri != null) {
+                            performTravelGpxKmlImport(uri);
+                        }
+                    }
+            );
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -323,6 +370,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         if (tourInfoApiClient != null) {
             tourInfoApiClient.cancelAll();
         }
+        backgroundExecutor.shutdown();
     }
 
     @Override
@@ -419,6 +467,8 @@ public class TravelPlanActivity extends AppCompatActivity {
         btnToggleCompanionNotification = findViewById(R.id.btnToggleCompanionNotification);
         btnToggleOnsiteRadar = findViewById(R.id.btnToggleOnsiteRadar);
         btnExportSystemCalendar = findViewById(R.id.btnExportSystemCalendar);
+        btnTravelOfflinePack = findViewById(R.id.btnTravelOfflinePack);
+        btnTravelGpxKml = findViewById(R.id.btnTravelGpxKml);
         layoutTravelTopologyPanel = findViewById(R.id.layoutTravelTopologyPanel);
         viewTravelTopologyCanvas = findViewById(R.id.viewTravelTopologyCanvas);
         tvTravelTopologyHint = findViewById(R.id.tvTravelTopologyHint);
@@ -434,6 +484,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         tvOnsiteRadarDirection = findViewById(R.id.tvOnsiteRadarDirection);
         tvOnsiteRadarSunHint = findViewById(R.id.tvOnsiteRadarSunHint);
         layoutOnsiteRadarActions = findViewById(R.id.layoutOnsiteRadarActions);
+        btnOnsiteRadarTaxiCard = findViewById(R.id.btnOnsiteRadarTaxiCard);
         btnOnsiteRadarShoot = findViewById(R.id.btnOnsiteRadarShoot);
         btnOnsiteRadarCheckIn = findViewById(R.id.btnOnsiteRadarCheckIn);
         layoutTravelTimeline = findViewById(R.id.layoutTravelTimeline);
@@ -536,6 +587,20 @@ public class TravelPlanActivity extends AppCompatActivity {
                 requestOnsiteRadarLocationFix(true);
             });
         }
+        if (btnOnsiteRadarTaxiCard != null) {
+            UiMotionHelper.attachSpringPress(btnOnsiteRadarTaxiCard);
+            btnOnsiteRadarTaxiCard.setOnClickListener(view -> {
+                if (currentRadarSnapshot != null) {
+                    TourTravelAttractionResult target = currentRadarSnapshot.nearestUncheckedStop != null
+                            ? currentRadarSnapshot.nearestUncheckedStop
+                            : currentRadarSnapshot.nearestAnyStop;
+                    if (target != null) {
+                        UiMotionHelper.tick(view);
+                        openTaxiCardForStop(target);
+                    }
+                }
+            });
+        }
         if (btnOnsiteRadarShoot != null) {
             UiMotionHelper.attachSpringPress(btnOnsiteRadarShoot);
             btnOnsiteRadarShoot.setOnClickListener(view -> {
@@ -554,6 +619,20 @@ public class TravelPlanActivity extends AppCompatActivity {
             btnExportSystemCalendar.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 exportCurrentPlanToSystemCalendar();
+            });
+        }
+        if (btnTravelOfflinePack != null) {
+            UiMotionHelper.attachSpringPress(btnTravelOfflinePack);
+            btnTravelOfflinePack.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                showOfflinePackSheet();
+            });
+        }
+        if (btnTravelGpxKml != null) {
+            UiMotionHelper.attachSpringPress(btnTravelGpxKml);
+            btnTravelGpxKml.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                showGpxKmlActionSheet();
             });
         }
 
@@ -725,6 +804,12 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (btnExportSystemCalendar != null) {
             styleOutlinePillButton(btnExportSystemCalendar, palette);
+        }
+        if (btnTravelOfflinePack != null) {
+            updateOfflinePackButton(palette);
+        }
+        if (btnTravelGpxKml != null) {
+            styleOutlinePillButton(btnTravelGpxKml, palette);
         }
         if (tvTravelTopologyHint != null) {
             tvTravelTopologyHint.setTextColor(palette.textSecondary);
@@ -1002,6 +1087,22 @@ public class TravelPlanActivity extends AppCompatActivity {
                     if (isFinishing() || isDestroyed() || requestId != activeOverviewRequestId) {
                         return;
                     }
+                    TourTravelPlanOverviewResult cached =
+                            TravelOfflinePackHelper.loadCachedOverview(TravelPlanActivity.this, planId);
+                    if (cached != null && cached.getPlan() != null) {
+                        currentOverview = cached;
+                        updateHeaderBadge("离线模式");
+                        cardTravelPlanStatus.setVisibility(View.VISIBLE);
+                        pbTravelSync.setVisibility(View.GONE);
+                        tvTravelPlanStatus.setText("已载入离线巡礼急救包（无网/飞行模式可用）");
+                        renderPlanOverview(cached);
+                        AppFeedbackBarHelper.show(
+                                TravelPlanActivity.this,
+                                "已载入离线巡礼急救包（无网/飞行模式可用）",
+                                AppFeedbackBarHelper.Tone.SUCCESS
+                        );
+                        return;
+                    }
                     currentOverview = null;
                     showDetailFallbackText("计划详情暂时无法同步，请稍后重试。");
                 });
@@ -1188,6 +1289,7 @@ public class TravelPlanActivity extends AppCompatActivity {
             TextView btnStopMoveUp = nodeView.findViewById(R.id.btnStopMoveUp);
             TextView btnStopMoveDown = nodeView.findViewById(R.id.btnStopMoveDown);
             View viewStopActionDivider = nodeView.findViewById(R.id.viewStopActionDivider);
+            LinearLayout layoutStopQuickActions = nodeView.findViewById(R.id.layoutStopQuickActions);
             TextView btnStopActionNavigate = nodeView.findViewById(R.id.btnStopActionNavigate);
             TextView btnStopActionRecognize = nodeView.findViewById(R.id.btnStopActionRecognize);
             TextView btnStopActionGhostCamera = nodeView.findViewById(R.id.btnStopActionGhostCamera);
@@ -1348,6 +1450,9 @@ public class TravelPlanActivity extends AppCompatActivity {
             }
 
             if (btnStopActionNavigate != null) {
+                btnStopActionNavigate.setText("导航");
+                btnStopActionNavigate.setTextSize(11f);
+                btnStopActionNavigate.setPadding(dp(3), dp(6), dp(3), dp(6));
                 styleStopQuickActionPill(btnStopActionNavigate, true, palette);
                 UiMotionHelper.attachSpringPress(btnStopActionNavigate);
                 btnStopActionNavigate.setOnClickListener(view -> {
@@ -1356,6 +1461,9 @@ public class TravelPlanActivity extends AppCompatActivity {
                 });
             }
             if (btnStopActionRecognize != null) {
+                btnStopActionRecognize.setText("识图");
+                btnStopActionRecognize.setTextSize(11f);
+                btnStopActionRecognize.setPadding(dp(3), dp(6), dp(3), dp(6));
                 styleStopQuickActionPill(btnStopActionRecognize, false, palette);
                 UiMotionHelper.attachSpringPress(btnStopActionRecognize);
                 btnStopActionRecognize.setOnClickListener(view -> {
@@ -1364,6 +1472,8 @@ public class TravelPlanActivity extends AppCompatActivity {
                 });
             }
             if (btnStopActionGhostCamera != null) {
+                btnStopActionGhostCamera.setTextSize(11f);
+                btnStopActionGhostCamera.setPadding(dp(3), dp(6), dp(3), dp(6));
                 styleStopQuickActionPill(btnStopActionGhostCamera, false, palette);
                 UiMotionHelper.attachSpringPress(btnStopActionGhostCamera);
                 btnStopActionGhostCamera.setOnClickListener(view -> {
@@ -1371,7 +1481,43 @@ public class TravelPlanActivity extends AppCompatActivity {
                     openGhostCameraForStop(attraction);
                 });
             }
+            if (layoutStopQuickActions != null) {
+                TextView btnStopActionTaxiCard = new TextView(this);
+                btnStopActionTaxiCard.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+                btnStopActionTaxiCard.setText("问路卡");
+                btnStopActionTaxiCard.setTextSize(11f);
+                btnStopActionTaxiCard.setTypeface(null, Typeface.BOLD);
+                btnStopActionTaxiCard.setIncludeFontPadding(false);
+                btnStopActionTaxiCard.setGravity(Gravity.CENTER);
+                btnStopActionTaxiCard.setMaxLines(1);
+                btnStopActionTaxiCard.setEllipsize(TextUtils.TruncateAt.END);
+                btnStopActionTaxiCard.setMinWidth(0);
+                btnStopActionTaxiCard.setMinHeight(dp(32));
+                btnStopActionTaxiCard.setPadding(dp(3), dp(6), dp(3), dp(6));
+                btnStopActionTaxiCard.setClickable(true);
+                btnStopActionTaxiCard.setFocusable(true);
+                styleStopQuickActionPill(btnStopActionTaxiCard, false, palette);
+                UiMotionHelper.attachSpringPress(btnStopActionTaxiCard);
+                btnStopActionTaxiCard.setOnClickListener(view -> {
+                    UiMotionHelper.tick(view);
+                    openTaxiCardForStop(attraction);
+                });
+                LinearLayout.LayoutParams taxiLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+                );
+                taxiLp.setMarginEnd(dp(4));
+                int insertIndex = btnStopActionAskAgent != null
+                        ? layoutStopQuickActions.indexOfChild(btnStopActionAskAgent)
+                        : -1;
+                if (insertIndex >= 0) {
+                    layoutStopQuickActions.addView(btnStopActionTaxiCard, insertIndex, taxiLp);
+                } else {
+                    layoutStopQuickActions.addView(btnStopActionTaxiCard, taxiLp);
+                }
+            }
             if (btnStopActionAskAgent != null) {
+                btnStopActionAskAgent.setTextSize(11f);
+                btnStopActionAskAgent.setPadding(dp(3), dp(6), dp(3), dp(6));
                 styleStopQuickActionPill(btnStopActionAskAgent, false, palette);
                 UiMotionHelper.attachSpringPress(btnStopActionAskAgent);
                 btnStopActionAskAgent.setOnClickListener(view -> {
@@ -1441,6 +1587,8 @@ public class TravelPlanActivity extends AppCompatActivity {
         boolean canToggleCompanion = hasSelectedPlan && !stops.isEmpty();
         boolean canShowOnsiteRadar = !stops.isEmpty();
         boolean canExportCalendar = hasSelectedPlan;
+        boolean canShowOfflinePack = hasSelectedPlan;
+        boolean canShowGpxKml = hasSelectedPlan || !stops.isEmpty();
 
         syncCurrentPlanShortcut(stops, summary);
         refreshTravelTopologyView(stops, palette);
@@ -1495,6 +1643,18 @@ public class TravelPlanActivity extends AppCompatActivity {
                 styleOutlinePillButton(btnExportSystemCalendar, palette);
             }
         }
+        if (btnTravelOfflinePack != null) {
+            btnTravelOfflinePack.setVisibility(canShowOfflinePack ? View.VISIBLE : View.GONE);
+            if (canShowOfflinePack) {
+                updateOfflinePackButton(palette);
+            }
+        }
+        if (btnTravelGpxKml != null) {
+            btnTravelGpxKml.setVisibility(canShowGpxKml ? View.VISIBLE : View.GONE);
+            if (canShowGpxKml) {
+                styleOutlinePillButton(btnTravelGpxKml, palette);
+            }
+        }
         if (layoutDepartureRouteTools != null) {
             layoutDepartureRouteTools.setVisibility(
                     (canSortByNearest
@@ -1503,7 +1663,9 @@ public class TravelPlanActivity extends AppCompatActivity {
                             || canPinShortcut
                             || canToggleCompanion
                             || canShowOnsiteRadar
-                            || canExportCalendar)
+                            || canExportCalendar
+                            || canShowOfflinePack
+                            || canShowGpxKml)
                             ? View.VISIBLE
                             : View.GONE
             );
@@ -2152,8 +2314,15 @@ public class TravelPlanActivity extends AppCompatActivity {
             layoutOnsiteRadarActions.setVisibility(hasArrival ? View.VISIBLE : View.GONE);
         }
         if (hasArrival) {
+            int emeraldText = emeraldTextColor(palette);
+            if (btnOnsiteRadarTaxiCard != null) {
+                btnOnsiteRadarTaxiCard.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
+                btnOnsiteRadarTaxiCard.setTextColor(emeraldText);
+                btnOnsiteRadarTaxiCard.setStrokeWidth(Math.max(1, dp(1)));
+                btnOnsiteRadarTaxiCard.setStrokeColor(ColorStateList.valueOf(emeraldStrokeColor(palette)));
+                btnOnsiteRadarTaxiCard.setRippleColor(ColorStateList.valueOf(withAlpha(emeraldSolidColor(palette), 38)));
+            }
             if (btnOnsiteRadarShoot != null) {
-                int emeraldText = emeraldTextColor(palette);
                 btnOnsiteRadarShoot.setBackgroundTintList(ColorStateList.valueOf(palette.surface));
                 btnOnsiteRadarShoot.setTextColor(emeraldText);
                 btnOnsiteRadarShoot.setStrokeWidth(Math.max(1, dp(1)));
@@ -2755,6 +2924,779 @@ public class TravelPlanActivity extends AppCompatActivity {
         } catch (ActivityNotFoundException e) {
             showToast("未检测到系统日历应用");
         }
+    }
+
+    private void openTaxiCardForStop(@NonNull TourTravelAttractionResult stop) {
+        String planName = (currentOverview != null && currentOverview.getPlan() != null)
+                ? trimOrEmpty(currentOverview.getPlan().getPlanName())
+                : "";
+        PilgrimTaxiCardHelper.TaxiCardPayload payload = PilgrimTaxiCardHelper.buildPayload(
+                stop.getAttractionName(),
+                stop.getAddress(),
+                planName,
+                stop.getLatitude(),
+                stop.getLongitude()
+        );
+        PilgrimTaxiCardHelper.show(this, payload);
+    }
+
+    private void updateOfflinePackButton(@NonNull AppThemeStyler.Palette palette) {
+        if (btnTravelOfflinePack == null) {
+            return;
+        }
+        TravelOfflinePackHelper.OfflinePackSummary summary = selectedPlanId > 0
+                ? TravelOfflinePackHelper.readPackSummary(this, selectedPlanId)
+                : null;
+        if (summary != null) {
+            btnTravelOfflinePack.setText("✓ 已备离线包");
+            int emeraldText = emeraldTextColor(palette);
+            btnTravelOfflinePack.setBackgroundTintList(ColorStateList.valueOf(emeraldSoftBgColor(palette)));
+            btnTravelOfflinePack.setTextColor(emeraldText);
+            btnTravelOfflinePack.setIconTint(ColorStateList.valueOf(emeraldText));
+            btnTravelOfflinePack.setStrokeWidth(Math.max(1, dp(1)));
+            btnTravelOfflinePack.setStrokeColor(ColorStateList.valueOf(emeraldStrokeColor(palette)));
+            btnTravelOfflinePack.setRippleColor(ColorStateList.valueOf(withAlpha(emeraldSolidColor(palette), 42)));
+        } else {
+            btnTravelOfflinePack.setText("离线急救包");
+            styleOutlinePillButton(btnTravelOfflinePack, palette);
+        }
+    }
+
+    void showOfflinePackSheet() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (selectedPlanId <= 0 || currentOverview == null || currentOverview.getPlan() == null) {
+            AppFeedbackBarHelper.show(this, "请先选择一条待出行路线", AppFeedbackBarHelper.Tone.WARNING);
+            return;
+        }
+        final int planId = selectedPlanId;
+        final TourTravelPlanOverviewResult overviewSnapshot = currentOverview;
+        final String planName = valueOrDefault(overviewSnapshot.getPlan().getPlanName(), "巡礼计划");
+        final AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        final BottomSheetDialog dialog = new BottomSheetDialog(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(24));
+
+        View handle = new View(this);
+        handle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setShape(GradientDrawable.RECTANGLE);
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(14);
+        root.addView(handle, handleLp);
+
+        TextView tvEyebrow = new TextView(this);
+        tvEyebrow.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvEyebrow.setText("✦ 行前离线急救包 · 无网 / 飞行模式可用");
+        tvEyebrow.setTextColor(palette.primary);
+        tvEyebrow.setTextSize(12f);
+        tvEyebrow.setTypeface(null, Typeface.BOLD);
+        root.addView(tvEyebrow);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvTitle.setText(planName);
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(18.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = dp(6);
+        root.addView(tvTitle, titleLp);
+
+        // Status inset card
+        LinearLayout statusCard = new LinearLayout(this);
+        statusCard.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        statusCard.setOrientation(LinearLayout.VERTICAL);
+        statusCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        styleInsetContainer(statusCard, palette);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = dp(14);
+        root.addView(statusCard, statusLp);
+
+        final TextView tvStatusBadge = new TextView(this);
+        tvStatusBadge.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvStatusBadge.setTextSize(13.5f);
+        tvStatusBadge.setTypeface(null, Typeface.BOLD);
+        statusCard.addView(tvStatusBadge);
+
+        final TextView tvStatusDetail = new TextView(this);
+        tvStatusDetail.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvStatusDetail.setTextColor(palette.textSecondary);
+        tvStatusDetail.setTextSize(12.5f);
+        tvStatusDetail.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        detailLp.topMargin = dp(6);
+        statusCard.addView(tvStatusDetail, detailLp);
+
+        // Inline progress block (visible while building offline pack)
+        final LinearLayout layoutProgress = new LinearLayout(this);
+        layoutProgress.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        layoutProgress.setOrientation(LinearLayout.VERTICAL);
+        layoutProgress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progBlockLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        progBlockLp.topMargin = dp(14);
+        root.addView(layoutProgress, progBlockLp);
+
+        final TextView tvProgressLabel = new TextView(this);
+        tvProgressLabel.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvProgressLabel.setText("正在准备离线急救包…");
+        tvProgressLabel.setTextColor(palette.textPrimary);
+        tvProgressLabel.setTextSize(12.5f);
+        tvProgressLabel.setTypeface(null, Typeface.BOLD);
+        layoutProgress.addView(tvProgressLabel);
+
+        final ProgressBar pbPack = new ProgressBar(
+                this,
+                null,
+                android.R.attr.progressBarStyleHorizontal
+        );
+        pbPack.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        pbPack.setMax(100);
+        pbPack.setProgress(0);
+        applyDepartureProgressBarDrawable(pbPack, false, palette);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(7));
+        pbLp.topMargin = dp(8);
+        layoutProgress.addView(pbPack, pbLp);
+
+        // Primary build CTA
+        final MaterialButton btnBuildPack = new MaterialButton(this);
+        btnBuildPack.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnBuildPack.setAllCaps(false);
+        btnBuildPack.setTextSize(15f);
+        btnBuildPack.setTypeface(null, Typeface.BOLD);
+        btnBuildPack.setInsetTop(0);
+        btnBuildPack.setInsetBottom(0);
+        btnBuildPack.setMinHeight(dp(48));
+        btnBuildPack.setCornerRadius(dp(16));
+        AppThemeStyler.stylePrimaryFilledButton(btnBuildPack, palette);
+        UiMotionHelper.attachSpringPress(btnBuildPack);
+        LinearLayout.LayoutParams buildLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        buildLp.topMargin = dp(16);
+        root.addView(btnBuildPack, buildLp);
+
+        // Outlined clear CTA (shown only when cached)
+        final MaterialButton btnClearPack = new MaterialButton(this);
+        btnClearPack.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnClearPack.setText("清除离线缓存");
+        btnClearPack.setAllCaps(false);
+        btnClearPack.setTextSize(14f);
+        btnClearPack.setTypeface(null, Typeface.BOLD);
+        btnClearPack.setInsetTop(0);
+        btnClearPack.setInsetBottom(0);
+        btnClearPack.setMinHeight(dp(44));
+        btnClearPack.setCornerRadius(dp(16));
+        btnClearPack.setBackgroundTintList(ColorStateList.valueOf(dangerBgColor(palette)));
+        btnClearPack.setTextColor(dangerTextColor(palette));
+        btnClearPack.setStrokeWidth(Math.max(1, dp(1)));
+        btnClearPack.setStrokeColor(ColorStateList.valueOf(dangerStrokeColor(palette)));
+        btnClearPack.setRippleColor(ColorStateList.valueOf(withAlpha(dangerStrokeColor(palette), 38)));
+        UiMotionHelper.attachSpringPress(btnClearPack);
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clearLp.topMargin = dp(10);
+        root.addView(btnClearPack, clearLp);
+
+        final Runnable refreshPackUi = () -> {
+            TravelOfflinePackHelper.OfflinePackSummary summary =
+                    TravelOfflinePackHelper.readPackSummary(TravelPlanActivity.this, planId);
+            if (summary != null) {
+                tvStatusBadge.setText("✓ " + summary.formatStatusLabel());
+                tvStatusBadge.setTextColor(emeraldTextColor(palette));
+                String savedAt = summary.savedAtMs > 0L
+                        ? new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                                .format(new Date(summary.savedAtMs))
+                        : "刚刚";
+                tvStatusDetail.setText(String.format(
+                        Locale.CHINA,
+                        "已缓存 %d 个站点、%d 组拓扑底图与 %d 张参考图 · 更新于 %s。\n在信号薄弱或飞行模式下选择本路线将自动载入此离线急救包。",
+                        summary.stopCount,
+                        summary.cachedMapTiles,
+                        summary.cachedImages,
+                        savedAt
+                ));
+                btnBuildPack.setText("一键备好离线急救包");
+                btnClearPack.setVisibility(View.VISIBLE);
+            } else {
+                tvStatusBadge.setText("尚未备好离线急救包");
+                tvStatusBadge.setTextColor(palette.textPrimary);
+                tvStatusDetail.setText(String.format(
+                        Locale.CHINA,
+                        "将一键离线保存本计划全部 %d 个站点坐标、简介，并预热明/暗双主题路线拓扑底图，海外漫游或无网飞行模式也可顺畅查看。",
+                        currentDisplayedStops.size()
+                ));
+                btnBuildPack.setText("一键备好离线急救包");
+                btnClearPack.setVisibility(View.GONE);
+            }
+            updateOfflinePackButton(palette);
+        };
+        refreshPackUi.run();
+
+        btnBuildPack.setOnClickListener(view -> {
+            if (offlinePackTaskRunning) {
+                return;
+            }
+            UiMotionHelper.confirm(view);
+            offlinePackTaskRunning = true;
+            btnBuildPack.setEnabled(false);
+            btnClearPack.setEnabled(false);
+            layoutProgress.setVisibility(View.VISIBLE);
+            pbPack.setProgress(8);
+            tvProgressLabel.setText("正在保存行程数据与预热离线底图…");
+
+            final Context appContext = getApplicationContext();
+            backgroundExecutor.execute(() -> {
+                try {
+                    TravelOfflinePackHelper.OfflinePackSummary savedSummary =
+                            TravelOfflinePackHelper.buildAndCacheOfflinePack(
+                                    appContext,
+                                    overviewSnapshot,
+                                    (percent, stepLabel) -> runOnUiThread(() -> {
+                                        if (isFinishing() || isDestroyed() || !dialog.isShowing()) {
+                                            return;
+                                        }
+                                        int clamped = Math.max(0, Math.min(100, percent));
+                                        pbPack.setProgress(clamped);
+                                        if (!isBlank(stepLabel)) {
+                                            tvProgressLabel.setText(stepLabel + " (" + clamped + "%)");
+                                        }
+                                    })
+                            );
+                    runOnUiThread(() -> {
+                        offlinePackTaskRunning = false;
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (dialog.isShowing()) {
+                            pbPack.setProgress(100);
+                            applyDepartureProgressBarDrawable(pbPack, true, palette);
+                            tvProgressLabel.setText("✓ 离线急救包已备好");
+                            btnBuildPack.setEnabled(true);
+                            btnClearPack.setEnabled(true);
+                            refreshPackUi.run();
+                        } else {
+                            updateOfflinePackButton(AppThemeStyler.resolvePalette(TravelPlanActivity.this));
+                        }
+                        AppFeedbackBarHelper.show(
+                                TravelPlanActivity.this,
+                                "离线急救包已就绪：" + savedSummary.formatStatusLabel(),
+                                AppFeedbackBarHelper.Tone.SUCCESS
+                        );
+                    });
+                } catch (Exception e) {
+                    String err = isBlank(e.getMessage()) ? "离线缓存准备失败，请稍后重试" : e.getMessage().trim();
+                    runOnUiThread(() -> {
+                        offlinePackTaskRunning = false;
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (dialog.isShowing()) {
+                            layoutProgress.setVisibility(View.GONE);
+                            btnBuildPack.setEnabled(true);
+                            btnClearPack.setEnabled(true);
+                        }
+                        AppFeedbackBarHelper.show(
+                                TravelPlanActivity.this,
+                                err,
+                                AppFeedbackBarHelper.Tone.ERROR
+                        );
+                    });
+                }
+            });
+        });
+
+        btnClearPack.setOnClickListener(view -> {
+            if (offlinePackTaskRunning) {
+                return;
+            }
+            UiMotionHelper.tick(view);
+            boolean deleted = TravelOfflinePackHelper.deletePack(TravelPlanActivity.this, planId);
+            layoutProgress.setVisibility(View.GONE);
+            refreshPackUi.run();
+            AppFeedbackBarHelper.show(
+                    TravelPlanActivity.this,
+                    deleted ? "已清除本路线离线急救包缓存" : "未找到可清除的离线缓存",
+                    AppFeedbackBarHelper.Tone.NEUTRAL
+            );
+        });
+
+        AppThemeStyler.applyToBottomSheet(this, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    void showGpxKmlActionSheet() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        String planName = (currentOverview != null && currentOverview.getPlan() != null)
+                ? valueOrDefault(currentOverview.getPlan().getPlanName(), "pilgrim_route")
+                : "pilgrim_route";
+        AppThemeStyler.showChoiceBottomSheet(
+                this,
+                "GPX / KML 轨迹互通",
+                "免存储权限导出标准户外轨迹文件，或导入本地 GPX / KML 轨迹预览",
+                new String[] {
+                        "导出 GPX 1.1 轨迹 (.gpx)",
+                        "导出 KML 路线 (.kml)",
+                        "导入 GPX / KML 轨迹预览"
+                },
+                new String[] {
+                        "兼容主流 GPS / 户外地图与轨迹记录工具",
+                        "兼容 Google Earth 与谷歌我的地图路线图层",
+                        "解析本地轨迹文件，预览路线拓扑并一键出示问路卡或导航"
+                },
+                new String[] {"export_gpx", "export_kml", "import_track"},
+                "",
+                selected -> {
+                    if ("export_gpx".equals(selected)) {
+                        if (PilgrimGpxKmlHelper.fromTravelStops(currentDisplayedStops).isEmpty()) {
+                            AppFeedbackBarHelper.show(
+                                    this,
+                                    "当前计划暂无含坐标的站点，无法导出 GPX 轨迹",
+                                    AppFeedbackBarHelper.Tone.WARNING
+                            );
+                            return;
+                        }
+                        try {
+                            createGpxLauncher.launch(PilgrimGpxKmlHelper.buildExportFileName(
+                                    planName, "gpx", System.currentTimeMillis()));
+                        } catch (Exception e) {
+                            AppFeedbackBarHelper.show(this, "未找到可用的系统文件保存器", AppFeedbackBarHelper.Tone.ERROR);
+                        }
+                    } else if ("export_kml".equals(selected)) {
+                        if (PilgrimGpxKmlHelper.fromTravelStops(currentDisplayedStops).isEmpty()) {
+                            AppFeedbackBarHelper.show(
+                                    this,
+                                    "当前计划暂无含坐标的站点，无法导出 KML 路线",
+                                    AppFeedbackBarHelper.Tone.WARNING
+                            );
+                            return;
+                        }
+                        try {
+                            createKmlLauncher.launch(PilgrimGpxKmlHelper.buildExportFileName(
+                                    planName, "kml", System.currentTimeMillis()));
+                        } catch (Exception e) {
+                            AppFeedbackBarHelper.show(this, "未找到可用的系统文件保存器", AppFeedbackBarHelper.Tone.ERROR);
+                        }
+                    } else if ("import_track".equals(selected)) {
+                        try {
+                            openGpxKmlLauncher.launch(new String[] {"*/*"});
+                        } catch (Exception e) {
+                            AppFeedbackBarHelper.show(this, "未找到可用的系统文件选择器", AppFeedbackBarHelper.Tone.ERROR);
+                        }
+                    }
+                }
+        );
+    }
+
+    private void performTravelGpxKmlExport(@NonNull Uri targetUri, boolean asKml) {
+        final List<TourTravelAttractionResult> stopsSnapshot = new ArrayList<>(currentDisplayedStops);
+        final String planName = (currentOverview != null && currentOverview.getPlan() != null)
+                ? valueOrDefault(currentOverview.getPlan().getPlanName(), "巡礼行程")
+                : "巡礼行程";
+        backgroundExecutor.execute(() -> {
+            try {
+                List<PilgrimGpxKmlHelper.TrackWaypoint> waypoints =
+                        PilgrimGpxKmlHelper.fromTravelStops(stopsSnapshot);
+                if (waypoints.isEmpty()) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) {
+                            AppFeedbackBarHelper.show(
+                                    TravelPlanActivity.this,
+                                    "当前行程暂无有效坐标站点",
+                                    AppFeedbackBarHelper.Tone.WARNING
+                            );
+                        }
+                    });
+                    return;
+                }
+                String xml = asKml
+                        ? PilgrimGpxKmlHelper.exportToKml(planName, waypoints)
+                        : PilgrimGpxKmlHelper.exportToGpx(planName, waypoints, System.currentTimeMillis());
+                try (OutputStream out = getContentResolver().openOutputStream(targetUri)) {
+                    if (out == null) {
+                        throw new IOException("无法打开目标文件进行写入");
+                    }
+                    out.write(xml.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                final int pointCount = waypoints.size();
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        AppFeedbackBarHelper.show(
+                                TravelPlanActivity.this,
+                                "已导出 " + (asKml ? "KML" : "GPX") + " 路线文件（" + pointCount + " 个坐标点）",
+                                AppFeedbackBarHelper.Tone.SUCCESS
+                        );
+                    }
+                });
+            } catch (Exception e) {
+                String msg = isBlank(e.getMessage()) ? "导出轨迹文件失败，请稍后重试" : e.getMessage().trim();
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        AppFeedbackBarHelper.show(
+                                TravelPlanActivity.this,
+                                msg,
+                                AppFeedbackBarHelper.Tone.ERROR
+                        );
+                    }
+                });
+            }
+        });
+    }
+
+    private void performTravelGpxKmlImport(@NonNull Uri sourceUri) {
+        final String fileNameHint = resolveDisplayName(sourceUri);
+        AppFeedbackBarHelper.show(this, "正在解析轨迹文件…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        backgroundExecutor.execute(() -> {
+            try (InputStream inputStream = getContentResolver().openInputStream(sourceUri)) {
+                if (inputStream == null) {
+                    throw new IOException("无法读取所选轨迹文件");
+                }
+                PilgrimGpxKmlHelper.ParsedTrack parsedTrack =
+                        PilgrimGpxKmlHelper.parseFromStream(inputStream, fileNameHint);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        showImportedTrackPreviewSheet(parsedTrack);
+                    }
+                });
+            } catch (Exception e) {
+                String msg = isBlank(e.getMessage())
+                        ? "解析轨迹失败，请确认文件为有效的 GPX 或 KML 格式"
+                        : e.getMessage().trim();
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        AppFeedbackBarHelper.show(
+                                TravelPlanActivity.this,
+                                msg,
+                                AppFeedbackBarHelper.Tone.ERROR
+                        );
+                    }
+                });
+            }
+        });
+    }
+
+    void showImportedTrackPreviewSheet(@NonNull PilgrimGpxKmlHelper.ParsedTrack parsedTrack) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(12), dp(20), dp(24));
+
+        View handle = new View(this);
+        handle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setShape(GradientDrawable.RECTANGLE);
+        handleBg.setCornerRadius(dp(99));
+        handleBg.setColor(palette.stroke);
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(42), dp(4));
+        handleLp.gravity = Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin = dp(14);
+        root.addView(handle, handleLp);
+
+        String formatTag = isBlank(parsedTrack.sourceFormat) ? "GPX" : parsedTrack.sourceFormat.trim();
+        String trackTitle = valueOrDefault(parsedTrack.trackName, "导入轨迹路线");
+        List<PilgrimGpxKmlHelper.TrackWaypoint> waypoints = parsedTrack.waypoints != null
+                ? parsedTrack.waypoints
+                : Collections.emptyList();
+
+        TextView tvEyebrow = new TextView(this);
+        tvEyebrow.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvEyebrow.setText("✦ 导入轨迹预览 · " + formatTag);
+        tvEyebrow.setTextColor(palette.primary);
+        tvEyebrow.setTextSize(12f);
+        tvEyebrow.setTypeface(null, Typeface.BOLD);
+        root.addView(tvEyebrow);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvTitle.setText(trackTitle);
+        tvTitle.setTextColor(palette.textPrimary);
+        tvTitle.setTextSize(18.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.topMargin = dp(6);
+        root.addView(tvTitle, titleLp);
+
+        List<TourTravelAttractionResult> previewAttractions =
+                PilgrimGpxKmlHelper.toTravelAttractions(waypoints);
+        List<RouteTopologyHelper.TopologyStop> previewStops = new ArrayList<>(previewAttractions.size());
+        for (int i = 0; i < previewAttractions.size(); i++) {
+            TourTravelAttractionResult stop = previewAttractions.get(i);
+            if (stop == null) {
+                continue;
+            }
+            boolean hasCoords = TravelDepartureHelper.hasValidCoordinates(stop);
+            double lat = (hasCoords && stop.getLatitude() != null) ? stop.getLatitude() : Double.NaN;
+            double lng = (hasCoords && stop.getLongitude() != null) ? stop.getLongitude() : Double.NaN;
+            previewStops.add(new RouteTopologyHelper.TopologyStop(
+                    "import_" + i,
+                    valueOrDefault(stop.getAttractionName(), "路点 #" + (i + 1)),
+                    trimOrEmpty(stop.getDescription()),
+                    lat,
+                    lng,
+                    hasCoords,
+                    false,
+                    0L
+            ));
+        }
+        RouteTopologyHelper.TopologyModel previewModel = RouteTopologyHelper.buildModel(previewStops);
+
+        TextView tvSubtitle = new TextView(this);
+        tvSubtitle.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvSubtitle.setText(String.format(
+                Locale.CHINA,
+                "共解析 %d 个有效坐标点 · %s · %s",
+                waypoints.size(),
+                previewModel.modeBadgeText,
+                previewModel.spanBadgeText
+        ));
+        tvSubtitle.setTextColor(palette.textSecondary);
+        tvSubtitle.setTextSize(12.5f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        root.addView(tvSubtitle, subLp);
+
+        LinearLayout contentContainer = AppThemeStyler.createSheetScrollContainer(this, root);
+        contentContainer.setPadding(0, dp(12), 0, dp(4));
+
+        // Live RouteTopologyCanvasView preview
+        RouteTopologyCanvasView previewCanvas = new RouteTopologyCanvasView(this);
+        previewCanvas.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        previewCanvas.setTopologyModel(previewModel, palette);
+        LinearLayout.LayoutParams canvasLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(184));
+        contentContainer.addView(previewCanvas, canvasLp);
+
+        final TextView tvNodeHint = new TextView(this);
+        tvNodeHint.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        tvNodeHint.setText("轻触拓扑节点或下方站点一键出示问路卡 / 地图导航");
+        tvNodeHint.setTextColor(palette.textSecondary);
+        tvNodeHint.setTextSize(11.5f);
+        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintLp.topMargin = dp(6);
+        hintLp.bottomMargin = dp(10);
+        contentContainer.addView(tvNodeHint, hintLp);
+
+        previewCanvas.setOnNodeSelectedListener((nodeIndex, stop) -> {
+            if (stop != null) {
+                int num = (nodeIndex >= 0 && nodeIndex < previewModel.nodes.size())
+                        ? previewModel.nodes.get(nodeIndex).displayNumber
+                        : (nodeIndex + 1);
+                tvNodeHint.setText("#" + num + " · " + stop.label);
+            }
+        });
+
+        // Compact list of imported waypoints with 1-tap Taxi Card & Navigate buttons
+        int maxRows = Math.min(waypoints.size(), 50);
+        for (int i = 0; i < maxRows; i++) {
+            final PilgrimGpxKmlHelper.TrackWaypoint wp = waypoints.get(i);
+            if (wp == null) {
+                continue;
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            styleInsetContainer(row, palette);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = dp(8);
+
+            TextView tvIndex = new TextView(this);
+            tvIndex.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvIndex.setText(String.format(Locale.US, "%02d", i + 1));
+            tvIndex.setTextSize(11f);
+            tvIndex.setTypeface(null, Typeface.BOLD);
+            tvIndex.setGravity(Gravity.CENTER);
+            tvIndex.setTextColor(palette.primaryButtonFg);
+            GradientDrawable numBg = new GradientDrawable();
+            numBg.setShape(GradientDrawable.OVAL);
+            numBg.setColor(palette.primaryButtonBg);
+            tvIndex.setBackground(numBg);
+            LinearLayout.LayoutParams numLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            numLp.setMarginEnd(dp(10));
+            row.addView(tvIndex, numLp);
+
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            infoLp.setMarginEnd(dp(8));
+
+            TextView tvWpName = new TextView(this);
+            tvWpName.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvWpName.setText(valueOrDefault(wp.name, "路点 #" + (i + 1)));
+            tvWpName.setTextColor(palette.textPrimary);
+            tvWpName.setTextSize(13.5f);
+            tvWpName.setTypeface(null, Typeface.BOLD);
+            tvWpName.setMaxLines(1);
+            tvWpName.setEllipsize(TextUtils.TruncateAt.END);
+            infoCol.addView(tvWpName);
+
+            String coordText = String.format(Locale.US, "%.4f, %.4f", wp.latitude, wp.longitude);
+            TextView tvWpMeta = new TextView(this);
+            tvWpMeta.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvWpMeta.setText(isBlank(wp.description) ? coordText : wp.description.trim());
+            tvWpMeta.setTextColor(palette.textSecondary);
+            tvWpMeta.setTextSize(11.5f);
+            tvWpMeta.setMaxLines(1);
+            tvWpMeta.setEllipsize(TextUtils.TruncateAt.END);
+            infoCol.addView(tvWpMeta);
+            row.addView(infoCol, infoLp);
+
+            TextView btnWpTaxi = new TextView(this);
+            btnWpTaxi.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            btnWpTaxi.setText("问路卡");
+            btnWpTaxi.setTextSize(11.5f);
+            btnWpTaxi.setTypeface(null, Typeface.BOLD);
+            btnWpTaxi.setGravity(Gravity.CENTER);
+            btnWpTaxi.setPadding(dp(9), dp(6), dp(9), dp(6));
+            btnWpTaxi.setClickable(true);
+            btnWpTaxi.setFocusable(true);
+            styleStopQuickActionPill(btnWpTaxi, false, palette);
+            UiMotionHelper.attachSpringPress(btnWpTaxi);
+            btnWpTaxi.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                PilgrimTaxiCardHelper.TaxiCardPayload payload = PilgrimTaxiCardHelper.buildPayload(
+                        wp.name,
+                        wp.description,
+                        trackTitle,
+                        wp.latitude,
+                        wp.longitude
+                );
+                PilgrimTaxiCardHelper.show(TravelPlanActivity.this, payload);
+            });
+            LinearLayout.LayoutParams wpTaxiLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            wpTaxiLp.setMarginEnd(dp(6));
+            row.addView(btnWpTaxi, wpTaxiLp);
+
+            TextView btnWpNav = new TextView(this);
+            btnWpNav.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            btnWpNav.setText("导航");
+            btnWpNav.setTextSize(11.5f);
+            btnWpNav.setTypeface(null, Typeface.BOLD);
+            btnWpNav.setGravity(Gravity.CENTER);
+            btnWpNav.setPadding(dp(9), dp(6), dp(9), dp(6));
+            btnWpNav.setClickable(true);
+            btnWpNav.setFocusable(true);
+            styleStopQuickActionPill(btnWpNav, true, palette);
+            UiMotionHelper.attachSpringPress(btnWpNav);
+            btnWpNav.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                openCoordinateMapNavigation(wp.latitude, wp.longitude, wp.name);
+            });
+            row.addView(btnWpNav);
+
+            contentContainer.addView(row, rowLp);
+        }
+
+        if (waypoints.size() > maxRows) {
+            TextView tvMore = new TextView(this);
+            tvMore.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+            tvMore.setText(String.format(Locale.CHINA, "已展示前 %d 个路点（共 %d 个）", maxRows, waypoints.size()));
+            tvMore.setTextColor(palette.textSecondary);
+            tvMore.setTextSize(11.5f);
+            tvMore.setGravity(Gravity.CENTER_HORIZONTAL);
+            tvMore.setPadding(0, dp(4), 0, dp(6));
+            contentContainer.addView(tvMore);
+        }
+
+        MaterialButton btnClose = new MaterialButton(this);
+        btnClose.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnClose.setText("关闭预览");
+        btnClose.setAllCaps(false);
+        btnClose.setTextSize(14.5f);
+        btnClose.setTypeface(null, Typeface.BOLD);
+        btnClose.setInsetTop(0);
+        btnClose.setInsetBottom(0);
+        btnClose.setMinHeight(dp(46));
+        btnClose.setCornerRadius(dp(16));
+        AppThemeStyler.stylePrimaryFilledButton(btnClose, palette);
+        UiMotionHelper.attachSpringPress(btnClose);
+        btnClose.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        closeLp.topMargin = dp(12);
+        root.addView(btnClose, closeLp);
+
+        AppThemeStyler.applyToBottomSheet(this, root);
+        AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private void openCoordinateMapNavigation(double latitude, double longitude, @Nullable String label) {
+        String safeLabel = valueOrDefault(label, "目的地");
+        String geoUri = String.format(
+                Locale.US,
+                "geo:%.6f,%.6f?q=%.6f,%.6f(%s)",
+                latitude,
+                longitude,
+                latitude,
+                longitude,
+                Uri.encode(safeLabel)
+        );
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(geoUri)));
+        } catch (Exception primaryError) {
+            try {
+                String webFallback = String.format(
+                        Locale.US,
+                        "https://www.google.com/maps/search/?api=1&query=%.6f,%.6f",
+                        latitude,
+                        longitude
+                );
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(webFallback)));
+            } catch (Exception fallbackError) {
+                showToast("未找到可用的地图导航应用");
+            }
+        }
+    }
+
+    @Nullable
+    private String resolveDisplayName(@NonNull Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri,
+                new String[] {OpenableColumns.DISPLAY_NAME},
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String name = cursor.getString(idx);
+                    if (!isBlank(name)) {
+                        return name.trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to URI segment
+        }
+        return uri.getLastPathSegment();
     }
 
     @NonNull
