@@ -269,7 +269,11 @@ public final class AgentSessionStore {
             if (!messages.isEmpty()) {
                 JsonArray arr = new JsonArray();
                 for (TourAgentModels.AgentChatMessage msg : messages) {
-                    if (msg != null) arr.add(msg.toJsonObject());
+                    if (msg != null) {
+                        JsonObject entry = msg.toJsonObject();
+                        if (!msg.localBadge.isEmpty()) entry.addProperty("local_badge", msg.localBadge);
+                        arr.add(entry);
+                    }
                 }
                 obj.add("messages", arr);
             }
@@ -291,7 +295,8 @@ public final class AgentSessionStore {
                     if (el.isJsonObject()) {
                         TourAgentModels.AgentChatMessage parsed =
                                 TourAgentModels.AgentChatMessage.fromJson(el.getAsJsonObject());
-                        if (parsed != null) msgs.add(parsed);
+                        if (parsed != null) msgs.add(new TourAgentModels.AgentChatMessage(parsed.fromUser,
+                                parsed.text, parsed.cards, parsed.mode, TourAgentModels.optString(el.getAsJsonObject(), "local_badge")));
                     }
                 }
             }

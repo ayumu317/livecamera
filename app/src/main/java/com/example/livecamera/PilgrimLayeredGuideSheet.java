@@ -67,9 +67,6 @@ final class PilgrimLayeredGuideSheet {
     ) {
         AgentModelSettings settings = new AgentModelSettings(activity);
         AgentModelSettings.ResolvedEndpoint fallbackDirect = settings.resolveEffectiveDirectEndpoint();
-        if (fallbackDirect == null) {
-            fallbackDirect = settings.resolveFallbackDirectEndpoint();
-        }
         showLayeredGuideSheet(
                 activity,
                 contextSnapshot,

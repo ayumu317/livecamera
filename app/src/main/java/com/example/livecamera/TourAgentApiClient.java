@@ -187,7 +187,7 @@ public class TourAgentApiClient {
                 .post(RequestBody.create(gson.toJson(payload), JSON));
         applyAuthHeader(reqBuilder, authCredential);
 
-        httpClient.newCall(reqBuilder.build()).enqueue(new Callback() {
+        ModelPolicy.retryFirstChat(httpClient).newCall(reqBuilder.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 if (call.isCanceled()) return;
@@ -351,7 +351,7 @@ public class TourAgentApiClient {
                 .post(RequestBody.create(gson.toJson(payload), JSON));
         applyAuthHeader(reqBuilder, authCredential);
 
-        httpClient.newCall(reqBuilder.build()).enqueue(new Callback() {
+        ModelPolicy.retryFirstChat(httpClient).newCall(reqBuilder.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 if (call.isCanceled()) return;
