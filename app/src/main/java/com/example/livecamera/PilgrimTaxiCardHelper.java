@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -36,6 +37,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.android.material.button.MaterialButton;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -45,6 +47,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * Pure payload & share-text helpers are JVM-testable without Android dependencies.
  */
 public final class PilgrimTaxiCardHelper {
+
+    private static final String TAG = "PilgrimTaxiCard";
 
     public static final String FALLBACK_DESTINATION = "目的地待补充";
     public static final String JP_POLITE_PHRASE = "すみません、ここへ行きたいです";
@@ -724,92 +728,81 @@ public final class PilgrimTaxiCardHelper {
             }
         };
 
-        try {
-            TextToSpeech tts = new TextToSpeech(activity.getApplicationContext(), status -> {
-                if (dismissed.get()) {
-                    TextToSpeech lateEngine = ttsRef.getAndSet(null);
-                    shutdownTtsSafely(lateEngine);
-                    return;
-                }
-                if (status == TextToSpeech.SUCCESS) {
-                    TextToSpeech engine = ttsRef.get();
-                    if (engine != null) {
-                        engine.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                            @Override
-                            public void onStart(String utteranceId) {
-                                mainHandler.post(() -> {
-                                    if (dismissed.get()) {
-                                        return;
-                                    }
-                                    isSpeaking.set(true);
-                                    updateSpeakButtonUi.run();
-                                });
-                            }
-
-                            @Override
-                            public void onDone(String utteranceId) {
-                                mainHandler.post(() -> {
-                                    if (dismissed.get()) {
-                                        return;
-                                    }
-                                    isSpeaking.set(false);
-                                    if (!keepStatusHintOnDone.get()) {
-                                        tvTtsStatus.setVisibility(View.GONE);
-                                    }
-                                    updateSpeakButtonUi.run();
-                                });
-                            }
-
-                            @Override
-                            @Deprecated
-                            public void onError(String utteranceId) {
-                                handleTtsError();
-                            }
-
-                            @Override
-                            public void onError(String utteranceId, int errorCode) {
-                                handleTtsError();
-                            }
-
-                            @Override
-                            public void onStop(String utteranceId, boolean interrupted) {
-                                mainHandler.post(() -> {
-                                    if (dismissed.get()) {
-                                        return;
-                                    }
-                                    isSpeaking.set(false);
-                                    tvTtsStatus.setVisibility(View.GONE);
-                                    updateSpeakButtonUi.run();
-                                });
-                            }
-
-                            private void handleTtsError() {
-                                mainHandler.post(() -> {
-                                    if (dismissed.get()) {
-                                        return;
-                                    }
-                                    isSpeaking.set(false);
-                                    updateSpeakButtonUi.run();
-                                    showTtsMissingHint(activity, tvTtsStatus, payload.isJapaneseLocale);
-                                });
-                            }
-                        });
+        final Context ttsAppContext = activity.getApplicationContext();
+        final UtteranceProgressListener utteranceListener = new UtteranceProgressListener() {
+            @Override
+            public void onStart(String utteranceId) {
+                mainHandler.post(() -> {
+                    if (dismissed.get()) {
+                        return;
                     }
-                    ttsReady.set(true);
-                    if (pendingSpeak.getAndSet(false)) {
-                        mainHandler.post(startSpeaking);
+                    isSpeaking.set(true);
+                    updateSpeakButtonUi.run();
+                });
+            }
+
+            @Override
+            public void onDone(String utteranceId) {
+                mainHandler.post(() -> {
+                    if (dismissed.get()) {
+                        return;
                     }
-                } else {
-                    ttsInitFailed.set(true);
-                    if (pendingSpeak.getAndSet(false)) {
-                        mainHandler.post(() -> showTtsMissingHint(activity, tvTtsStatus, payload.isJapaneseLocale));
+                    isSpeaking.set(false);
+                    if (!keepStatusHintOnDone.get()) {
+                        tvTtsStatus.setVisibility(View.GONE);
                     }
-                }
-            });
-            ttsRef.set(tts);
-        } catch (Exception e) {
-            ttsInitFailed.set(true);
-        }
+                    updateSpeakButtonUi.run();
+                });
+            }
+
+            @Override
+            @Deprecated
+            public void onError(String utteranceId) {
+                handleTtsError();
+            }
+
+            @Override
+            public void onError(String utteranceId, int errorCode) {
+                handleTtsError();
+            }
+
+            @Override
+            public void onStop(String utteranceId, boolean interrupted) {
+                mainHandler.post(() -> {
+                    if (dismissed.get()) {
+                        return;
+                    }
+                    isSpeaking.set(false);
+                    tvTtsStatus.setVisibility(View.GONE);
+                    updateSpeakButtonUi.run();
+                });
+            }
+
+            private void handleTtsError() {
+                mainHandler.post(() -> {
+                    if (dismissed.get()) {
+                        return;
+                    }
+                    isSpeaking.set(false);
+                    updateSpeakButtonUi.run();
+                    showTtsMissingHint(activity, tvTtsStatus, payload.isJapaneseLocale);
+                });
+            }
+        };
+
+        initTaxiCardTts(
+                ttsAppContext,
+                null,
+                mainHandler,
+                ttsRef,
+                ttsReady,
+                ttsInitFailed,
+                pendingSpeak,
+                dismissed,
+                utteranceListener,
+                startSpeaking,
+                () -> showTtsMissingHint(activity, tvTtsStatus, payload.isJapaneseLocale)
+        );
 
         btnSpeak.setOnClickListener(v -> {
             if (isSpeaking.get()) {
@@ -1069,6 +1062,113 @@ public final class PilgrimTaxiCardHelper {
         statusView.setTextColor(Color.parseColor("#9A5400"));
         statusView.setVisibility(View.VISIBLE);
         Toast.makeText(context, hint, Toast.LENGTH_SHORT).show();
+    }
+
+    private static void initTaxiCardTts(
+            @NonNull Context appContext,
+            @Nullable String explicitEnginePackage,
+            @NonNull Handler mainHandler,
+            @NonNull AtomicReference<TextToSpeech> ttsRef,
+            @NonNull AtomicBoolean ttsReady,
+            @NonNull AtomicBoolean ttsInitFailed,
+            @NonNull AtomicBoolean pendingSpeak,
+            @NonNull AtomicBoolean dismissed,
+            @NonNull UtteranceProgressListener utteranceListener,
+            @NonNull Runnable onReadySpeak,
+            @NonNull Runnable onFailedHint
+    ) {
+        final TextToSpeech[] holder = new TextToSpeech[1];
+        TextToSpeech.OnInitListener listener = status -> mainHandler.post(() -> {
+            TextToSpeech created = holder[0];
+            if (dismissed.get()) {
+                shutdownTtsSafely(created);
+                shutdownTtsSafely(ttsRef.getAndSet(null));
+                return;
+            }
+            if (status == TextToSpeech.SUCCESS && created != null) {
+                ttsRef.set(created);
+                PilgrimAudioGuideHelper.configureSpeechAudioAttributes(created);
+                created.setOnUtteranceProgressListener(utteranceListener);
+                ttsReady.set(true);
+                if (pendingSpeak.getAndSet(false)) {
+                    onReadySpeak.run();
+                }
+                return;
+            }
+
+            ttsRef.compareAndSet(created, null);
+            shutdownTtsSafely(created);
+
+            if (explicitEnginePackage == null) {
+                List<String> discovered = PilgrimAudioGuideHelper.discoverTtsEnginePackages(appContext);
+                String fallbackEngine = PilgrimAudioGuideHelper.selectFallbackEnginePackage(discovered, null);
+                if (fallbackEngine != null) {
+                    Log.w(TAG, "Default TaxiCard TTS init failed (status=" + status
+                            + "); retrying explicit fallback engine=" + fallbackEngine);
+                    initTaxiCardTts(
+                            appContext,
+                            fallbackEngine,
+                            mainHandler,
+                            ttsRef,
+                            ttsReady,
+                            ttsInitFailed,
+                            pendingSpeak,
+                            dismissed,
+                            utteranceListener,
+                            onReadySpeak,
+                            onFailedHint
+                    );
+                    return;
+                }
+            }
+
+            Log.w(TAG, "TaxiCard TTS init failed (status=" + status
+                    + ", engine=" + (explicitEnginePackage == null ? "<default>" : explicitEnginePackage) + ")");
+            ttsInitFailed.set(true);
+            if (pendingSpeak.getAndSet(false)) {
+                onFailedHint.run();
+            }
+        });
+
+        try {
+            TextToSpeech engine = (explicitEnginePackage == null || explicitEnginePackage.isEmpty())
+                    ? new TextToSpeech(appContext, listener)
+                    : new TextToSpeech(appContext, listener, explicitEnginePackage);
+            holder[0] = engine;
+            ttsRef.set(engine);
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to construct TaxiCard TTS (engine="
+                    + (explicitEnginePackage == null ? "<default>" : explicitEnginePackage) + ")", e);
+            mainHandler.post(() -> {
+                if (dismissed.get()) {
+                    return;
+                }
+                if (explicitEnginePackage == null) {
+                    List<String> discovered = PilgrimAudioGuideHelper.discoverTtsEnginePackages(appContext);
+                    String fallbackEngine = PilgrimAudioGuideHelper.selectFallbackEnginePackage(discovered, null);
+                    if (fallbackEngine != null) {
+                        initTaxiCardTts(
+                                appContext,
+                                fallbackEngine,
+                                mainHandler,
+                                ttsRef,
+                                ttsReady,
+                                ttsInitFailed,
+                                pendingSpeak,
+                                dismissed,
+                                utteranceListener,
+                                onReadySpeak,
+                                onFailedHint
+                        );
+                        return;
+                    }
+                }
+                ttsInitFailed.set(true);
+                if (pendingSpeak.getAndSet(false)) {
+                    onFailedHint.run();
+                }
+            });
+        }
     }
 
     private static void shutdownTtsSafely(@Nullable TextToSpeech engine) {

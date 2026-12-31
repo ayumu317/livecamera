@@ -173,8 +173,17 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private ImageView ivPassportEmblem;
     private TextView tvPassportTitle;
     private TextView tvPassportCompactSummary;
+    private MaterialButton btnDiaryAchievementGallery;
     private TextView tvPassportToggleLabel;
     private ImageView ivPassportChevron;
+    @Nullable
+    private PilgrimAudioGuideHelper.AudioGuidePlayer diaryAudioGuidePlayer;
+    @Nullable
+    private MaterialButton activeDetailAudioButton;
+    @Nullable
+    private TextView activeDetailAudioSpeed;
+    @Nullable
+    private String activeDetailAudioKey;
     private View layoutPassportBody;
     private View layoutPassportKpiTotal;
     private View layoutPassportKpiWorks;
@@ -225,6 +234,9 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        if (diaryAudioGuidePlayer != null) {
+            diaryAudioGuidePlayer.stop();
+        }
         AppFeedbackBarHelper.dismissActive(this, true);
         flushPendingDeleteNow();
         super.onPause();
@@ -233,6 +245,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         topologyGeneration++;
+        if (diaryAudioGuidePlayer != null) {
+            diaryAudioGuidePlayer.release();
+            diaryAudioGuidePlayer = null;
+        }
+        activeDetailAudioButton = null;
+        activeDetailAudioSpeed = null;
+        activeDetailAudioKey = null;
         AppFeedbackBarHelper.dismissActive(this, true);
         flushPendingDeleteNow();
         clearDiaryRecordImages();
@@ -349,6 +368,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         tvPassportCompactSummary = findViewById(R.id.tvPassportCompactSummary);
         tvPassportToggleLabel = findViewById(R.id.tvPassportToggleLabel);
         ivPassportChevron = findViewById(R.id.ivPassportChevron);
+        attachAchievementGalleryButton();
         layoutPassportBody = findViewById(R.id.layoutPassportBody);
         layoutPassportKpiTotal = findViewById(R.id.layoutPassportKpiTotal);
         layoutPassportKpiWorks = findViewById(R.id.layoutPassportKpiWorks);
@@ -460,6 +480,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             layoutPassportHeader.setOnClickListener(view -> {
                 UiMotionHelper.tick(view);
                 togglePassportExpanded();
+            });
+        }
+        if (btnDiaryAchievementGallery != null) {
+            UiMotionHelper.attachSpringPress(btnDiaryAchievementGallery);
+            btnDiaryAchievementGallery.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                PilgrimAchievementSheet.show(PilgrimDiaryActivity.this, new ArrayList<>(currentRecords));
             });
         }
         if (layoutDiaryTopologyHeader != null) {
@@ -591,6 +618,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             currentRecords.addAll(records);
         }
         updateHeaderBadge();
+        updateAchievementGalleryButton();
         updateExportButtonState();
         rebuildFilterChips();
         rebuildMonthChips();
@@ -997,6 +1025,7 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                             + stats.uniqueLocationsCount + " 地点"
             );
         }
+        updateAchievementGalleryButton();
         if (tvPassportTotalCount != null) {
             tvPassportTotalCount.setText(String.valueOf(stats.totalCheckIns));
         }
@@ -1200,6 +1229,13 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         }
         if (tvPassportLatestMeta != null) {
             tvPassportLatestMeta.setTextColor(palette.textSecondary);
+        }
+        if (btnDiaryAchievementGallery != null) {
+            btnDiaryAchievementGallery.setBackgroundTintList(ColorStateList.valueOf(palette.softPrimaryBg));
+            btnDiaryAchievementGallery.setTextColor(readableAccent);
+            btnDiaryAchievementGallery.setStrokeWidth(Math.max(1, dp(1)));
+            btnDiaryAchievementGallery.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            btnDiaryAchievementGallery.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
         }
         stylePassportKpiTile(layoutPassportKpiTotal, tvPassportTotalCount, tvPassportTotalLabel, palette, readableAccent);
         stylePassportKpiTile(layoutPassportKpiWorks, tvPassportWorksCount, tvPassportWorksLabel, palette, readableAccent);
@@ -1548,6 +1584,8 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         MaterialButton btnDetailNavigate = detailView.findViewById(R.id.btnDetailNavigate);
         MaterialButton btnDetailTaxiCard = detailView.findViewById(R.id.btnDetailTaxiCard);
         MaterialButton btnDetailAskAgent = detailView.findViewById(R.id.btnDetailAskAgent);
+        MaterialButton btnDetailAudioGuide = detailView.findViewById(R.id.btnDetailAudioGuide);
+        TextView tvDetailAudioSpeed = detailView.findViewById(R.id.tvDetailAudioSpeed);
         MaterialButton btnDetailClose = detailView.findViewById(R.id.btnDetailClose);
         MaterialButton btnDetailDelete = detailView.findViewById(R.id.btnDetailDelete);
         MaterialButton btnDetailShareCard = detailView.findViewById(R.id.btnDetailShareCard);
@@ -1604,6 +1642,38 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         }
         if (btnDetailCompareStudio != null) {
             styleDetailQuickActionButton(btnDetailCompareStudio, palette, readableAccent);
+        }
+
+        final String detailAudioKey = "diary_detail_" + (record.id != 0 ? record.id : record.timestamp);
+        final String detailSpeechText = buildDetailSpeechText(record);
+        activeDetailAudioButton = btnDetailAudioGuide;
+        activeDetailAudioSpeed = tvDetailAudioSpeed;
+        activeDetailAudioKey = detailAudioKey;
+        float initialAudioSpeed = diaryAudioGuidePlayer != null ? diaryAudioGuidePlayer.getCurrentSpeed() : 1.0f;
+        boolean initialAudioPlaying = diaryAudioGuidePlayer != null
+                && diaryAudioGuidePlayer.isPlaying()
+                && detailAudioKey.equals(diaryAudioGuidePlayer.getActiveKey());
+        styleDetailAudioGuideControls(
+                btnDetailAudioGuide,
+                tvDetailAudioSpeed,
+                initialAudioPlaying,
+                initialAudioSpeed,
+                palette
+        );
+        if (btnDetailAudioGuide != null) {
+            UiMotionHelper.attachSpringPress(btnDetailAudioGuide);
+            btnDetailAudioGuide.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                getOrCreateDiaryAudioGuidePlayer().toggleSpeak(detailAudioKey, detailSpeechText);
+            });
+        }
+        if (tvDetailAudioSpeed != null) {
+            UiMotionHelper.attachSpringPress(tvDetailAudioSpeed);
+            tvDetailAudioSpeed.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                float nextSpeed = getOrCreateDiaryAudioGuidePlayer().cycleSpeed();
+                tvDetailAudioSpeed.setText(PilgrimAudioGuideHelper.formatSpeedLabel(nextSpeed));
+            });
         }
 
         if (btnDetailNavigate != null) {
@@ -1663,6 +1733,16 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
         });
 
         sheetDialog.setContentView(detailView);
+        sheetDialog.setOnDismissListener(dialogInterface -> {
+            if (diaryAudioGuidePlayer != null) {
+                diaryAudioGuidePlayer.stop();
+            }
+            if (activeDetailAudioButton == btnDetailAudioGuide) {
+                activeDetailAudioButton = null;
+                activeDetailAudioSpeed = null;
+                activeDetailAudioKey = null;
+            }
+        });
         sheetDialog.setOnShowListener(dialogInterface -> {
             View bottomSheet = sheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (bottomSheet != null) {
@@ -1673,6 +1753,130 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
             }
         });
         sheetDialog.show();
+    }
+
+    private void attachAchievementGalleryButton() {
+        if (!(layoutPassportHeader instanceof LinearLayout)) {
+            return;
+        }
+        LinearLayout header = (LinearLayout) layoutPassportHeader;
+        btnDiaryAchievementGallery = new MaterialButton(this);
+        btnDiaryAchievementGallery.setTag(AppThemeStyler.TAG_KEEP_STYLE);
+        btnDiaryAchievementGallery.setContentDescription("巡礼朱印成就馆");
+        btnDiaryAchievementGallery.setAllCaps(false);
+        btnDiaryAchievementGallery.setSingleLine(true);
+        btnDiaryAchievementGallery.setTextSize(11.5f);
+        btnDiaryAchievementGallery.setTypeface(null, Typeface.BOLD);
+        btnDiaryAchievementGallery.setInsetTop(0);
+        btnDiaryAchievementGallery.setInsetBottom(0);
+        btnDiaryAchievementGallery.setMinWidth(0);
+        btnDiaryAchievementGallery.setMinimumWidth(0);
+        btnDiaryAchievementGallery.setMinHeight(dp(30));
+        btnDiaryAchievementGallery.setMinimumHeight(dp(30));
+        btnDiaryAchievementGallery.setPadding(dp(10), dp(4), dp(10), dp(4));
+        btnDiaryAchievementGallery.setCornerRadius(dp(999));
+        btnDiaryAchievementGallery.setElevation(0f);
+        btnDiaryAchievementGallery.setStateListAnimator(null);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.setMarginEnd(dp(8));
+        int insertIndex = tvPassportToggleLabel != null ? header.indexOfChild(tvPassportToggleLabel) : -1;
+        if (insertIndex >= 0) {
+            header.addView(btnDiaryAchievementGallery, insertIndex, lp);
+        } else {
+            header.addView(btnDiaryAchievementGallery, lp);
+        }
+        updateAchievementGalleryButton();
+    }
+
+    private void updateAchievementGalleryButton() {
+        if (btnDiaryAchievementGallery == null) {
+            return;
+        }
+        PilgrimAchievementHelper.AchievementSummary summary =
+                PilgrimAchievementHelper.evaluate(currentRecords);
+        btnDiaryAchievementGallery.setText(
+                "✦ 朱印馆 " + summary.unlockedCount + "/" + summary.totalCount
+        );
+    }
+
+    @NonNull
+    private PilgrimAudioGuideHelper.AudioGuidePlayer getOrCreateDiaryAudioGuidePlayer() {
+        if (diaryAudioGuidePlayer == null) {
+            diaryAudioGuidePlayer = new PilgrimAudioGuideHelper.AudioGuidePlayer(
+                    this,
+                    (playing, activeKey, speed, statusHint) -> runSafelyOnUiThread(() -> {
+                        if (statusHint != null && !statusHint.trim().isEmpty()) {
+                            Toast.makeText(PilgrimDiaryActivity.this, statusHint, Toast.LENGTH_SHORT).show();
+                        }
+                        if (activeDetailAudioButton != null) {
+                            boolean isThisPlaying = playing
+                                    && activeKey != null
+                                    && activeKey.equals(activeDetailAudioKey);
+                            styleDetailAudioGuideControls(
+                                    activeDetailAudioButton,
+                                    activeDetailAudioSpeed,
+                                    isThisPlaying,
+                                    speed,
+                                    AppThemeStyler.resolvePalette(PilgrimDiaryActivity.this)
+                            );
+                        }
+                    })
+            );
+        }
+        return diaryAudioGuidePlayer;
+    }
+
+    @NonNull
+    private String buildDetailSpeechText(@NonNull PilgrimRecord record) {
+        StringBuilder sb = new StringBuilder();
+        String title = chooseFirstNonBlank(record.animeName, "");
+        String location = chooseFirstNonBlank(record.locationName, "");
+        String description = chooseFirstNonBlank(record.description, "");
+        if (!title.isEmpty()) {
+            sb.append(title);
+        }
+        if (!location.isEmpty() && !location.equals(title)) {
+            if (sb.length() > 0) sb.append("，");
+            sb.append(location);
+        }
+        if (!description.isEmpty()) {
+            if (sb.length() > 0) sb.append("。");
+            sb.append(description);
+        }
+        return sb.toString();
+    }
+
+    private void styleDetailAudioGuideControls(
+            @Nullable MaterialButton btnAudio,
+            @Nullable TextView tvSpeed,
+            boolean isPlaying,
+            float speed,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        int readableAccent = palette.isDark ? palette.primary : palette.primaryButtonBg;
+        if (btnAudio != null) {
+            btnAudio.setText(isPlaying ? "⏹ 停止朗读" : "🎧 朗读解说");
+            btnAudio.setBackgroundTintList(ColorStateList.valueOf(
+                    isPlaying ? palette.softPrimaryBg : palette.surfaceElevated
+            ));
+            btnAudio.setTextColor(readableAccent);
+            btnAudio.setStrokeWidth(Math.max(1, dp(1)));
+            btnAudio.setStrokeColor(ColorStateList.valueOf(isPlaying ? readableAccent : palette.stroke));
+            btnAudio.setRippleColor(ColorStateList.valueOf(withAlpha(palette.primary, 36)));
+        }
+        if (tvSpeed != null) {
+            tvSpeed.setText(PilgrimAudioGuideHelper.formatSpeedLabel(speed));
+            GradientDrawable speedBg = new GradientDrawable();
+            speedBg.setCornerRadius(dp(99));
+            speedBg.setColor(isPlaying ? palette.softPrimaryBg : palette.surfaceElevated);
+            speedBg.setStroke(Math.max(1, dp(1)), isPlaying ? readableAccent : palette.stroke);
+            tvSpeed.setBackground(speedBg);
+            tvSpeed.setTextColor(isPlaying ? readableAccent : palette.textSecondary);
+        }
     }
 
     private void styleDetailQuickActionButton(

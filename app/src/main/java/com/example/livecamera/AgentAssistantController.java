@@ -58,6 +58,10 @@ public final class AgentAssistantController {
 
         default void onSidebarStateChanged() {
         }
+
+        default boolean onRequestVoiceDictation() {
+            return false;
+        }
     }
 
     private static final class AssistantBubbleViews {
@@ -79,6 +83,9 @@ public final class AgentAssistantController {
         @NonNull final TextView tvBody;
         @NonNull final LinearLayout bodyBlocksContainer;
         @NonNull final LinearLayout footerActions;
+        @NonNull final String audioItemKey;
+        @NonNull final TextView btnAudioSpeak;
+        @NonNull final TextView btnAudioSpeed;
 
         AssistantBubbleViews(
                 @NonNull LinearLayout container,
@@ -96,7 +103,10 @@ public final class AgentAssistantController {
                 @NonNull TextView tvTraceThinkingBody,
                 @NonNull TextView tvBody,
                 @NonNull LinearLayout bodyBlocksContainer,
-                @NonNull LinearLayout footerActions
+                @NonNull LinearLayout footerActions,
+                @NonNull String audioItemKey,
+                @NonNull TextView btnAudioSpeak,
+                @NonNull TextView btnAudioSpeed
         ) {
             this.container = container;
             this.tvBadge = tvBadge;
@@ -114,6 +124,9 @@ public final class AgentAssistantController {
             this.tvBody = tvBody;
             this.bodyBlocksContainer = bodyBlocksContainer;
             this.footerActions = footerActions;
+            this.audioItemKey = audioItemKey;
+            this.btnAudioSpeak = btnAudioSpeak;
+            this.btnAudioSpeed = btnAudioSpeed;
         }
     }
 
@@ -128,6 +141,9 @@ public final class AgentAssistantController {
     private final AgentComposerDockHelper composerDockHelper;
     private final AgentSpotCarouselBinder spotCarouselBinder;
     private final AgentProposalCardBinder proposalCardBinder;
+    private final PilgrimAudioGuideHelper.AudioGuidePlayer audioGuidePlayer;
+    private final List<AssistantBubbleViews> renderedAssistantBubbles = new ArrayList<>();
+    private int audioBubbleSequence = 0;
 
     private final List<TourAgentModels.AgentChatMessage> messages = new ArrayList<>();
     private final List<TourAgentModels.AgentCard> activeProposals = new ArrayList<>();
@@ -255,7 +271,31 @@ public final class AgentAssistantController {
                     public void onRecheckLiveAppChannel() {
                         refreshLiveAppChannel(true);
                     }
+
+                    @Override
+                    public void onVoiceInputClicked() {
+                        if (!PilgrimVoiceInputHelper.isVoiceInputAvailable(activity)) {
+                            Toast.makeText(activity, "当前设备暂未安装系统语音输入服务", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        if (!hostCallbacks.onRequestVoiceDictation()) {
+                            Toast.makeText(activity, "请在完整巡礼助手页使用语音输入", Toast.LENGTH_SHORT).show();
+                        }
+                    }
                 }
+        );
+
+        this.audioGuidePlayer = new PilgrimAudioGuideHelper.AudioGuidePlayer(
+                activity,
+                (playing, activeKey, speed, statusHint) -> mainHandler.post(() -> {
+                    if (destroyed) {
+                        return;
+                    }
+                    if (statusHint != null && !statusHint.trim().isEmpty()) {
+                        Toast.makeText(activity, statusHint, Toast.LENGTH_SHORT).show();
+                    }
+                    refreshAssistantAudioControls(playing, activeKey, speed);
+                })
         );
 
         this.spotCarouselBinder = new AgentSpotCarouselBinder(
@@ -370,6 +410,19 @@ public final class AgentAssistantController {
         }
     }
 
+    public void onVoiceDictationResult(@Nullable String transcript) {
+        if (destroyed || composerDockHelper == null || transcript == null || transcript.trim().isEmpty()) {
+            return;
+        }
+        composerDockHelper.applyVoiceTranscript(transcript);
+    }
+
+    public void stopAudioGuide() {
+        if (audioGuidePlayer != null) {
+            audioGuidePlayer.stop();
+        }
+    }
+
     @Nullable
     public String getActiveSessionId() {
         return sessionId == null || sessionId.trim().isEmpty() ? null : sessionId;
@@ -391,6 +444,8 @@ public final class AgentAssistantController {
     public void destroy() {
         destroyed = true;
         apiClient.cancelAll();
+        audioGuidePlayer.release();
+        renderedAssistantBubbles.clear();
         stopTraceHeaderPulse();
         composerDockHelper.destroy();
         mainHandler.removeCallbacksAndMessages(null);
@@ -466,6 +521,11 @@ public final class AgentAssistantController {
         refreshPilgrimV01Strip();
         composerDockHelper.refreshBridgeChip();
         refreshContextMeter();
+        refreshAssistantAudioControls(
+                audioGuidePlayer.isPlaying(),
+                audioGuidePlayer.getActiveKey(),
+                audioGuidePlayer.getCurrentSpeed()
+        );
     }
 
     public void refreshLiveAppChannel() {
@@ -2049,6 +2109,57 @@ public final class AgentAssistantController {
         });
         footerRow.addView(btnRegen);
 
+        final String audioItemKey = "agent_msg_" + (++audioBubbleSequence);
+        TextView btnAudioSpeak = new TextView(activity);
+        btnAudioSpeak.setText("🎧 朗读");
+        btnAudioSpeak.setTextSize(11.5f);
+        btnAudioSpeak.setTypeface(null, Typeface.BOLD);
+        btnAudioSpeak.setSingleLine(true);
+        btnAudioSpeak.setPadding(dp(10), dp(5), dp(10), dp(5));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.leftMargin = dp(8);
+        btnAudioSpeak.setLayoutParams(spLp);
+        UiMotionHelper.attachSpringPress(btnAudioSpeak);
+        btnAudioSpeak.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            String speakSource;
+            if (tvBody.getTag() instanceof String) {
+                speakSource = ((String) tvBody.getTag()).trim();
+            } else {
+                CharSequence raw = tvBody.getText();
+                speakSource = raw == null ? "" : raw.toString().trim();
+            }
+            if (speakSource.isEmpty()) {
+                Toast.makeText(activity, "暂无可朗读内容", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            audioGuidePlayer.toggleSpeak(audioItemKey, speakSource);
+        });
+        footerRow.addView(btnAudioSpeak);
+
+        TextView btnAudioSpeed = new TextView(activity);
+        btnAudioSpeed.setText(PilgrimAudioGuideHelper.formatSpeedLabel(audioGuidePlayer.getCurrentSpeed()));
+        btnAudioSpeed.setTextSize(11f);
+        btnAudioSpeed.setTypeface(null, Typeface.BOLD);
+        btnAudioSpeed.setSingleLine(true);
+        btnAudioSpeed.setPadding(dp(9), dp(5), dp(9), dp(5));
+        btnAudioSpeed.setVisibility(View.GONE);
+        btnAudioSpeed.setContentDescription("切换朗读倍速");
+        LinearLayout.LayoutParams spdLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spdLp.leftMargin = dp(6);
+        btnAudioSpeed.setLayoutParams(spdLp);
+        UiMotionHelper.attachSpringPress(btnAudioSpeed);
+        btnAudioSpeed.setOnClickListener(v -> {
+            UiMotionHelper.tick(v);
+            float nextSpeed = audioGuidePlayer.cycleSpeed();
+            btnAudioSpeed.setText(PilgrimAudioGuideHelper.formatSpeedLabel(nextSpeed));
+        });
+        footerRow.addView(btnAudioSpeed);
+
+        styleAssistantAudioButtons(btnAudioSpeak, btnAudioSpeed, false, audioGuidePlayer.getCurrentSpeed(), palette);
+
         container.addView(footerRow);
 
         layoutFeed.addView(container);
@@ -2069,14 +2180,63 @@ public final class AgentAssistantController {
                 tvTraceThinkingBody,
                 tvBody,
                 bodyBlocksContainer,
-                footerRow
+                footerRow,
+                audioItemKey,
+                btnAudioSpeak,
+                btnAudioSpeed
         );
+        renderedAssistantBubbles.add(bubbleViews);
         traceBox.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             bubbleViews.traceUserToggled = true;
             setTraceExpanded(bubbleViews, !bubbleViews.traceExpanded, true);
         });
         return bubbleViews;
+    }
+
+    private void refreshAssistantAudioControls(boolean playing, @Nullable String activeKey, float speed) {
+        if (destroyed || renderedAssistantBubbles.isEmpty()) {
+            return;
+        }
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(activity);
+        for (AssistantBubbleViews bubble : renderedAssistantBubbles) {
+            if (bubble == null) continue;
+            boolean isThisPlaying = playing && activeKey != null && activeKey.equals(bubble.audioItemKey);
+            styleAssistantAudioButtons(bubble.btnAudioSpeak, bubble.btnAudioSpeed, isThisPlaying, speed, palette);
+        }
+    }
+
+    private void styleAssistantAudioButtons(
+            @NonNull TextView btnSpeak,
+            @NonNull TextView btnSpeed,
+            boolean isPlayingThis,
+            float speed,
+            @NonNull AppThemeStyler.Palette palette
+    ) {
+        int readableAccent = palette.isDark ? palette.primary : palette.primaryButtonBg;
+        GradientDrawable speakBg = new GradientDrawable();
+        speakBg.setCornerRadius(dp(99));
+        if (isPlayingThis) {
+            speakBg.setColor(palette.softPrimaryBg);
+            speakBg.setStroke(dp(1), readableAccent);
+            btnSpeak.setText("⏹ 停止");
+            btnSpeak.setTextColor(readableAccent);
+        } else {
+            speakBg.setColor(palette.surface);
+            speakBg.setStroke(dp(1), palette.stroke);
+            btnSpeak.setText("🎧 朗读");
+            btnSpeak.setTextColor(palette.textSecondary);
+        }
+        btnSpeak.setBackground(speakBg);
+
+        GradientDrawable speedBg = new GradientDrawable();
+        speedBg.setCornerRadius(dp(99));
+        speedBg.setColor(palette.softPrimaryBg);
+        speedBg.setStroke(dp(1), palette.stroke);
+        btnSpeed.setBackground(speedBg);
+        btnSpeed.setTextColor(readableAccent);
+        btnSpeed.setText(PilgrimAudioGuideHelper.formatSpeedLabel(speed));
+        btnSpeed.setVisibility(isPlayingThis ? View.VISIBLE : View.GONE);
     }
 
     @NonNull
@@ -3258,6 +3418,8 @@ public final class AgentAssistantController {
         compressionCount = 0;
         userPausedAutoScroll = false;
         clearStreamingViewRefs();
+        stopAudioGuide();
+        renderedAssistantBubbles.clear();
         spotCarouselBinder.hideActiveFollowUpStrip();
         activeStreamedContent = "";
         layoutFeed.removeAllViews();
@@ -3318,6 +3480,8 @@ public final class AgentAssistantController {
         latestSavedProposal = null;
         userPausedAutoScroll = false;
         clearStreamingViewRefs();
+        stopAudioGuide();
+        renderedAssistantBubbles.clear();
         spotCarouselBinder.hideActiveFollowUpStrip();
         activeStreamedContent = "";
         layoutFeed.removeAllViews();

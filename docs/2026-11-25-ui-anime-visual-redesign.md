@@ -682,3 +682,23 @@
 3. **全场景接入与验收记录**
    - `TravelPlanActivity` 新增工具栏「离线急救包」「GPX / KML」（含导入轨迹 `RouteTopologyCanvasView` 实时拓扑预览）及站点/雷达「问路卡」入口；`PilgrimDiaryActivity` 新增详情「问路卡」与足迹 GPX 导出；`MainLocationSheetHelper` 新增「出示问路大字卡」。零 `MainActivity.java` 改动、零 Room 表改动、零新增权限。
    - **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **57 suites / 347 tests / 0 failures**；`PJZ110` 全量 **21 套件（62/62）及通用文案/降级播报专项复测 9/9 通过**并经用户实机确认；测后已自动删除临时 APK。
+
+---
+
+## 二十二、Stage 5D：随身语音导览、单手语音提问与多样化朱印成就馆（2026-12-31）
+
+1. **零权限随身语音导览与 Android 15 TTS 包可见性修复（`AndroidManifest.xml`、`PilgrimAudioGuideHelper.java`、`PilgrimTaxiCardHelper.java`）**
+   - **关键真机排障结论**：在 `PJZ110`（Android 15 / ColorOS，`targetSdk 36`）实测发现，即使用户已安装并启用 Google 语音识别与合成（`com.google.android.tts`），若 `AndroidManifest.xml` 缺少 `<queries>` 包可见性声明，`TextToSpeech` 仍会被 `AppsFilter` 屏蔽而返回 `ERROR`（「语音引擎不可用」）。已在 `AndroidManifest.xml` 补齐最小 `<queries>`（`android.intent.action.TTS_SERVICE`、`android.speech.RecognitionService`、`android.speech.action.RECOGNIZE_SPEECH`），零新增权限、零组件变更。
+   - `PilgrimAudioGuideHelper.java`（配套 `PilgrimAudioGuideHelperTest` 11/11）：提供 Markdown/代码块/URL 语音清洗器（`sanitizeForSpeech`，上限 1200 字）、`1.0x → 1.25x → 1.5x` 变速循环、3 级系统 TTS 设置页跳转（`openSystemTtsSettings`）、`discoverTtsEnginePackages` + `selectFallbackEnginePackage`（默认失败时优先显式绑定 `com.google.android.tts` 重试一次）以及 `USAGE_ASSISTANT` + `CONTENT_TYPE_SPEECH` 音频属性配置；`PilgrimTaxiCardHelper.java` 同步接入同一回退机制。
+2. **零权限单手语音提问与全场景接入（`PilgrimVoiceInputHelper.java`、Agent / Diary / Settings）**
+   - `PilgrimVoiceInputHelper.java`（配套 `PilgrimVoiceInputHelperTest` 7/7）：封装 `RecognizerIntent.ACTION_RECOGNIZE_SPEECH`（`zh-CN`），支持可用性探测、最佳转写提取与草稿拼接。
+   - **Agent 工作台**（`AgentAssistantActivity`、`AgentAssistantController`、`AgentComposerDockHelper`、`view_agent_workspace.xml`）：新增毛玻璃「语音」入口 `btnAgentVoiceInput`，转写结果回填输入框并弹出毛玻璃「立即发送」操作条；每条助手回复底部新增「🎧 朗读 / ⏹ 停止」与倍速切换胶囊，并在 `onPause`/`destroy` 自动停止释放。
+   - **巡礼手帐与设置**（`PilgrimDiaryActivity`、`dialog_pilgrim_record_detail.xml`、`SettingsActivity`、`activity_settings.xml`）：护照头新增 `btnDiaryAchievementGallery`（`✦ 朱印馆 X/12`），详情页解说上方新增 `btnDetailAudioGuide` + `tvDetailAudioSpeed`；设置页外观区新增 `rowSystemTtsSettings`（「系统语音与日语语音包」）一键跳转系统 TTS 设置。零 `MainActivity.java` 改动、零 Room 表结构改动。
+3. **12 枚多廓形朱印成就馆与 4 套实时预览分享成就卡（`PilgrimAchievementHelper.java`、`PilgrimStampBadgeView.java`、`PilgrimAchievementSheet.java`）**
+   - 配套 `PilgrimAchievementHelperTest`（9/9）：完全基于 `List<PilgrimRecord>` 实时计算 12 枚成就与 4 级巡礼官段位（`见习巡礼官` / `圣地探索家` / `高阶巡礼师` / `殿堂级制霸者`）。
+   - **5 种日式实体印章廓形（零 `onDraw` 分配）**：`CIRCULAR_SHRINE`（神社圆印 `-8°`）、`SQUARE_HANKO`（古风方印 `-4°`）、`OCTAGON_STATION`（铁道站章 `+5°`）、`PETAL_SAKURA`（花瓣御印 `-6°`）、`DIAMOND_CREST`（星纹徽印 `+4°`），未解锁态同样保留各自虚线剪影与锁徽。
+   - **4 套可实时切换预览的 900×1200 成就卡模板**：`WASHI_GOSHUIN`（和纸御朱印）、`JR_TICKET`（铁道车票，含检票半圆缺口/斜纹底网/编号虚线撕口）、`MIDNIGHT_GOLD`（黑金星夜，深空星芒+香槟金箔描边）、`SAKURA_GLASS`（晴空手帐，樱霞渐变+液态玻璃内卡）；卡片中央均按该成就真实印章廓形落印。点开已解锁朱印弹窗即可实时预览并切换 4 种风格后一键分享。
+4. **验收记录与后续演进建议（Codex 交接备忘）**
+   - **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **60 suites / 374 tests / 0 failures / 0 skipped**；`PJZ110` 真机全量 **22 套离线仪器测试（含 `Stage5DAudioVoiceAndStampsTest` 6/6，覆盖真机 Android 15 实时 TTS 初始化与 4 风格卡片渲染）一次 68/68 全通过**并经用户亲测确认；临时 APK 已在安装验证后删除。
+   - **Stage 5 关键坑点备忘**：① Android 11+ (`targetSdk >= 30`) 使用 `TextToSpeech` 或 `RecognizerIntent` 必须保留 `<queries>`；② `MaterialButton` 仅支持 `setInsetTop`/`setInsetBottom`，无 `setInsetLeft`/`setInsetRight`；③ `SceneReference` 9 参构造为 `private`，测试需用反射；④ ColorOS 悬浮窗可能拦截坐标点击，对话框 Espresso 测试需做好遮挡安全处理且避免长批次灭屏波动；⑤ `D:\codex\livecamera-lbs\tmp_tools\my-pa-android-20261207\` 含历史遗留测试 APK（约 70 MB），未改动待按需清理。
+   - **下一阶段方向（用户提出）**：后续可考虑引入外部云端/本地 TTS 模型与音色克隆能力，使随身语音导览的朗读声线更贴近对应动漫作品与角色风格（建议复用 `PilgrimAudioGuideHelper.AudioGuidePlayer` 作为统一播报门面平滑扩展）。
