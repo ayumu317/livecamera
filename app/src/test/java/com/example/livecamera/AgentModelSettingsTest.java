@@ -11,16 +11,90 @@ import androidx.annotation.Nullable;
 
 import org.junit.Test;
 
+import com.google.gson.JsonParser;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Pure JVM unit tests for {@link AgentModelSettings} reasoning effort defaults, label/accent mappings,
  * and settings persistence/reset behavior.
  */
 public class AgentModelSettingsTest {
+
+    @Test
+    public void sameConversation_routesIdenticalIdsAndModelChangesOnlyToSelectedChannel() throws Exception {
+        try (MockWebServer go = new MockWebServer(); MockWebServer ds = new MockWebServer();
+             MockWebServer cloud = new MockWebServer()) {
+            InMemorySharedPreferences prefs = new InMemorySharedPreferences();
+            prefs.edit().putBoolean("agent_legacy_opencode_migrated", true).apply();
+            AgentModelSettings settings = new AgentModelSettings(prefs);
+            settings.upsertCustomProfile(new AgentModelSettings.CustomModelProfile(
+                    "go", "Flash", go.url("/zen/go/v1").toString(), "shared", null, "go-test", true));
+            settings.upsertCustomProfile(new AgentModelSettings.CustomModelProfile(
+                    "ds", "Flash", ds.url("/v1").toString(), "shared", null, "ds-test", true));
+            TourAgentApiClient client = new TourAgentApiClient(null, cloud.url("/").toString());
+            checkTurn(client, settings, go, "go", "/zen/go/v1", "shared");
+            checkTurn(client, settings, ds, "ds", "/v1", "shared");
+            checkTurn(client, settings, ds, "ds", "/v1", "pro");
+            checkTurn(client, new AgentModelSettings(prefs), go, "go", "/zen/go/v1", "shared");
+            assertEquals(2, go.getRequestCount());
+            assertEquals(2, ds.getRequestCount());
+            assertEquals(0, cloud.getRequestCount());
+        }
+    }
+
+    private void checkTurn(TourAgentApiClient client, AgentModelSettings settings, MockWebServer server,
+                           String id, String path, String model) throws Exception {
+        server.enqueue(new MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("{\"model\":\"" + model + "\",\"choices\":[{\"message\":{\"role\":\"assistant\","
+                        + "\"content\":\"" + id + "\"},\"finish_reason\":\"stop\"}]}"));
+        TourAgentModels.AgentTurnResult result = sendTurn(client, settings, id, model);
+        RecordedRequest request = server.takeRequest(1, TimeUnit.SECONDS);
+        assertEquals("POST", request.getMethod());
+        assertEquals(path + "/chat/completions", request.getPath());
+        assertEquals("Bearer " + id + "-test", request.getHeader("Authorization"));
+        assertEquals(model, JsonParser.parseString(request.getBody().readUtf8())
+                .getAsJsonObject().get("model").getAsString());
+        assertEquals(model, result.model);
+        assertEquals(id, result.reply);
+    }
+
+    private TourAgentModels.AgentTurnResult sendTurn(TourAgentApiClient client, AgentModelSettings settings,
+                                                     String id, String model) throws Exception {
+        settings.switchCustomProfileModel(id, model, model);
+        settings.setAdvancedDirectModelEnabled(true);
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<TourAgentModels.AgentTurnResult> result = new AtomicReference<>();
+        AtomicReference<Exception> failure = new AtomicReference<>();
+        client.sendMessageWithEndpoint("routing-test", "请只回复 OK", "", Collections.emptyList(),
+                TourAgentModels.AgentContextSnapshot.empty(), null, null, false, null, "anon",
+                settings.resolveEffectiveDirectEndpoint(), null, new TourAgentApiClient.StreamCallback() {
+                    public void onStage(String stage) {}
+                    public void onDelta(String text) {}
+                    public void onCard(TourAgentModels.AgentCard card) {}
+                    public void onComplete(TourAgentModels.AgentTurnResult turn) {
+                        result.set(turn);
+                        done.countDown();
+                    }
+                    public void onFailure(Exception error) {
+                        failure.set(error);
+                        done.countDown();
+                    }
+                });
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+        if (failure.get() != null) throw failure.get();
+        return result.get();
+    }
 
     @Test
     public void channelSwitch_sameModelIdKeepsProfileOrderAndRoutesToSelectedEndpoint() {
