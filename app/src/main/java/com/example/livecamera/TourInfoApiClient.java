@@ -601,7 +601,12 @@ public class TourInfoApiClient {
         HttpUrl url = requireBaseUrl().addPathSegments("api/app/agent/routes/" + operation).build();
         Request request = addCommonHeaders(new Request.Builder().url(url)
                 .post(RequestBody.create(payload.toString(), JSON)));
-        enqueue(addAuthHeader(request.newBuilder(), token).build(), JsonObject.class, callback);
+        // Transit leg N+1 depends on N's arrival, so four provider timeouts
+        // can exceed the normal 15 second read timeout. Keep all other calls unchanged.
+        OkHttpClient transport = "transport".equals(TravelFieldQuery.str(payload,"tool"))
+                ? httpClient.newBuilder().readTimeout(32, java.util.concurrent.TimeUnit.SECONDS)
+                        .callTimeout(35, java.util.concurrent.TimeUnit.SECONDS).build() : httpClient;
+        enqueue(transport, addAuthHeader(request.newBuilder(), token).build(), JsonObject.class, callback);
     }
 
     void routeCopyAction(String proposalId, JsonObject body, String token, ApiCallback<JsonObject> callback) {
@@ -775,7 +780,11 @@ public class TourInfoApiClient {
             @NonNull Type dataType,
             @Nullable ApiCallback<T> callback
     ) {
-        httpClient.newCall(request).enqueue(new Callback() {
+        enqueue(httpClient, request, dataType, callback);
+    }
+
+    private <T> void enqueue(OkHttpClient client, Request request, Type dataType, @Nullable ApiCallback<T> callback) {
+        client.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 notifyFailure(callback, e);

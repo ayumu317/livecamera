@@ -75,6 +75,10 @@ final class TravelFieldActions {
             reply.accept(title + "还没有站点，请先添加并确认地点。");
             return;
         }
+        if (TransportOptions.requested(prompt)) {
+            transport(prompt);
+            return;
+        }
         if (dialogue.editing(prompt)) {
             editDay(prompt);
             return;
@@ -99,10 +103,191 @@ final class TravelFieldActions {
         }
         TravelFieldQuery kind = match(prompt, true);
         if (kind == CHOOSE) {
-            TravelFieldQuery[] options = {WALK, CLIMB, WEATHER, STREET, INDOOR, COMPARE};
-            box("选择现场查询").setItems(new String[]{"步行与开放时间", "分段爬升", "天气", "入口街景", "雨天室内备选", "比较路线与返程"},
+            TravelFieldQuery[] options = {WALK, CLIMB, WEATHER, STREET, INDOOR, COMPARE, TRANSPORT};
+            box("选择现场查询").setItems(new String[]{"步行与开放时间", "分段爬升", "天气", "入口街景", "雨天室内备选", "比较路线与返程", "公交与步行比较"},
                     (d, i) -> run(options[i], prompt)).show();
         } else if (kind != null) run(kind, prompt);
+    }
+
+    private JsonObject transportDefaults;
+
+    private void transportDay(String prompt,int day) {
+        try {
+            List<String> names=new ArrayList<>();
+            JsonObject req=TransportOptions.dayPath(dialogue.draft,day,names);
+            transportDefaults=dialogue.draft.requests.get(day);
+            transportZones(prompt,req,names);
+        } catch(IllegalArgumentException invalid) { reply.accept(invalid.getMessage()); }
+    }
+
+    private void transport(String prompt) {
+        try {
+            List<TourTravelAttractionResult> source=dialogue.draft==null?stops:dialogue.draft.path;
+            int day=TransportOptions.requestedDay(prompt);
+            if(day>=0) {
+                if(dialogue.draft==null) { reply.accept("请先完成分日试算，再按日期比较交通。"); return; }
+                if (!indices(prompt,source.size()).isEmpty()) {
+                    reply.accept("请说「第"+(day+1)+"天比较公交和步行」查询整天，或按草稿全程站序单独指定一段。");
+                    return;
+                }
+                transportDay(prompt,day);
+                return;
+            }
+            List<Integer> ids=indices(prompt,source.size());
+            if (source.size()<2) { reply.accept("请先确认至少两个地点。"); return; }
+            if (ids.size()==2) {
+                transportPath(prompt,Arrays.asList(source.get(ids.get(0)),source.get(ids.get(1))));
+                return;
+            }
+            List<String> options=new ArrayList<>();
+            List<List<TourTravelAttractionResult>> paths=new ArrayList<>();
+            if (ids.isEmpty() && source.size()<=5 && dialogue.draft==null) {
+                options.add("按原顺序比较全程（"+source.size()+"站）");
+                paths.add(source);
+            }
+            for(int i=0;i+1<source.size();i++) {
+                if(!ids.isEmpty() && i!=ids.get(0) && i+1!=ids.get(0))continue;
+                options.add("第"+(i+1)+"段 · "+source.get(i).getAttractionName()+" → "+source.get(i+1).getAttractionName());
+                paths.add(source.subList(i,i+2));
+            }
+            if (dialogue.draft!=null && ids.isEmpty())
+                for(int dayIndex=0;dayIndex<dialogue.draft.requests.size();dayIndex++)
+                    options.add("第"+(dayIndex+1)+"天（含住宿衔接或返程）");
+            box(dialogue.draft==null?"按计划站序选择交通范围":"选择直达段或整天行程")
+                    .setItems(options.toArray(new String[0]),(d,i)->{
+                        if (i<paths.size()) transportPath(prompt,paths.get(i));
+                        else transportDay(prompt,i-paths.size());
+                    }).show();
+        } catch (IllegalArgumentException problem) { reply.accept(problem.getMessage()); }
+    }
+
+    private void transportPath(String prompt,List<TourTravelAttractionResult> path) {
+        if (!active.getAsBoolean()) return;
+        try {
+            JsonObject req=TransportOptions.path(path);
+            List<String> names=new ArrayList<>();
+            for (TourTravelAttractionResult stop:path) names.add(stop.getAttractionName());
+            StringBuilder scope=new StringBuilder();
+            for (String name:names) {
+                if (scope.length()>0) scope.append(" → ");
+                scope.append(name);
+            }
+            String[] choices={"到最后一站为止","最后一站游览后回到起点","选择其他返程地点"};
+            box("确认交通比较范围").setItems(new String[]{scope+"\n"+choices[0],choices[1],choices[2]},(d,i)->{
+                if (!active.getAsBoolean()) return;
+                if (i==0) { transportZones(prompt,req,names); return; }
+                if (names.size()>=5) { reply.accept("含返程最多4段，请缩短路线后重试。"); return; }
+                if (i==1) {
+                    req.getAsJsonArray("stops").add(req.get("start").deepCopy());
+                    names.add(names.get(0));
+                    transportZones(prompt,req,names);
+                } else {
+                    EditText query=new EditText(host);
+                    query.setHint("城市和具体返程地点");
+                    box("返程地点").setView(query).setPositiveButton("查找地点",(dialog,which)->{
+                        String name=query.getText().toString().trim();
+                        if(!active.getAsBoolean() || name.isEmpty())return;
+                        chooseLocation(name,"返程点",(point,label)->{
+                            req.getAsJsonArray("stops").add(point);
+                            names.add(label);
+                            transportZones(prompt,req,names);
+                        });
+                    }).show();
+                }
+            }).show();
+        } catch(IllegalArgumentException problem) { reply.accept(problem.getMessage()); }
+    }
+
+    private void transportZones(String prompt,JsonObject req,List<String> names) {
+        post(req,data->{
+            com.google.gson.JsonArray zones=data.getAsJsonArray("zones");
+            String first=zones!=null && zones.size()==2 && zones.get(0).isJsonPrimitive()?zones.get(0).getAsString():"";
+            String last=zones!=null && zones.size()==2 && zones.get(1).isJsonPrimitive()?zones.get(1).getAsString():"";
+            transportTimes(prompt,req,names,first,last);
+        },true);
+    }
+
+    private EditText transportInput(LinearLayout form,String label,String value) {
+        TextView name=new TextView(host);
+        name.setText(label);
+        form.addView(name);
+        EditText field=new EditText(host);
+        field.setSingleLine(true);
+        field.setText(value);
+        field.setHint(label.contains("时区")?"例如 Asia/Tokyo":"yyyy-MM-dd HH:mm");
+        form.addView(field);
+        return field;
+    }
+
+    private void transportTimes(String prompt,JsonObject path,List<String> names,String first,String last) {
+        LinearLayout form=new LinearLayout(host);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int pad=Math.round(20*host.getResources().getDisplayMetrics().density);
+        form.setPadding(pad,0,pad,0);
+        TextView hint=new TextView(host);
+        StringBuilder route=new StringBuilder("按以下顺序比较，计入中途停留，终点只计抵达。");
+        for(int i=0;i<names.size();i++) {
+            route.append("\n").append(i+1).append(". ").append(names.get(i));
+            if(i>0 && i<names.size()-1)route.append(" · 停留 ")
+                    .append(str(path.getAsJsonArray("stops").get(i-1).getAsJsonObject(),"stay_minutes")).append("分钟");
+        }
+        hint.setText(route+(transportDefaults==null?"":"\n初始时间取自当前草稿，可在下面调整。")
+                +"\n请核对两地当地时间与时区。仅试算，不会写入行程。");
+        form.addView(hint);
+        long now=System.currentTimeMillis();
+        EditText a=transportInput(form,"出发地时区",first);
+        EditText from=transportInput(form,"当地出发时间",transportDefaults==null?TransportOptions.suggested(prompt,first,now,false)
+                :TransportOptions.draftTime(transportDefaults,"depart_at",first));
+        EditText b=transportInput(form,"终点时区",last);
+        boolean required=transportDefaults!=null || TransportOptions.requiresDeadline(prompt);
+        EditText to=transportInput(form,required?"最晚到达时间（必填）":"最晚到达时间（可选）",
+                transportDefaults==null?TransportOptions.suggested(prompt,last,now,true)
+                :TransportOptions.draftTime(transportDefaults,"return_by",last));
+        List<EditText> stays=new ArrayList<>();
+        for(int i=1;i<names.size()-1;i++) {
+            EditText stay=transportInput(form,names.get(i)+" · 停留分钟（含用餐、拍照）",
+                    str(path.getAsJsonArray("stops").get(i-1).getAsJsonObject(),"stay_minutes"));
+            stay.setHint("1–180");
+            stay.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            stays.add(stay);
+        }
+        android.widget.ScrollView scroll=new android.widget.ScrollView(host);
+        scroll.addView(form);
+        AlertDialog dialog=box("公交与步行比较").setView(scroll).setPositiveButton("查询交通方案",null).show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!active.getAsBoolean())return;
+            String origin=a.getText().toString().trim(),dest=b.getText().toString().trim();
+            String start=from.getText().toString().trim(),end=to.getText().toString().trim();
+            if(required && end.isEmpty()) { to.setError("请确认终点当地的到达时限。"); return; }
+            try {
+                JsonObject req=TransportOptions.request(path,start,end,origin,dest,System.currentTimeMillis());
+                for(int i=0;i<stays.size();i++) {
+                    String value=stays.get(i).getText().toString().trim();
+                    if(!value.matches("[1-9][0-9]{0,2}") || Integer.parseInt(value)>180) {
+                        stays.get(i).setError("请填写 1–180 分钟"); return;
+                    }
+                    req.getAsJsonArray("stops").get(i).getAsJsonObject().addProperty("stay_minutes",Integer.parseInt(value));
+                }
+                dialog.dismiss();
+                post(req,result->{
+                    reply.accept(TransportOptions.describe(result,names,origin,dest,start,end));
+                    int skip=TransportOptions.skipCandidate(req,result);
+                    if(skip<0 || !active.getAsBoolean())return;
+                    String name=names.get(skip+1);
+                    box("现有方案均超时").setMessage("「"+name+"」是中途停留最长的站点。要另查一次跳过它的路线吗？实际节省时间取决于班次和绕行，原行程保留。")
+                            .setPositiveButton("试算备选",(d,w)->{
+                                if(!active.getAsBoolean())return;
+                                JsonObject alternative=req.deepCopy();
+                                alternative.getAsJsonArray("stops").remove(skip);
+                                List<String> shorter=new ArrayList<>(names);
+                                shorter.remove(skip+1);
+                                post(alternative,adjusted->reply.accept("试算跳过「"+name+"」。"
+                                        +TransportOptions.savings(result,adjusted)+"\n"
+                                        +TransportOptions.describe(adjusted,shorter,origin,dest,start,end)));
+                            }).show();
+                });
+            } catch(IllegalArgumentException error) { Toast.makeText(host,error.getMessage(),Toast.LENGTH_LONG).show(); }
+        });
     }
 
     private void interpret(String prompt, AgentModelSettings.ResolvedEndpoint ep) {
@@ -343,6 +528,7 @@ final class TravelFieldActions {
 
     private void run(TravelFieldQuery kind, String prompt) {
         if (!active.getAsBoolean()) return;
+        if (kind==TRANSPORT) { transport(prompt); return; }
         try {
             List<Integer> selected = indices(prompt, stops.size());
             if (kind == WEATHER || kind == STREET) {

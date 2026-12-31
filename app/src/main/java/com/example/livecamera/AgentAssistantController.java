@@ -704,7 +704,7 @@ public final class AgentAssistantController {
                 && (originPlan > 0 || planConversation.hasContext() || clean.matches(".*(计划|行程).*")));
         TravelPlanCommand planCommand = followRoute || TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
                 ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
-        if (!planConversation.route.editing(clean) && ((TripDiscovery.preferDiscovery(clean, followRoute, planConversation.hasContext())
+        if (!TransportOptions.requested(clean) && !planConversation.route.editing(clean) && ((TripDiscovery.preferDiscovery(clean, followRoute, planConversation.hasContext())
                     && (planCommand == TravelPlanCommand.LIST || planCommand == TravelPlanCommand.FIELD))
                 || (planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
                 || (planCommand == TravelPlanCommand.FIELD && TripComparisonTool.duration(clean) > 0

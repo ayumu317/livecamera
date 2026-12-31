@@ -219,11 +219,11 @@ final class TravelPlanActions {
                         reply.accept(scope.toString());
                         conversation.showDetail(data);
                     }
-                    if (conversation.route.editing(prompt) && conversation.savedCopy != null) {
+                    if (!TransportOptions.requested(prompt) && conversation.route.editing(prompt) && conversation.savedCopy != null) {
                         reply.accept("请先打开已另存的计划并按原安排重排，再调整分日草稿。");
                         return;
                     }
-                    if (!conversation.route.editing(prompt)) {
+                    if (!TransportOptions.requested(prompt) && !conversation.route.editing(prompt)) {
                         conversation.alternative = null;
                         conversation.savedCopy = null;
                         conversation.route.resetDraft();
