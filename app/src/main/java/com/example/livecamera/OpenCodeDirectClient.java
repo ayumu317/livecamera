@@ -62,7 +62,19 @@ public final class OpenCodeDirectClient {
         void onFailure(@NonNull Exception error);
     }
 
+    static JsonObject parseToolArguments(String raw) {
+        if (raw.isEmpty()) return new JsonObject();
+        try {
+            JsonElement parsed = JsonParser.parseString(raw);
+            return parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
+        } catch (RuntimeException malformed) {
+            return null;
+        }
+    }
+
     public interface ToolExecutor {
+        default boolean activeForNextRound() { return true; }
+
         @NonNull
         String executeTool(@NonNull String toolName, @NonNull JsonObject arguments);
     }
@@ -482,22 +494,21 @@ public final class OpenCodeDirectClient {
                         nextMessages.add(assistantTurn);
 
                         for (PendingToolCall tc : parsed.toolCalls) {
-                            JsonObject argObj = new JsonObject();
-                            String rawArgs = tc.arguments.toString().trim();
-                            if (!rawArgs.isEmpty()) {
-                                try {
-                                    JsonElement el = JsonParser.parseString(rawArgs);
-                                    if (el.isJsonObject()) argObj = el.getAsJsonObject();
-                                } catch (Exception ignored) {
-                                }
-                            }
-                            String toolOut = toolExecutor.executeTool(tc.name, argObj);
+                            if (call.isCanceled()) return;
+                            JsonObject argObj = parseToolArguments(tc.arguments.toString().trim());
+                            String toolOut = argObj == null ? "{\"ok\":false,\"error\":\"invalid_arguments\"}"
+                                    : toolExecutor.executeTool(tc.name, argObj);
                             JsonObject toolMsg = new JsonObject();
                             toolMsg.addProperty("role", "tool");
                             toolMsg.addProperty("tool_call_id", tc.id);
                             toolMsg.addProperty("name", tc.name);
                             toolMsg.addProperty("content", toolOut);
                             nextMessages.add(toolMsg);
+                        }
+                        if (call.isCanceled()) return;
+                        if (!toolExecutor.activeForNextRound()) {
+                            callback.onComplete("", "", parsed.resolvedModel);
+                            return;
                         }
                         executeOpenAiChatLoop(
                                 endpoint,

@@ -490,6 +490,16 @@ public class TourInfoApiClient {
         executePost(url, payload.values, TourFavoriteRouteResult.class, token, callback);
     }
 
+    void listFavoriteRoutes(String token, ApiCallback<JsonObject> callback) {
+        if (isBlank(token)) {
+            notifyFailure(callback, new IllegalArgumentException("login required"));
+            return;
+        }
+        HttpUrl url = requireBaseUrl().addPathSegments("api/admin/favorite-routes")
+                .addQueryParameter("page", "1").addQueryParameter("page_size", "30").build();
+        executeGet(url, JsonObject.class, token, callback);
+    }
+
     public void listTravelPlans(
             int page,
             int pageSize,

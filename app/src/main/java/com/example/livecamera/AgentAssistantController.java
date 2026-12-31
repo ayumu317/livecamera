@@ -161,6 +161,12 @@ public final class AgentAssistantController {
     private TourInfoApiClient planClient;
     private final TravelPlanConversation planConversation = new TravelPlanConversation();
     private volatile int planActionId;
+    private int discoveryRequest = -1;
+    private String discoveryChat, discoveryOwner, lastDiscoveryChannel, discoveryPrompt;
+
+    private String discoveryChannel(AgentModelSettings.ResolvedEndpoint ep) {
+        return modelSettings.getActiveCustomProfileId() + "|" + ep.baseUrl + "|" + ep.modelId;
+    }
     private volatile String sessionId = "";
     private String currentSessionTitle = "";
     private String currentProjectId = "";
@@ -698,7 +704,9 @@ public final class AgentAssistantController {
                 && (originPlan > 0 || planConversation.hasContext() || clean.matches(".*(计划|行程).*"));
         TravelPlanCommand planCommand = followRoute || TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
                 ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
-        if (((planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
+        if (((TripDiscovery.preferDiscovery(clean, followRoute, planConversation.hasContext())
+                    && (planCommand == TravelPlanCommand.LIST || planCommand == TravelPlanCommand.FIELD))
+                || (planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
                 || (planCommand == TravelPlanCommand.FIELD && TripComparisonTool.duration(clean) > 0
                     && (originPlan > 0 || !planConversation.hasContext())))
                 && authSession.isLoggedIn() && modelSettings.isAppTakeoverEnabled()) {
@@ -720,7 +728,16 @@ public final class AgentAssistantController {
         }
         planConversation.clear();
 
-        sendModelTurn(clean, resolvedIntent, request, modelSettings.resolveEffectiveDirectEndpoint(), false);
+        AgentModelSettings.ResolvedEndpoint endpoint = modelSettings.resolveEffectiveDirectEndpoint();
+        String query = clean;
+        if (request == discoveryRequest + 1 && endpoint != null && modelSettings.isAppTakeoverEnabled()
+                && (explicitIntent == null || explicitIntent.isEmpty())
+                && sessionId.equals(discoveryChat) && discoveryOwner != null && discoveryOwner.equals(authSession.recentOwner())
+                && discoveryChannel(endpoint).equals(lastDiscoveryChannel)) {
+            query = TripDiscovery.clarify(discoveryPrompt, clean);
+        }
+        discoveryPrompt = null;
+        sendModelTurn(query, resolvedIntent, request, endpoint, false);
     }
 
     private void sendModelTurn(String clean, String resolvedIntent, int request,
@@ -732,6 +749,7 @@ public final class AgentAssistantController {
         activeStreamedContent = "";
         updateSendButtonState();
         refreshContextMeter();
+        String requestedChannel = directEndpoint == null ? "" : discoveryChannel(directEndpoint);
         String prefix = backup ? "本次备用 · " : "";
         String thinkingModelLabel = prefix + ModelPolicy.label(directEndpoint, "");
         String activeBadgeLabel = thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel();
@@ -872,6 +890,15 @@ public final class AgentAssistantController {
                             String effectiveBadgeLabel = isOfflineFallbackMode ? "离线兜底"
                                     : prefix + ModelPolicy.label(directEndpoint, result.model);
                             String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
+                            if (!backup && directEndpoint != null && TripDiscovery.requested(clean)
+                                    && authCredential != null && authCredential.equals(authSession.getToken())
+                                    && !isOfflineFallbackMode && finalReply.contains("本轮只读 · ")) {
+                                discoveryRequest = request;
+                                discoveryChat = sessionId;
+                                discoveryOwner = authSession.recentOwner();
+                                lastDiscoveryChannel = requestedChannel;
+                                discoveryPrompt = clean;
+                            }
                             if (ready) {
                                 planConversation.bind(sessionId, authCredential);
                                 planConversation.showDetail(suggested.source);
