@@ -455,7 +455,13 @@ public final class DepartureNotificationHelper {
         );
 
         String title = buildNotificationTitle(cleanPlanName, checked, total);
-        String content = buildNotificationContent(nextStop, allCompleted);
+        String baseContent = buildNotificationContent(nextStop, allCompleted);
+        String checklistSuffix = TravelChecklistHelper.formatNotificationSuffix(
+                TravelChecklistHelper.loadSavedProgressIfExists(safeContext, planId)
+        );
+        String content = checklistSuffix.isEmpty()
+                ? baseContent
+                : (baseContent + " · " + checklistSuffix);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(safeContext, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_qs_pilgrim_tile)

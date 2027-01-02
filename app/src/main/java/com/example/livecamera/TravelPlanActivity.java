@@ -158,7 +158,9 @@ public class TravelPlanActivity extends AppCompatActivity {
     private MaterialButton btnToggleCompanionNotification;
     private MaterialButton btnToggleOnsiteRadar;
     private MaterialButton btnExportSystemCalendar;
+    private MaterialButton btnMapsTrip;
     private MaterialButton btnTravelOfflinePack;
+    private MaterialButton btnTravelChecklist;
     private MaterialButton btnTravelGpxKml;
     private LinearLayout layoutTravelTopologyPanel;
     private RouteTopologyCanvasView viewTravelTopologyCanvas;
@@ -446,11 +448,16 @@ public class TravelPlanActivity extends AppCompatActivity {
 
         layoutTravelPlanListHeaderRow = findViewById(R.id.layoutTravelPlanListHeaderRow);
         tvTravelPlanListHeader = findViewById(R.id.tvTravelPlanListHeader);
-        findViewById(R.id.btnMapsTrip).setOnClickListener(v -> {
-            TourTravelPlanOverviewResult plan = currentOverview != null && currentOverview.getPlan() != null
-                    && currentOverview.getPlan().getId() == selectedPlanId ? currentOverview : null;
-            new MapsTripSheet(this, plan, this::loadTravelPlans).show();
-        });
+        btnMapsTrip = findViewById(R.id.btnMapsTrip);
+        if (btnMapsTrip != null) {
+            UiMotionHelper.attachSpringPress(btnMapsTrip);
+            btnMapsTrip.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                TourTravelPlanOverviewResult plan = currentOverview != null && currentOverview.getPlan() != null
+                        && currentOverview.getPlan().getId() == selectedPlanId ? currentOverview : null;
+                new MapsTripSheet(this, plan, this::loadTravelPlans).show();
+            });
+        }
         btnTravelPlanCreate = findViewById(R.id.btnTravelPlanCreate);
         layoutTravelPlanList = findViewById(R.id.layoutTravelPlanList);
 
@@ -495,6 +502,7 @@ public class TravelPlanActivity extends AppCompatActivity {
         btnToggleOnsiteRadar = findViewById(R.id.btnToggleOnsiteRadar);
         btnExportSystemCalendar = findViewById(R.id.btnExportSystemCalendar);
         btnTravelOfflinePack = findViewById(R.id.btnTravelOfflinePack);
+        btnTravelChecklist = findViewById(R.id.btnTravelChecklist);
         btnTravelGpxKml = findViewById(R.id.btnTravelGpxKml);
         layoutTravelTopologyPanel = findViewById(R.id.layoutTravelTopologyPanel);
         viewTravelTopologyCanvas = findViewById(R.id.viewTravelTopologyCanvas);
@@ -662,6 +670,13 @@ public class TravelPlanActivity extends AppCompatActivity {
                 showOfflinePackSheet();
             });
         }
+        if (btnTravelChecklist != null) {
+            UiMotionHelper.attachSpringPress(btnTravelChecklist);
+            btnTravelChecklist.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                openPlanChecklistSheet();
+            });
+        }
         if (btnTravelGpxKml != null) {
             UiMotionHelper.attachSpringPress(btnTravelGpxKml);
             btnTravelGpxKml.setOnClickListener(view -> {
@@ -787,6 +802,10 @@ public class TravelPlanActivity extends AppCompatActivity {
         AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(this);
         cachedPalette = palette;
         stylePrimaryActionButton(btnTravelEmptyAction, palette);
+        if (btnMapsTrip != null) {
+            AppThemeStyler.stylePrimaryFilledButton(btnMapsTrip, palette);
+            btnMapsTrip.setIconTint(ColorStateList.valueOf(palette.primaryButtonFg));
+        }
         if (btnTravelPlanCreate != null) {
             styleCreatePlanPillButton(btnTravelPlanCreate, palette);
         }
@@ -841,6 +860,9 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         if (btnTravelOfflinePack != null) {
             updateOfflinePackButton(palette);
+        }
+        if (btnTravelChecklist != null) {
+            updateChecklistButton(palette);
         }
         if (btnTravelGpxKml != null) {
             styleOutlinePillButton(btnTravelGpxKml, palette);
@@ -1703,6 +1725,13 @@ public class TravelPlanActivity extends AppCompatActivity {
                 updateOfflinePackButton(palette);
             }
         }
+        boolean canShowChecklist = selectedPlanId > 0;
+        if (btnTravelChecklist != null) {
+            btnTravelChecklist.setVisibility(canShowChecklist ? View.VISIBLE : View.GONE);
+            if (canShowChecklist) {
+                updateChecklistButton(palette);
+            }
+        }
         if (btnTravelGpxKml != null) {
             btnTravelGpxKml.setVisibility(canShowGpxKml ? View.VISIBLE : View.GONE);
             if (canShowGpxKml) {
@@ -1719,6 +1748,7 @@ public class TravelPlanActivity extends AppCompatActivity {
                             || canShowOnsiteRadar
                             || canExportCalendar
                             || canShowOfflinePack
+                            || canShowChecklist
                             || canShowGpxKml)
                             ? View.VISIBLE
                             : View.GONE
@@ -3038,6 +3068,42 @@ public class TravelPlanActivity extends AppCompatActivity {
             btnTravelOfflinePack.setText("离线急救包");
             styleOutlinePillButton(btnTravelOfflinePack, palette);
         }
+    }
+
+    private void updateChecklistButton(@NonNull AppThemeStyler.Palette palette) {
+        if (btnTravelChecklist == null) {
+            return;
+        }
+        TravelChecklistHelper.ChecklistProgress progress = selectedPlanId > 0
+                ? TravelChecklistHelper.loadSavedProgressIfExists(this, selectedPlanId)
+                : null;
+        btnTravelChecklist.setText(TravelChecklistHelper.formatToolbarBadgeText(progress));
+        if (progress != null && progress.isAllDone()) {
+            int emeraldText = emeraldTextColor(palette);
+            btnTravelChecklist.setBackgroundTintList(ColorStateList.valueOf(emeraldSoftBgColor(palette)));
+            btnTravelChecklist.setTextColor(emeraldText);
+            btnTravelChecklist.setIconTint(ColorStateList.valueOf(emeraldText));
+            btnTravelChecklist.setStrokeWidth(Math.max(1, dp(1)));
+            btnTravelChecklist.setStrokeColor(ColorStateList.valueOf(emeraldStrokeColor(palette)));
+            btnTravelChecklist.setRippleColor(ColorStateList.valueOf(withAlpha(emeraldSolidColor(palette), 42)));
+        } else {
+            styleOutlinePillButton(btnTravelChecklist, palette);
+        }
+    }
+
+    void openPlanChecklistSheet() {
+        if (isFinishing() || isDestroyed() || selectedPlanId <= 0) {
+            return;
+        }
+        String planName = (currentOverview != null && currentOverview.getPlan() != null)
+                ? valueOrDefault(currentOverview.getPlan().getPlanName(), "巡礼行程")
+                : "巡礼行程";
+        List<DepartureNotificationHelper.StopEntry> stopEntries =
+                DepartureNotificationHelper.fromAttractions(currentDisplayedStops);
+        TravelChecklistSheet.show(this, selectedPlanId, planName, stopEntries, progress -> {
+            AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(TravelPlanActivity.this);
+            updateChecklistButton(palette);
+        });
     }
 
     void showOfflinePackSheet() {

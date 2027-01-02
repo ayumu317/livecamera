@@ -746,3 +746,16 @@
    - `dialog_scene_compare.xml` 与 `MainCompareDialogController.java`：新增 `btnCompareDiagonal`（「时空斜切」）三模式切换，并将导出面板升级为 2 行 5 版式选择（且当实时视图处于斜切模式时默认选中「时空斜切」导出）。全程零触碰 TTS / 音频文件。
 3. **验收记录（遵循 P0 多 Agent 协作规范）**：
    - P0 认领任务 `77d5fcc195a1487f8639e8ae74db8f30`；`scripts/scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；`git diff --check` 干净；全量 JVM 单测与双 APK 编译通过：**85 suites / 523 tests / 0 failures / 0 errors / 0 skipped**（含 `PilgrimPassportPdfExporterTest` 3/3、`SceneCompareStudio2Test` 2/2、`SceneCompareExportTest` 7/7）；新增 `Stage6CPassportAndCompare2Test.java` 编译通过；临时 APK 已删除；未推送、未直接装机。
+
+---
+
+## 二十六、Stage 6D：每行程行前/机位清单、行中通知联动与全 9 页 5 主题 / 360dp 巡检（2027-01-02）
+
+1. **每行程行前装备与必拍机位清单（`TravelChecklistHelper.java`、`TravelChecklistSheet.java`、`TravelPlanActivity.java`、`activity_travel_plan.xml`）**
+   - `TravelChecklistHelper.java`（配套 `TravelChecklistHelperTest` 3/3）：纯本地 JSON 持久化（`SharedPreferences` `livecamera_travel_checklists`，零 Room 表改动、零网络请求），按 `planId` 自动初始化 5 项巡礼行前装备预设并按站点自动同步「必拍机位 · 站名」清单，支持自定义新增/勾选/删除、分类进度统计与行中通知摘要格式化。
+   - `TravelChecklistSheet.java`：5 主题毛玻璃 BottomSheet，提供「全部 / 装备 / 机位」分类胶囊、实时进度条、圆点勾选动画与底部内联圆角添加栏；挂载于 `TravelPlanActivity` 水平工具条 `btnTravelChecklist`（「清单 X/Y」，全清后自动切翠绿「✓ 清单全齐」）。
+2. **行中伴随通知联动与全 9 页面 5 主题 / 360dp 巡检抛光（`DepartureNotificationHelper.java`、`activity_travel_plan.xml`、`TravelPlanActivity.java`）**
+   - `DepartureNotificationHelper.showOrUpdateNotification(...)` 自动附带当前计划清单完成度（`· 清单 X/Y` / `· 清单已全清 ✓`），且在 `TravelChecklistSheet` 勾选或增删后即时刷新锁屏伴随通知（完整保留原有 `buildNotificationContent` 签名与 `DepartureNotificationHelperTest` 8/8 契约）。
+   - 全量巡检 9 大 Activity 布局与控件样式，定位并修复 `activity_travel_plan.xml` 中唯一未统一样式的 Codex 原生按钮 `btnMapsTrip`（「规划步行路线」），升级为 5 主题同步的 `16dp` 圆角、`44dp` 高度、`ic_route_plan` 图标与弹簧按压反馈；同步在 `Stage6DChecklistAndAuditTest.java` 覆盖全部 9 大 Activity（含 `GhostOverlayCameraActivity`）的 5 主题 WCAG AA 对比度与渲染校验。全程零触碰 TTS / 音频路径。
+3. **验收记录（Stage 6 全阶段 6A–6D 收官）**：
+   - P0 认领任务 `ea8e56d0b44e4ec1a210cab842bc2890`；`scripts/scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；`git diff --check` 干净；全量 JVM 单测与双 APK 编译通过：**86 suites / 526 tests / 0 failures / 0 errors / 0 skipped**（含 `TravelChecklistHelperTest` 3/3、`DepartureNotificationHelperTest` 8/8 及 6A/6B/6C/Codex 第 1–4 轮全部单测）；新增 `Stage6DChecklistAndAuditTest.java` 编译通过；临时 APK 已删除；未推送远端、未绕过 `develop` 直接装机。
