@@ -187,7 +187,7 @@ public class TourAgentApiClient {
                 .post(RequestBody.create(gson.toJson(payload), JSON));
         applyAuthHeader(reqBuilder, authCredential);
 
-        httpClient.newCall(reqBuilder.build()).enqueue(new Callback() {
+        ModelPolicy.retryFirstChat(httpClient).newCall(reqBuilder.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 if (call.isCanceled()) return;
@@ -351,7 +351,7 @@ public class TourAgentApiClient {
                 .post(RequestBody.create(gson.toJson(payload), JSON));
         applyAuthHeader(reqBuilder, authCredential);
 
-        httpClient.newCall(reqBuilder.build()).enqueue(new Callback() {
+        ModelPolicy.retryFirstChat(httpClient).newCall(reqBuilder.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 if (call.isCanceled()) return;
@@ -1085,6 +1085,19 @@ public class TourAgentApiClient {
                 : sessionId.trim();
         final String intent = resolveLocalIntent(rawIntent, message, ctx);
 
+        if (TripDiscovery.requested(message)) {
+            if (!allowAppTakeover || appContext == null || authCredential == null
+                    || !AgentModelSettings.PROTOCOL_OPENAI_CHAT.equals(endpoint.protocol)) {
+                String hint = "查询个人收藏和计划需登录、开启助手接管，并选择支持工具的 OpenAI Chat 渠道。未读取个人记录。";
+                callback.onDelta(hint);
+                callback.onComplete(new TourAgentModels.AgentTurnResult(effectiveSession, intent, Collections.emptyList(),
+                        hint, Collections.emptyList(), "pilgrimage-local-assist", "local_fallback"));
+                return;
+            }
+            discoverTrip(effectiveSession, intent, message, ctx, authCredential, endpoint, callback);
+            return;
+        }
+
         if (ctx.subjectId > 0 && appContext != null
                 && ("nearby_spots".equals(intent) || "plan_route".equals(intent) || "ask_scene".equals(intent))) {
             callback.onStage("正在检索同作品周边实景机位");
@@ -1198,6 +1211,50 @@ public class TourAgentApiClient {
             userPrompt.append("\n");
         }
         return userPrompt.toString();
+    }
+
+    private void discoverTrip(String sessionId, String intent, String message,
+                              TourAgentModels.AgentContextSnapshot ctx, String token,
+                              AgentModelSettings.ResolvedEndpoint endpoint, StreamCallback callback) {
+        TourAuthSession auth = new TourAuthSession(appContext);
+        TourInfoApiClient client = TourManagementBackendConfig.newClient(appContext);
+        List<String> stages = new ArrayList<>();
+        String owner = auth.recentOwner();
+        TripDiscovery planner = new TripDiscovery(message, owner, new TripDiscovery.Source() {
+            public JsonObject favorites() {
+                return TripComparisonTool.await(cb -> client.listFavoriteRoutes(token, cb));
+            }
+            public List<TourTravelPlanResult> plans() {
+                TourTravelPlanPageResult page = TripComparisonTool.await(cb -> client.listTravelPlans(1, 50, token, cb));
+                return page == null ? null : page.getItems();
+            }
+            public TourTravelPlanOverviewResult overview(int id) {
+                return TripComparisonTool.await(cb -> client.getTravelPlanOverview(id, token, true, cb));
+            }
+            public JsonObject walk(JsonObject req) {
+                return TripComparisonTool.await(cb -> client.queryTripField(req, token, cb));
+            }
+            public List<TourAgentModels.AgentStopItem> spots(String name) {
+                return searchSpotsBlocking(appContext, name, 0, ctx, 6);
+            }
+        }, () -> callback.routeActive() && owner != null && owner.equals(auth.recentOwner())
+                && token.equals(auth.getToken()), label -> {
+            stages.add(label);
+            callback.onStage(label);
+        });
+        // No automatic telemetry, unrelated history or action cards in a discovery turn.
+        directClient.streamChatWithTools(endpoint, sessionId, TripDiscovery.SYSTEM, message,
+                Collections.emptyList(), planner.tools(), planner, new OpenCodeDirectClient.ChatStreamCallback() {
+                    public void onReasoningDelta(String chunk) {}
+                    public void onContentDelta(String chunk) {}
+                    public void onFailure(Exception error) { callback.onFailure(error); }
+                    public void onComplete(String reasoning, String content, String model) {
+                        String answer = planner.finish(content);
+                        callback.onDelta(answer);
+                        callback.onComplete(new TourAgentModels.AgentTurnResult(sessionId, intent, stages,
+                                answer, Collections.emptyList(), model, endpoint.providerType));
+                    }
+                });
     }
 
     private void streamDirectLlmWithCards(

@@ -765,17 +765,7 @@ final class AgentComposerDockHelper {
         root.addView(headerRow);
 
         AgentModelSettings.ResolvedEndpoint directEp = modelSettings.resolveEffectiveDirectEndpoint();
-        AgentModelSettings.ResolvedEndpoint fallbackEp = directEp == null
-                ? modelSettings.resolveFallbackDirectEndpoint()
-                : null;
-        String engineLabel;
-        if (directEp != null) {
-            engineLabel = "高级自配 · 第三方 · " + directEp.displayLabel;
-        } else if (fallbackEp != null) {
-            engineLabel = "巡礼服务端优先 · 备选 " + fallbackEp.displayLabel;
-        } else {
-            engineLabel = "巡礼服务端（默认）";
-        }
+        String engineLabel = directEp == null ? "巡礼服务端（默认）" : ModelPolicy.label(directEp, "");
 
         PaDeviceKeyStore.DeviceBinding paBinding = authSession.isLoggedIn()
                 ? new PaDeviceKeyStore(activity).getBinding(authSession.getCurrentAppUserId())

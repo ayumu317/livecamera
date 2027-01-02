@@ -32,6 +32,29 @@ import java.util.concurrent.atomic.AtomicReference;
 public class AgentModelSettingsTest {
 
     @Test
+    public void backupSelectionDoesNotEnableDirectOrOverwriteTheActiveChannel() {
+        InMemorySharedPreferences prefs = new InMemorySharedPreferences();
+        prefs.edit().putBoolean("agent_legacy_opencode_migrated", true).apply();
+        AgentModelSettings settings = new AgentModelSettings(prefs);
+        AgentModelSettings.CustomModelProfile primary = new AgentModelSettings.CustomModelProfile(
+                "go", "Pro", "https://opencode.ai/zen/go/v1", "same", null, "test-primary", true);
+        AgentModelSettings.CustomModelProfile spare = new AgentModelSettings.CustomModelProfile(
+                "ds", "Pro", "https://api.deepseek.com", "same", null, "test-spare", true);
+        settings.upsertCustomProfile(primary);
+        settings.upsertCustomProfile(spare);
+        settings.selectCustomProfile(primary.id);
+        settings.setAdvancedDirectModelEnabled(false);
+        assertEquals("test-spare", settings.endpointFor(spare).credential);
+        assertEquals("alt-pro", settings.endpointFor(spare, "alt-pro").modelId);
+        assertEquals("same", settings.getCustomProfiles().get(1).modelId);
+        assertEquals("DeepSeek · same", ModelPolicy.label(settings.endpointFor(spare), ""));
+        assertTrue(settings.resolveEffectiveDirectEndpoint() == null);
+        settings.setAdvancedDirectModelEnabled(true);
+        assertEquals("OpenCode · same → actual", ModelPolicy.label(settings.resolveEffectiveDirectEndpoint(), "actual"));
+        assertEquals("test-primary", settings.resolveEffectiveDirectEndpoint().credential);
+    }
+
+    @Test
     public void sameConversation_routesIdenticalIdsAndModelChangesOnlyToSelectedChannel() throws Exception {
         try (MockWebServer go = new MockWebServer(); MockWebServer ds = new MockWebServer();
              MockWebServer cloud = new MockWebServer()) {

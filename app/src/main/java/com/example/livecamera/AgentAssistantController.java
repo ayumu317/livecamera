@@ -161,6 +161,12 @@ public final class AgentAssistantController {
     private TourInfoApiClient planClient;
     private final TravelPlanConversation planConversation = new TravelPlanConversation();
     private volatile int planActionId;
+    private int discoveryRequest = -1;
+    private String discoveryChat, discoveryOwner, lastDiscoveryChannel, discoveryPrompt;
+
+    private String discoveryChannel(AgentModelSettings.ResolvedEndpoint ep) {
+        return modelSettings.getActiveCustomProfileId() + "|" + ep.baseUrl + "|" + ep.modelId;
+    }
     private volatile String sessionId = "";
     private String currentSessionTitle = "";
     private String currentProjectId = "";
@@ -694,11 +700,13 @@ public final class AgentAssistantController {
         int request = ++planActionId;
         planConversation.bind(sessionId, authSession.getToken());
         int originPlan = currentContext.travelPlanId;
-        boolean followRoute = planConversation.route.accepts(clean)
-                && (originPlan > 0 || planConversation.hasContext() || clean.matches(".*(计划|行程).*"));
+        boolean followRoute = TripRevision.explicitEdit(clean) || (planConversation.route.accepts(clean)
+                && (originPlan > 0 || planConversation.hasContext() || clean.matches(".*(计划|行程).*")));
         TravelPlanCommand planCommand = followRoute || TravelFieldQuery.match(clean, planConversation.hasContext() || originPlan > 0) != null
                 ? TravelPlanCommand.FIELD : TravelPlanCommand.parse(clean, planConversation.hasContext());
-        if (((planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
+        if (!TransportOptions.requested(clean) && !planConversation.route.editing(clean) && ((TripDiscovery.preferDiscovery(clean, followRoute, planConversation.hasContext())
+                    && (planCommand == TravelPlanCommand.LIST || planCommand == TravelPlanCommand.FIELD))
+                || (planCommand == TravelPlanCommand.LIST && TripReviewTool.requested(clean))
                 || (planCommand == TravelPlanCommand.FIELD && TripComparisonTool.duration(clean) > 0
                     && (originPlan > 0 || !planConversation.hasContext())))
                 && authSession.isLoggedIn() && modelSettings.isAppTakeoverEnabled()) {
@@ -718,8 +726,24 @@ public final class AgentAssistantController {
                     }, () -> TravelPlanActivity.notifyPlansChanged(activity), planConversation).handle(planCommand, clean, originPlan);
             return;
         }
-        planConversation.clear();
+        // A side question must not discard a local multi-day draft. The next edit
+        // still reloads the plan and checks its exact snapshot before using it.
+        if (planConversation.route.draft == null) planConversation.clear();
 
+        AgentModelSettings.ResolvedEndpoint endpoint = modelSettings.resolveEffectiveDirectEndpoint();
+        String query = clean;
+        if (request == discoveryRequest + 1 && endpoint != null && modelSettings.isAppTakeoverEnabled()
+                && (explicitIntent == null || explicitIntent.isEmpty())
+                && sessionId.equals(discoveryChat) && discoveryOwner != null && discoveryOwner.equals(authSession.recentOwner())
+                && discoveryChannel(endpoint).equals(lastDiscoveryChannel)) {
+            query = TripDiscovery.clarify(discoveryPrompt, clean);
+        }
+        discoveryPrompt = null;
+        sendModelTurn(query, resolvedIntent, request, endpoint, false);
+    }
+
+    private void sendModelTurn(String clean, String resolvedIntent, int request,
+                               @Nullable AgentModelSettings.ResolvedEndpoint directEndpoint, boolean backup) {
         isRequestRunning = true;
         userPausedAutoScroll = false;
         activeRequestPrompt = clean;
@@ -727,14 +751,10 @@ public final class AgentAssistantController {
         activeStreamedContent = "";
         updateSendButtonState();
         refreshContextMeter();
-        AgentModelSettings.ResolvedEndpoint directEndpoint = modelSettings.resolveEffectiveDirectEndpoint();
-        AgentModelSettings.ResolvedEndpoint fallbackDirectEndpoint = directEndpoint == null
-                ? modelSettings.resolveFallbackDirectEndpoint()
-                : null;
-        String thinkingModelLabel = directEndpoint != null ? directEndpoint.displayLabel : "巡礼服务端";
-        final String[] activeBadgeLabel = {
-                thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel()
-        };
+        String requestedChannel = directEndpoint == null ? "" : discoveryChannel(directEndpoint);
+        String prefix = backup ? "本次备用 · " : "";
+        String thinkingModelLabel = prefix + ModelPolicy.label(directEndpoint, "");
+        String activeBadgeLabel = thinkingModelLabel + " · " + modelSettings.getReasoningEffortLabel();
         startThinkingIndicator("正在由 " + thinkingModelLabel + " 联动 APP 思考并整理建议…");
         clearStreamingViewRefs();
         scrollToBottomSmooth();
@@ -754,7 +774,7 @@ public final class AgentAssistantController {
                 authCredential,
                 appUserId,
                 directEndpoint,
-                fallbackDirectEndpoint,
+                null,
                 new TourAgentApiClient.StreamCallback() {
                     private volatile TravelRouteCopy suggested;
                     private final String routeChat = sessionId;
@@ -774,17 +794,9 @@ public final class AgentAssistantController {
                     @Override
                     public void onStage(@NonNull String stageLabel) {
                         mainHandler.post(() -> {
-                            if (destroyed || !isRequestRunning) return;
-                            if (directEndpoint == null
-                                    && fallbackDirectEndpoint != null
-                                    && stageLabel.contains("自动切换")) {
-                                activeBadgeLabel[0] = fallbackDirectEndpoint.displayLabel + " · 自动直连";
-                                if (activeStreamingBubble != null) {
-                                    activeStreamingBubble.tvBadge.setText(activeBadgeLabel[0]);
-                                }
-                            }
+                            if (destroyed || request != planActionId || !isRequestRunning) return;
                             if (activeStreamingBubble == null) {
-                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
+                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel);
                             }
                             recordStreamingTraceStage(stageLabel);
                             AgentTraceSummaryHelper.TraceSummary liveSummary = buildActiveTraceSummary(false);
@@ -801,9 +813,9 @@ public final class AgentAssistantController {
                         streamedReasoning.append(reasoningChunk);
                         final String rSnapshot = streamedReasoning.toString();
                         mainHandler.post(() -> {
-                            if (destroyed || !isRequestRunning) return;
+                            if (destroyed || request != planActionId || !isRequestRunning) return;
                             if (activeStreamingBubble == null) {
-                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
+                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel);
                             }
                             boolean firstReasoningChunk = !activeTraceThinkingLive && activeTraceReasoning.length() == 0;
                             if (firstReasoningChunk) {
@@ -829,10 +841,10 @@ public final class AgentAssistantController {
                         streamed.append(textChunk);
                         final String snapshot = streamed.toString();
                         mainHandler.post(() -> {
-                            if (destroyed || !isRequestRunning) return;
+                            if (destroyed || request != planActionId || !isRequestRunning) return;
                             activeStreamedContent = snapshot;
                             if (activeStreamingBubble == null) {
-                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel[0]);
+                                activeStreamingBubble = ensureActiveStreamingBubble(activeBadgeLabel);
                             }
                             if (!snapshot.trim().isEmpty()
                                     && !activeTraceAutoCollapsed
@@ -853,7 +865,7 @@ public final class AgentAssistantController {
                     @Override
                     public void onTakeoverAction(@NonNull AppAgentBridge.TakeoverAction action) {
                         mainHandler.post(() -> {
-                            if (destroyed) return;
+                            if (destroyed || request != planActionId) return;
                             handleAppTakeoverAction(action);
                         });
                     }
@@ -861,7 +873,7 @@ public final class AgentAssistantController {
                     @Override
                     public void onComplete(@NonNull TourAgentModels.AgentTurnResult result) {
                         mainHandler.post(() -> {
-                            if (destroyed || !isRequestRunning) return;
+                            if (destroyed || request != planActionId || !isRequestRunning) return;
                             boolean ready = suggested != null && routeActive() && authCredential != null
                                     && authCredential.equals(authSession.getToken());
                             isRequestRunning = false;
@@ -877,16 +889,18 @@ public final class AgentAssistantController {
                             boolean isOfflineFallbackMode = "local_fallback".equals(result.mode)
                                     || "local_structured".equals(result.mode)
                                     || "local_assist".equals(result.mode);
-                            boolean isDirectFallbackMode = "direct_fallback".equals(result.mode);
-                            String effectiveBadgeLabel;
-                            if (isOfflineFallbackMode) {
-                                effectiveBadgeLabel = "离线兜底";
-                            } else if (isDirectFallbackMode && fallbackDirectEndpoint != null) {
-                                effectiveBadgeLabel = fallbackDirectEndpoint.displayLabel + " · 自动直连";
-                            } else {
-                                effectiveBadgeLabel = activeBadgeLabel[0];
-                            }
+                            String effectiveBadgeLabel = isOfflineFallbackMode ? "离线兜底"
+                                    : prefix + ModelPolicy.label(directEndpoint, result.model);
                             String finalReply = !result.reply.isEmpty() ? result.reply : streamed.toString().trim();
+                            if (!backup && directEndpoint != null && TripDiscovery.requested(clean)
+                                    && authCredential != null && authCredential.equals(authSession.getToken())
+                                    && !isOfflineFallbackMode && finalReply.contains("本轮只读 · ")) {
+                                discoveryRequest = request;
+                                discoveryChat = sessionId;
+                                discoveryOwner = authSession.recentOwner();
+                                lastDiscoveryChannel = requestedChannel;
+                                discoveryPrompt = clean;
+                            }
                             if (ready) {
                                 planConversation.bind(sessionId, authCredential);
                                 planConversation.showDetail(suggested.source);
@@ -896,13 +910,13 @@ public final class AgentAssistantController {
                             if (!finalReply.isEmpty()) {
                                 if (activeStreamingBubble == null) {
                                     activeStreamingBubble = ensureActiveStreamingBubble(effectiveBadgeLabel);
-                                } else if (isOfflineFallbackMode || isDirectFallbackMode) {
+                                } else {
                                     activeStreamingBubble.tvBadge.setText(effectiveBadgeLabel);
                                 }
                                 setAssistantBodyMarkdown(activeStreamingBubble, finalReply);
                                 activeStreamingBubble.footerActions.setVisibility(View.VISIBLE);
                                 UiMotionHelper.springPopIn(activeStreamingBubble.footerActions, 25L);
-                            } else if ((isOfflineFallbackMode || isDirectFallbackMode) && activeStreamingBubble != null) {
+                            } else if (activeStreamingBubble != null) {
                                 activeStreamingBubble.tvBadge.setText(effectiveBadgeLabel);
                             }
                             if (activeStreamingBubble != null && hasAnyActiveTrace()) {
@@ -945,7 +959,7 @@ public final class AgentAssistantController {
                             if (!finalReply.isEmpty()) {
                                 spotCarouselBinder.appendContextualFollowUpStrip(layoutFeed, finalReply, cardsToShow);
                             }
-                            messages.add(new TourAgentModels.AgentChatMessage(false, finalReply, cardsToShow, result.mode));
+                            messages.add(new TourAgentModels.AgentChatMessage(false, finalReply, cardsToShow, result.mode, effectiveBadgeLabel));
                             clearStreamingViewRefs();
                             activeStreamedContent = "";
                             persistCurrentSessionIfNonEmpty();
@@ -958,7 +972,7 @@ public final class AgentAssistantController {
                     @Override
                     public void onFailure(@NonNull Exception error) {
                         mainHandler.post(() -> {
-                            if (destroyed || !isRequestRunning) return;
+                            if (destroyed || request != planActionId || !isRequestRunning) return;
                             isRequestRunning = false;
                             stopThinkingIndicator();
                             updateSendButtonState();
@@ -974,9 +988,14 @@ public final class AgentAssistantController {
                             }
                             clearStreamingViewRefs();
                             activeStreamedContent = "";
+                            if (!java.util.Objects.equals(appUserId, authSession.getCurrentAppUserId())) return;
                             String friendly = PilgrimAssistantStore.formatFriendlySitesError(
                                     error, "巡礼助手暂时无法响应，请检查网络后重试。");
-                            appendRetryableErrorCard(friendly, clean, resolvedIntent, true);
+                            if (error instanceof TourAgentApiClient.SitesApiException) {
+                                int status = ((TourAgentApiClient.SitesApiException) error).httpStatus;
+                                if (status == 429 || status >= 500) friendly = ModelPolicy.error("", status);
+                            }
+                            appendRetryableErrorCard(thinkingModelLabel + "\n" + friendly, clean, resolvedIntent, true);
                             refreshContextMeter();
                             scrollToBottom(!userPausedAutoScroll);
                         });
@@ -1783,9 +1802,18 @@ public final class AgentAssistantController {
         btnRetry.setBackgroundTintList(ColorStateList.valueOf(palette.primaryButtonBg));
         btnRetry.setTextColor(palette.primaryButtonFg);
         UiMotionHelper.attachSpringPress(btnRetry);
+        int failedTurn = planActionId;
+        String failedChat = sessionId;
+        String failedUser = authSession.getCurrentAppUserId();
+        java.util.function.BooleanSupplier valid = () -> !destroyed && !isRequestRunning && !isCompacting
+                && failedTurn == planActionId && java.util.Objects.equals(failedChat, sessionId)
+                && java.util.Objects.equals(failedUser, authSession.getCurrentAppUserId());
         btnRetry.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
-            if (isRequestRunning || isCompacting) return;
+            if (!valid.getAsBoolean()) {
+                Toast.makeText(activity, "会话已变化，请重新提问", Toast.LENGTH_SHORT).show();
+                return;
+            }
             layoutFeed.removeView(card);
             executeSubmitPromptInternal(retryPrompt, retryIntent, false);
         });
@@ -1816,9 +1844,62 @@ public final class AgentAssistantController {
         }
 
         inner.addView(actions);
+        if (showModelShortcut && !modelSettings.getCustomProfiles().isEmpty()) {
+            MaterialButton once = new MaterialButton(activity);
+            once.setText("选备用模型 · 仅本次");
+            once.setOnClickListener(v -> {
+                if (!valid.getAsBoolean()) {
+                    Toast.makeText(activity, "会话已变化，请重新提问", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                chooseBackup(ep -> {
+                    if (!valid.getAsBoolean()) return;
+                    layoutFeed.removeView(card);
+                    sendModelTurn(retryPrompt, retryIntent, ++planActionId, ep, true);
+                });
+            });
+            inner.addView(once);
+        }
         card.addView(inner);
         layoutFeed.addView(card);
         UiMotionHelper.springPopIn(card, 0L);
+    }
+
+    private void chooseBackup(java.util.function.Consumer<AgentModelSettings.ResolvedEndpoint> send) {
+        List<AgentModelSettings.CustomModelProfile> profiles = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        labels.add("巡礼服务端");
+        for (AgentModelSettings.CustomModelProfile profile : modelSettings.getCustomProfiles()) {
+            if (!modelSettings.endpointFor(profile).isReady()) continue;
+            profiles.add(profile);
+            labels.add(profile.channelName() + " · " + profile.label + " ›");
+        }
+        new androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle("本次使用哪个渠道？")
+                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
+                    if (index == 0) {
+                        confirmBackup(null, send);
+                        return;
+                    }
+                    AgentModelSettings.CustomModelProfile profile = profiles.get(index - 1);
+                    List<AgentModelSettings.ModelOption> models = modelSettings.modelsForProfile(profile);
+                    String[] names = new String[models.size()];
+                    for (int i = 0; i < names.length; i++) names[i] = models.get(i).id;
+                    new androidx.appcompat.app.AlertDialog.Builder(activity)
+                            .setTitle(profile.channelName() + " · 仅本次")
+                            .setItems(names, (d, selected) -> confirmBackup(
+                                    modelSettings.endpointFor(profile, names[selected]), send))
+                            .setNegativeButton("取消", null).show();
+                }).setNegativeButton("取消", null).show();
+    }
+
+    private void confirmBackup(@Nullable AgentModelSettings.ResolvedEndpoint ep,
+                               java.util.function.Consumer<AgentModelSettings.ResolvedEndpoint> send) {
+        new androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle(ModelPolicy.label(ep, ""))
+                .setMessage("将重新发送原问题、对话上下文和相关地点或行程信息，可能再次调用工具并产生费用。仅限本轮，不更改默认模型。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("同意并发送", (d, which) -> send.accept(ep)).show();
     }
 
     private void appendSceneEvidenceToFeed(@NonNull TourAgentModels.SceneEvidence evidence) {
@@ -2744,9 +2825,6 @@ public final class AgentAssistantController {
         String authCred = authSession.isLoggedIn() ? authSession.getToken() : null;
         String appUserId = authSession.getCurrentAppUserId();
         AgentModelSettings.ResolvedEndpoint fallbackDirect = modelSettings.resolveEffectiveDirectEndpoint();
-        if (fallbackDirect == null) {
-            fallbackDirect = modelSettings.resolveFallbackDirectEndpoint();
-        }
 
         PilgrimV01Sheets.showLayeredGuideSheet(
                 activity,
@@ -3565,7 +3643,7 @@ public final class AgentAssistantController {
                     String badgeLabel = "pilgrim_v01".equals(msg.mode)
                             ? "现场导览"
                             : (offlineMode ? "离线兜底" : "已保存回复");
-                    appendRestoredAssistantBubble(badgeLabel, msg.text);
+                    appendRestoredAssistantBubble(msg.localBadge.isEmpty() ? badgeLabel : msg.localBadge, msg.text);
                 }
                 for (TourAgentModels.AgentCard card : msg.cards) {
                     if (card != null) {

@@ -132,6 +132,11 @@ public final class AgentModelPickerSheet {
                     onChanged
             );
 
+            if (!agentSettings.getCustomProfiles().isEmpty()) {
+                content.addView(createActionRow(activity, "渠道连通性", "用一条简短消息验证生成权限", "选择测试",
+                        palette, () -> testGeneration(activity, agentSettings, mainHandler)));
+            }
+
             // Section 2: Unified Custom Third-Party Models channel
             LinearLayout customHeader = new LinearLayout(activity);
             customHeader.setOrientation(LinearLayout.HORIZONTAL);
@@ -316,6 +321,48 @@ public final class AgentModelPickerSheet {
 
         AppThemeStyler.applyToBottomSheet(activity, root);
         AppThemeStyler.presentBottomSheet(dialog, root);
+    }
+
+    private static void testGeneration(AppCompatActivity activity, AgentModelSettings settings, Handler handler) {
+        List<AgentModelSettings.ResolvedEndpoint> endpoints = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        for (AgentModelSettings.CustomModelProfile p : settings.getCustomProfiles()) {
+            AgentModelSettings.ResolvedEndpoint ep = settings.endpointFor(p);
+            if (ep.isReady()) {
+                endpoints.add(ep);
+                labels.add(ModelPolicy.label(ep, ""));
+            }
+        }
+        if (endpoints.isEmpty()) {
+            Toast.makeText(activity, "请先完善渠道配置", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new androidx.appcompat.app.AlertDialog.Builder(activity).setTitle("选择测试渠道")
+                .setItems(labels.toArray(new String[0]), (d, index) -> {
+                    AgentModelSettings.ResolvedEndpoint ep = endpoints.get(index);
+                    new androidx.appcompat.app.AlertDialog.Builder(activity)
+                            .setTitle(labels.get(index))
+                            .setMessage("发送「请只回复 OK」验证生成权限，可能产生费用。不发送对话、照片或位置，不切换模型。")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("开始测试", (dialog, which) -> {
+                                Toast.makeText(activity, "正在测试生成权限…", Toast.LENGTH_SHORT).show();
+                                new OpenCodeDirectClient(activity).completeSinglePrompt(ep, UUID.randomUUID().toString(),
+                                        "Reply briefly.", "请只回复 OK", new OpenCodeDirectClient.SingleCompletionCallback() {
+                                            private void show(String message) {
+                                                handler.post(() -> {
+                                                    if (!activity.isFinishing() && !activity.isDestroyed())
+                                                        new androidx.appcompat.app.AlertDialog.Builder(activity)
+                                                                .setTitle(labels.get(index)).setMessage(message)
+                                                                .setPositiveButton("知道了", null).show();
+                                                });
+                                            }
+                                            public void onSuccess(String text) { show("已收到模型回复，生成可用。"); }
+                                            public void onFailure(Exception error) {
+                                                show(error instanceof java.io.IOException ? error.getMessage() : "未能验证生成权限。");
+                                            }
+                                        });
+                            }).show();
+                }).setNegativeButton("取消", null).show();
     }
 
     private static void addQuickModelSwitchSection(
@@ -815,12 +862,12 @@ public final class AgentModelPickerSheet {
         tvStatus.setTag(AppThemeStyler.TAG_KEEP_STYLE);
         if (directEnabled) {
             tvStatus.setText(activeEp.isReady()
-                    ? "当前：已启用自配直连"
+                    ? "当前：" + ModelPolicy.label(activeEp, "")
                     : "已开启，请在下方添加自定义第三方模型");
             tvStatus.setTextColor(activeEp.isReady() ? readableAccent(palette) : palette.textSecondary);
         } else {
             tvStatus.setText(activeEp.isReady()
-                    ? "当前：巡礼服务端（云端暂不可用时自动切换自配通道）"
+                    ? "当前：巡礼服务端（备用渠道需本次确认）"
                     : "当前：巡礼服务端");
             tvStatus.setTextColor(palette.textSecondary);
         }

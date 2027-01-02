@@ -150,15 +150,7 @@ public final class AgentModelSettings {
         }
 
         String channelName() {
-            try {
-                String host = java.net.URI.create(baseUrl).getHost();
-                if ("opencode.ai".equalsIgnoreCase(host)) return "OpenCode";
-                if ("api.deepseek.com".equalsIgnoreCase(host)) return "DeepSeek";
-                if (host != null) return host;
-            } catch (IllegalArgumentException ignored) {
-                // Never display an unparsed endpoint, which could include credentials.
-            }
-            return "自定义渠道";
+            return AgentModelSettings.channelName(baseUrl);
         }
 
         @NonNull
@@ -588,17 +580,17 @@ public final class AgentModelSettings {
         return ep.isReady() ? ep : null;
     }
 
-    /**
-     * Resolves a ready configured direct endpoint (OpenCode Go or Custom) regardless of the
-     * explicit direct-mode switch, used only as an automatic live-model fallback when the
-     * Xunli cloud /api/app/agent/chat endpoint returns 404 (not deployed yet).
-     */
-    @Nullable
-    public ResolvedEndpoint resolveFallbackDirectEndpoint() {
-        ResolvedEndpoint ep = resolveActiveEndpoint();
-        return ep.isReady() ? ep : null;
+    static String channelName(String baseUrl) {
+        try {
+            String host = java.net.URI.create(baseUrl).getHost();
+            if ("opencode.ai".equalsIgnoreCase(host)) return "OpenCode";
+            if ("api.deepseek.com".equalsIgnoreCase(host)) return "DeepSeek";
+            if (host != null) return host;
+        } catch (IllegalArgumentException ignored) {
+            // Never display an unparsed endpoint, which could include credentials.
+        }
+        return "自定义渠道";
     }
-
     public static int effortAccentColorForIndex(int index) {
         return effortAccentColorForIndex(index, false);
     }
@@ -747,20 +739,7 @@ public final class AgentModelSettings {
         boolean ultraFast = isUltraFastEnabled();
         int contextWindow = getContextWindowTokens();
         CustomModelProfile chosen = resolveCustomProfile(getCustomProfiles());
-        if (chosen != null) {
-            return new ResolvedEndpoint(
-                    PROVIDER_CUSTOM,
-                    chosen.label,
-                    chosen.baseUrl,
-                    chosen.modelId,
-                    chosen.protocol,
-                    chosen.credential,
-                    effort,
-                    chosen.supportsReasoning,
-                    ultraFast,
-                    contextWindow
-            );
-        }
+        if (chosen != null) return endpointFor(chosen);
         return new ResolvedEndpoint(
                 PROVIDER_CUSTOM,
                 "未配置第三方模型",
@@ -773,6 +752,17 @@ public final class AgentModelSettings {
                 ultraFast,
                 contextWindow
         );
+    }
+
+    ResolvedEndpoint endpointFor(CustomModelProfile profile) {
+        return endpointFor(profile, profile.modelId);
+    }
+
+    ResolvedEndpoint endpointFor(CustomModelProfile profile, String modelId) {
+        String label = profile.modelId.equals(modelId) ? profile.label : modelId;
+        return new ResolvedEndpoint(PROVIDER_CUSTOM, label, profile.baseUrl, modelId,
+                profile.protocol, profile.credential, getReasoningEffort(), profile.supportsReasoning,
+                isUltraFastEnabled(), getContextWindowTokens());
     }
 
     private void saveCustomProfiles(@NonNull List<CustomModelProfile> list) {

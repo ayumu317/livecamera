@@ -2228,7 +2228,15 @@ public final class TourAgentModels {
         @NonNull public final List<AgentCard> cards;
         @NonNull public final String mode;
 
+        // Local display metadata. Never include it in the wire history.
+        @NonNull final String localBadge;
+
         public AgentChatMessage(boolean fromUser, @Nullable String text, @Nullable List<AgentCard> cards, @Nullable String mode) {
+            this(fromUser, text, cards, mode, "");
+        }
+
+        AgentChatMessage(boolean fromUser, String text, List<AgentCard> cards, String mode, String badge) {
+            this.localBadge = safeText(badge);
             this.fromUser = fromUser;
             this.text = safeText(text);
             this.cards = cards == null ? Collections.emptyList() : new ArrayList<>(cards);

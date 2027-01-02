@@ -73,7 +73,8 @@ final class TravelPlanActions {
                         stale();
                         return;
                     }
-                    conversation.clear();
+                    if (error instanceof TourInfoApiClient.Unauthenticated || !conversation.route.editing(prompt))
+                        conversation.clear();
                     reply.accept(error instanceof TourInfoApiClient.Unauthenticated
                             ? "登录已失效，请重新登录后查询。"
                             : "未能确认云端行程状态，请刷新后核对，再决定是否重试。");
@@ -88,6 +89,11 @@ final class TravelPlanActions {
         if (!auth.isLoggedIn()) {
             conversation.clear();
             reply.accept("请先登录巡礼账号，再管理本人的待出行计划。");
+            return;
+        }
+        if (command == TravelPlanCommand.FIELD && conversation.route.editing(prompt)
+                && conversation.route.draft==null && TripRevision.explicitEdit(prompt)) {
+            reply.accept("请先完成分日试算。已有云端安排可说「按原安排重排」。未修改行程。");
             return;
         }
         if (command == TravelPlanCommand.APPLY_ROUTE || command == TravelPlanCommand.UNDO_ROUTE) {
@@ -213,14 +219,14 @@ final class TravelPlanActions {
                         reply.accept(scope.toString());
                         conversation.showDetail(data);
                     }
-                    if (DayEdit.requested(prompt) && conversation.savedCopy != null) {
-                        reply.accept("请先打开已另存的计划并按原安排重排，再调整单日时间。");
+                    if (!TransportOptions.requested(prompt) && conversation.route.editing(prompt) && conversation.savedCopy != null) {
+                        reply.accept("请先打开已另存的计划并按原安排重排，再调整分日草稿。");
                         return;
                     }
-                    if (!DayEdit.requested(prompt)) {
+                    if (!TransportOptions.requested(prompt) && !conversation.route.editing(prompt)) {
                         conversation.alternative = null;
                         conversation.savedCopy = null;
-                        conversation.route.draft = null;
+                        conversation.route.resetDraft();
                     }
                     if (prompt.matches("(取消试算|从头开始)[。！]?")) {
                         conversation.route = new RouteDialogue();
@@ -228,7 +234,8 @@ final class TravelPlanActions {
                         return;
                     }
                     new TravelFieldActions(activity, client, sessionCredential, this::active, reply, data, conversation.route,
-                            (skip, timing) -> conversation.alternative = skip == 0 ? null : new TravelRouteCopy(data, skip, timing))
+                            (skip, timing) -> conversation.alternative = skip == 0 ? null : new TravelRouteCopy(data, skip, timing,
+                                    conversation.route.draft == null ? null : conversation.route.draft.path))
                             .start(prompt);
                     break;
                 case LIST:

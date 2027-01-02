@@ -62,7 +62,19 @@ public final class OpenCodeDirectClient {
         void onFailure(@NonNull Exception error);
     }
 
+    static JsonObject parseToolArguments(String raw) {
+        if (raw.isEmpty()) return new JsonObject();
+        try {
+            JsonElement parsed = JsonParser.parseString(raw);
+            return parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
+        } catch (RuntimeException malformed) {
+            return null;
+        }
+    }
+
     public interface ToolExecutor {
+        default boolean activeForNextRound() { return true; }
+
         @NonNull
         String executeTool(@NonNull String toolName, @NonNull JsonObject arguments);
     }
@@ -109,7 +121,7 @@ public final class OpenCodeDirectClient {
         httpClient.newCall(req.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                if (!call.isCanceled()) callback.onFailure(e);
+                if (!call.isCanceled()) callback.onFailure(new IOException(ModelPolicy.network(e), e));
             }
 
             @Override
@@ -256,7 +268,7 @@ public final class OpenCodeDirectClient {
         httpClient.newCall(req.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                if (!call.isCanceled()) callback.onFailure(e);
+                if (!call.isCanceled()) callback.onFailure(new IOException(ModelPolicy.network(e), e));
             }
 
             @Override
@@ -264,7 +276,7 @@ public final class OpenCodeDirectClient {
                 try (Response res = response) {
                     String raw = res.body() == null ? "" : res.body().string();
                     if (!res.isSuccessful()) {
-                        callback.onFailure(new IOException(extractFriendlyError(raw, res.code())));
+                        callback.onFailure(new IOException(ModelPolicy.error(raw, res.code())));
                         return;
                     }
                     JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
@@ -372,11 +384,11 @@ public final class OpenCodeDirectClient {
             req.header("x-opencode-session", sessionId);
         }
 
-        httpClient.newCall(req.build()).enqueue(new Callback() {
+        (round == 0 && includeReasoningEffort ? ModelPolicy.retryFirstChat(httpClient) : httpClient).newCall(req.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
                 if (!call.isCanceled()) {
-                    callback.onFailure(new IOException("模型服务连接失败，请检查网络或配置", e));
+                    callback.onFailure(new IOException(ModelPolicy.network(e), e));
                 }
             }
 
@@ -404,7 +416,7 @@ public final class OpenCodeDirectClient {
                     ResponseBody resBody = res.body();
                     if (!res.isSuccessful() || resBody == null) {
                         String rawErr = resBody == null ? "" : resBody.string();
-                        callback.onFailure(new IOException(extractFriendlyError(rawErr, code)));
+                        callback.onFailure(new IOException(ModelPolicy.error(rawErr, code)));
                         return;
                     }
                     final boolean needLeadingSeparator = accumulatedContent.length() > 0;
@@ -482,22 +494,21 @@ public final class OpenCodeDirectClient {
                         nextMessages.add(assistantTurn);
 
                         for (PendingToolCall tc : parsed.toolCalls) {
-                            JsonObject argObj = new JsonObject();
-                            String rawArgs = tc.arguments.toString().trim();
-                            if (!rawArgs.isEmpty()) {
-                                try {
-                                    JsonElement el = JsonParser.parseString(rawArgs);
-                                    if (el.isJsonObject()) argObj = el.getAsJsonObject();
-                                } catch (Exception ignored) {
-                                }
-                            }
-                            String toolOut = toolExecutor.executeTool(tc.name, argObj);
+                            if (call.isCanceled()) return;
+                            JsonObject argObj = parseToolArguments(tc.arguments.toString().trim());
+                            String toolOut = argObj == null ? "{\"ok\":false,\"error\":\"invalid_arguments\"}"
+                                    : toolExecutor.executeTool(tc.name, argObj);
                             JsonObject toolMsg = new JsonObject();
                             toolMsg.addProperty("role", "tool");
                             toolMsg.addProperty("tool_call_id", tc.id);
                             toolMsg.addProperty("name", tc.name);
                             toolMsg.addProperty("content", toolOut);
                             nextMessages.add(toolMsg);
+                        }
+                        if (call.isCanceled()) return;
+                        if (!toolExecutor.activeForNextRound()) {
+                            callback.onComplete("", "", parsed.resolvedModel);
+                            return;
                         }
                         executeOpenAiChatLoop(
                                 endpoint,
@@ -581,10 +592,10 @@ public final class OpenCodeDirectClient {
             req.header("x-opencode-session", sessionId);
         }
 
-        httpClient.newCall(req.build()).enqueue(new Callback() {
+        ModelPolicy.retryFirstChat(httpClient).newCall(req.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                if (!call.isCanceled()) callback.onFailure(e);
+                if (!call.isCanceled()) callback.onFailure(new IOException(ModelPolicy.network(e), e));
             }
 
             @Override
@@ -592,7 +603,7 @@ public final class OpenCodeDirectClient {
                 try (Response res = response) {
                     String raw = res.body() == null ? "" : res.body().string();
                     if (!res.isSuccessful()) {
-                        callback.onFailure(new IOException(extractFriendlyError(raw, res.code())));
+                        callback.onFailure(new IOException(ModelPolicy.error(raw, res.code())));
                         return;
                     }
                     JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
@@ -670,10 +681,10 @@ public final class OpenCodeDirectClient {
             req.header("x-opencode-session", sessionId);
         }
 
-        httpClient.newCall(req.build()).enqueue(new Callback() {
+        ModelPolicy.retryFirstChat(httpClient).newCall(req.build()).enqueue(new Callback() {
             @Override
             public void onFailure(@NonNull Call call, @NonNull IOException e) {
-                if (!call.isCanceled()) callback.onFailure(e);
+                if (!call.isCanceled()) callback.onFailure(new IOException(ModelPolicy.network(e), e));
             }
 
             @Override
@@ -681,7 +692,7 @@ public final class OpenCodeDirectClient {
                 try (Response res = response) {
                     String raw = res.body() == null ? "" : res.body().string();
                     if (!res.isSuccessful()) {
-                        callback.onFailure(new IOException(extractFriendlyError(raw, res.code())));
+                        callback.onFailure(new IOException(ModelPolicy.error(raw, res.code())));
                         return;
                     }
                     JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
@@ -1547,29 +1558,4 @@ public final class OpenCodeDirectClient {
         return baseUrl.toLowerCase(Locale.US).contains("opencode.ai");
     }
 
-    @NonNull
-    private static String extractFriendlyError(@Nullable String raw, int statusCode) {
-        if (statusCode == 401 || statusCode == 403) {
-            return "模型密钥无效或权限不足，请在模型设置中核对密钥";
-        }
-        if (statusCode == 429) {
-            return "当前模型频道请求繁忙，请稍候片刻或切换其他模型";
-        }
-        if (raw != null && !raw.trim().isEmpty()) {
-            try {
-                JsonElement el = JsonParser.parseString(raw);
-                if (el.isJsonObject()) {
-                    JsonObject obj = el.getAsJsonObject();
-                    if (obj.has("error") && obj.get("error").isJsonObject()) {
-                        String msg = TourAgentModels.optString(obj.getAsJsonObject("error"), "message");
-                        if (!msg.isEmpty()) return "模型返回提示：" + msg;
-                    }
-                    String msg = TourAgentModels.optString(obj, "message");
-                    if (!msg.isEmpty()) return "模型返回提示：" + msg;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return "模型响应异常（HTTP " + statusCode + "），请切换模型或稍后重试";
-    }
 }
