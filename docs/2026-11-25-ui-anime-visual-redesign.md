@@ -702,3 +702,17 @@
    - **验收记录**：`scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；JVM 单元测试 **60 suites / 374 tests / 0 failures / 0 skipped**；`PJZ110` 真机全量 **22 套离线仪器测试（含 `Stage5DAudioVoiceAndStampsTest` 6/6，覆盖真机 Android 15 实时 TTS 初始化与 4 风格卡片渲染）一次 68/68 全通过**并经用户亲测确认；临时 APK 已在安装验证后删除。
    - **Stage 5 关键坑点备忘**：① Android 11+ (`targetSdk >= 30`) 使用 `TextToSpeech` 或 `RecognizerIntent` 必须保留 `<queries>`；② `MaterialButton` 仅支持 `setInsetTop`/`setInsetBottom`，无 `setInsetLeft`/`setInsetRight`；③ `SceneReference` 9 参构造为 `private`，测试需用反射；④ ColorOS 悬浮窗可能拦截坐标点击，对话框 Espresso 测试需做好遮挡安全处理且避免长批次灭屏波动；⑤ `D:\codex\livecamera-lbs\tmp_tools\my-pa-android-20261207\` 含历史遗留测试 APK（约 70 MB），未改动待按需清理。
    - **下一阶段方向（用户提出）**：后续可考虑引入外部云端/本地 TTS 模型与音色克隆能力，使随身语音导览的朗读声线更贴近对应动漫作品与角色风格（建议复用 `PilgrimAudioGuideHelper.AudioGuidePlayer` 作为统一播报门面平滑扩展）。
+
+---
+
+## 二十三、Stage 6A：多渠道模型与巡礼证据卡视觉统一 + 手帐网格微徽章与足迹回顾（2026-12-31）
+
+1. **多渠道模型选择器 5 主题视觉抛光（`AgentModelPickerSheet.java`）**
+   - 完整保留 Codex `8069321` 的分渠道路由、按配置 ID 切换与同名模型保留逻辑；升级渠道行、自定义模型行与渠道内 `/models` 选择弹窗，新增翠绿 `#1EC497` 活跃状态点 / 闲置描边环、协议/渠道语义胶囊（`巡礼云端` / `OpenAI Chat` / `Responses` / `Anthropic`）、脱敏域名标签、头部模型计数胶囊、`★ 当前默认` 高亮徽章与弹簧按压反馈，5 套主题 WCAG AA 可读对比度达标。
+2. **4 级巡礼证据标签与毛玻璃来源面板（`PilgrimEvidenceCardHelper.java`、`ResearchLinks.java`、`MainActivity.java`）**
+   - 配套 `PilgrimEvidenceCardHelperTest`（8/8）：将 Codex 的 `landmarkRelation` + `researchStatus` 分级映射为 4 类视觉语义（`剧集分镜证据` 翠绿、`官方演出 / 联名` 靛蓝、`多源地标资料` 天青、`线索待核实` 暖琥珀），并在 `MainActivity.addAnimeCandidateCard` 渲染分级徽章与毛玻璃来源胶囊（保持 `layoutAnimeCandidateList` 子节点计数与 `ResearchPresentationTest` / `MainActivity` 反射契约完全不变）。
+   - `ResearchLinks.open()` 在多来源场景下升级为 5 主题毛玻璃 BottomSheet（`✦ 公开资料与巡礼证据来源`），带编号来源卡片、简洁链接预览与「打开网页 ↗」按钮，同时保持 `publisher`/`sources`/`caption`/`appendLink`/`enable` 接口零破坏。
+3. **手帐网格微徽章与作品/月度足迹回顾（`PilgrimDiaryRecapHelper.java`、`item_pilgrim_grid.xml`、`PilgrimDiaryActivity.java`）**
+   - 配套 `PilgrimDiaryRecapHelperTest`（6/6）：零 Room 表改动，基于 `List<PilgrimRecord>` 实时计算实拍率/原画同框率/动漫与国内分布、Top 5 常去作品榜与近 6 个活跃月度热力条；在 `PilgrimDiaryActivity` 护照头新增紧凑毛玻璃按钮 `btnDiaryRecap`（`✦ 回顾`，360dp 窄屏安全），点开展示 5 主题「巡礼足迹 · 作品与月度回顾」BottomSheet；网格卡片 `item_pilgrim_grid.xml` 新增右下角微徽章 `tvGridMetaBadge`（`◎ 同框` / `📍 坐标` / `✦ 实拍`）与日期标签 `tvGridDate`。全程零触碰 TTS / 音频文件。
+4. **验收记录（遵循 P0 多 Agent 协作规范）**：
+   - P0 认领任务 `bf98a93fd1ff4f42ba0dbdfcf4330d99`；`scripts/scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；`git diff --check` 干净；JVM 单元测试与双 APK 编译（`:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest`）全通过：**77 suites / 462 tests / 0 failures / 0 errors / 0 skipped**（含 `AgentModelSettingsTest` 7/7、`ResearchToolTest` 3/3、`ResearchEvidenceTest` 2/2、`PilgrimEvidenceCardHelperTest` 8/8、`PilgrimDiaryRecapHelperTest` 6/6）；新增 `Stage6AVisualPolishAndRecapTest.java` 编译通过；临时 APK 已删除；严格遵守 P0 规范未直接 `adb install` 覆盖 `PJZ110`（待集成 `develop` 后经授权统一装机）。

@@ -49,6 +49,26 @@
                 android:textSize="9.5sp"
                 android:textStyle="bold"
                 tools:ignore="HardcodedText" />
+
+            <TextView
+                android:id="@+id/tvGridMetaBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_margin="6dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                android:tag="keep_style"
+                android:textColor="@android:color/white"
+                android:textSize="9.5sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:ignore="HardcodedText"
+                tools:text="◎ 同框"
+                tools:visibility="visible" />
         </FrameLayout>
 
         <TextView
@@ -75,5 +95,19 @@
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             tools:text="海边车站" />
+
+        <TextView
+            android:id="@+id/tvGridDate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/text_secondary"
+            android:textSize="10.5sp"
+            android:visibility="gone"
+            tools:text="2026.12.24"
+            tools:visibility="visible" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>
