@@ -732,3 +732,17 @@
    - 全面升级 `TravelFieldActions.java`（含 Codex 第 4 轮「公交与步行比较」`transportTimes` 表单、第 3 轮分日住宿 `setup`/`divide` 表单与「按当前时间重新推荐」按钮、步行时间/预报/街景/地点选择弹窗）、`AgentAssistantController.java`（将第 1 轮失败重试卡内未样式化的「选备用模型 · 仅本次」收编为描边次按钮以保持「重试本轮」唯一主 CTA，并美化 `chooseBackup`/`confirmBackup` 授权弹窗）与 `AgentModelPickerSheet.java`（美化第 1 轮 `testGeneration` 渠道连通性测试弹窗）。100% 保持全部标题、提示文案、输入 hint、列表项、按钮字样与 `TravelPlanActionsDeviceTest` / `AgentModelSettingsTest` 断言契约不变；全程零触碰 TTS / 音频路径。
 4. **验收记录（遵循 P0 多 Agent 协作规范）**：
    - 基于统一基线 `9be29c9`，P0 认领任务 `685bad8ba0354a3580499c5e68cfd6d7`；`scripts/scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；`git diff --check` 干净；全量 JVM 单测与双 APK 编译（`:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest`）通过：**83 suites / 518 tests / 0 failures / 0 errors / 0 skipped**（含 `AlbumExifFootprintHelperTest` 6/6、`PilgrimSolarWidgetHelperTest` 4/4 及 Codex `AgentModelSettingsTest` 8/8、`ModelPolicyTest` 6/6、`TransportOptionsTest` 11/11、`TripDiscoveryTest` 13/13、`TripRevisionTest` 15/15）；新增 `Stage6BExifSolarAndCodexUiTest.java` 编译通过；临时 APK 已删除；未推送远端、未绕过 `develop` 直接装机。
+
+---
+
+## 二十五、Stage 6C：电子巡礼护照翻页本、原生多页 PDF 手帐导出与对照台 2.0（2027-01-02）
+
+1. **电子巡礼护照翻页本与零权限原生 `PdfDocument` 导出（`PilgrimPassportPdfExporter.java`、`PilgrimPassportBookSheet.java`、`PilgrimDiaryActivity.java`）**
+   - `PilgrimPassportPdfExporter.java`（配套 `PilgrimPassportPdfExporterTest` 3/3）：纯 Java 分页规划器（安全上限 40 条记录、每页 2 条实拍纪念卡 + 第 1 页烫金封面与朱印签证页）与零三方依赖原生 `android.graphics.pdf.PdfDocument` A4（595×842pt）排版引擎；经系统 SAF `CreateDocument("application/pdf")` 零权限保存，逐条解码并即刻回收 Bitmap 防止大图 OOM。
+   - `PilgrimPassportBookSheet.java`：零额外依赖的 5 主题交互翻页护照本，支持左右手势滑动与「‹ 上页 / 下页 ›」触觉按钮触发 120Hz 3D `rotationY` 翻页动效，内置「封面 / 朱印页 / 足迹页」快捷跳转胶囊、实时 `PilgrimStampBadgeView` 12 枚朱印签证页及底部唯一主 CTA「导出 PDF 护照本」。已挂载至 `PilgrimDiaryActivity` 导出工具面板，零 Room 表改动、零影响 `DiaryPresentationTest`。
+2. **同框对照台 2.0：时空斜切（Diagonal Split）与 35mm 胶片三格（`SceneCompareView.java`、`SceneCompareExportHelper.java`、`dialog_scene_compare.xml`、`MainCompareDialogController.java`）**
+   - `SceneCompareView.java`：新增 `MODE_DIAGONAL`（`-22°` 电影感斜切拉帘，使用预分配 `diagonalClipPath` 做到 `onDraw` 零分配，支持旋转青蓝光束、倾斜玻璃拖柄、三态平滑渐变与 1440px `renderCompositeToRect` 导出一致渲染）。
+   - `SceneCompareExportHelper.java`（配套 `SceneCompareStudio2Test` 2/2）：新增 `LAYOUT_DIAGONAL`（「时空斜切」）与 `LAYOUT_FILMSTRIP`（「35mm 胶片」，含两侧 35mm 胶片齿孔、`01A 动画原片 / 02A 时空斜切 / 03A 实拍巡礼` 三格联排、同步率与 5 色电影色卡底栏）。
+   - `dialog_scene_compare.xml` 与 `MainCompareDialogController.java`：新增 `btnCompareDiagonal`（「时空斜切」）三模式切换，并将导出面板升级为 2 行 5 版式选择（且当实时视图处于斜切模式时默认选中「时空斜切」导出）。全程零触碰 TTS / 音频文件。
+3. **验收记录（遵循 P0 多 Agent 协作规范）**：
+   - P0 认领任务 `77d5fcc195a1487f8639e8ae74db8f30`；`scripts/scan-secrets.ps1`（`WorkingTree` & `Staged`）0 命中；`git diff --check` 干净；全量 JVM 单测与双 APK 编译通过：**85 suites / 523 tests / 0 failures / 0 errors / 0 skipped**（含 `PilgrimPassportPdfExporterTest` 3/3、`SceneCompareStudio2Test` 2/2、`SceneCompareExportTest` 7/7）；新增 `Stage6CPassportAndCompare2Test.java` 编译通过；临时 APK 已删除；未推送、未直接装机。

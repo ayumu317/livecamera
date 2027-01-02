@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -38,6 +39,9 @@ public class SceneCompareView extends View {
 
     public static final int MODE_CURTAIN = 0;
     public static final int MODE_OVERLAY = 1;
+    public static final int MODE_DIAGONAL = 2;
+
+    public static final float DIAGONAL_TILT_RATIO = 0.20f;
 
     public static final float MIN_REAL_SCALE = 0.85f;
     public static final float MAX_REAL_SCALE = 2.2f;
@@ -182,6 +186,7 @@ public class SceneCompareView extends View {
     private final Matrix dividerGlowMatrix = new Matrix();
     private final Matrix handleHaloMatrix = new Matrix();
     private final Matrix drawMatrix = new Matrix();
+    private final Path diagonalClipPath = new Path();
     private final RectF labelRect = new RectF();
     private final RectF frameRect = new RectF();
 
@@ -272,7 +277,7 @@ public class SceneCompareView extends View {
     }
 
     public void setCompareMode(int mode) {
-        int targetMode = (mode == MODE_OVERLAY) ? MODE_OVERLAY : MODE_CURTAIN;
+        int targetMode = (mode == MODE_OVERLAY || mode == MODE_DIAGONAL) ? mode : MODE_CURTAIN;
         if (this.compareMode == targetMode) {
             return;
         }
@@ -346,7 +351,29 @@ public class SceneCompareView extends View {
     }
 
     public float getActiveProgress() {
-        return compareMode == MODE_CURTAIN ? splitFraction : overlayAlpha;
+        return (compareMode == MODE_CURTAIN || compareMode == MODE_DIAGONAL)
+                ? splitFraction
+                : overlayAlpha;
+    }
+
+    /**
+     * Pure-Java geometry helper returning {@code [topX, topY, bottomX, bottomY]} for the
+     * cinematic diagonal split passing through {@code (left + width * splitFrac, centerY)}.
+     */
+    @NonNull
+    public static float[] computeDiagonalLineEndpoints(
+            float left,
+            float top,
+            float right,
+            float bottom,
+            float splitFrac
+    ) {
+        float w = Math.max(0f, right - left);
+        float h = Math.max(0f, bottom - top);
+        float clampedSplit = Math.max(0.05f, Math.min(0.95f, splitFrac));
+        float cx = left + w * clampedSplit;
+        float dx = h * DIAGONAL_TILT_RATIO;
+        return new float[] { cx + dx, top, cx - dx, bottom };
     }
 
     public void setOnProgressChangeListener(@Nullable OnProgressChangeListener listener) {
@@ -574,6 +601,63 @@ public class SceneCompareView extends View {
             return;
         }
 
+        if (mode == MODE_DIAGONAL) {
+            float clampedSplit = Math.max(0.05f, Math.min(0.95f, splitFrac));
+            float[] pts = computeDiagonalLineEndpoints(
+                    targetRect.left, targetRect.top, targetRect.right, targetRect.bottom, clampedSplit);
+            Path diagClip = new Path();
+            diagClip.moveTo(targetRect.left, targetRect.top);
+            diagClip.lineTo(pts[0], pts[1]);
+            diagClip.lineTo(pts[2], pts[3]);
+            diagClip.lineTo(targetRect.left, targetRect.bottom);
+            diagClip.close();
+
+            canvas.save();
+            canvas.clipPath(diagClip);
+            drawAlignedCenterCrop(canvas, anime, targetRect, 1f, 0f, 0f, basePaint);
+            canvas.restore();
+
+            float glowHalf = Math.max(8f, targetRect.width() * 0.012f);
+            float cx = (pts[0] + pts[2]) * 0.5f;
+            float cy = (pts[1] + pts[3]) * 0.5f;
+            float len = (float) Math.hypot(pts[0] - pts[2], pts[1] - pts[3]);
+            float angleDeg = (float) Math.toDegrees(Math.atan2(pts[3] - pts[1], pts[2] - pts[0])) - 90f;
+
+            canvas.save();
+            canvas.clipRect(targetRect);
+            canvas.translate(cx, cy);
+            canvas.rotate(angleDeg);
+            Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            glowPaint.setShader(new LinearGradient(
+                    -glowHalf, 0f, glowHalf, 0f,
+                    new int[] {Color.TRANSPARENT, Color.parseColor("#9922D3EE"), Color.TRANSPARENT},
+                    new float[] {0f, 0.5f, 1f},
+                    Shader.TileMode.CLAMP
+            ));
+            canvas.drawRect(-glowHalf, -len * 0.55f, glowHalf, len * 0.55f, glowPaint);
+            canvas.restore();
+
+            Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            linePaint.setColor(Color.WHITE);
+            linePaint.setStrokeWidth(Math.max(2.2f, targetRect.width() * 0.003f));
+            canvas.save();
+            canvas.clipRect(targetRect);
+            canvas.drawLine(pts[0], pts[1], pts[2], pts[3], linePaint);
+            canvas.restore();
+
+            if (drawBadges) {
+                if (clampedSplit > 0.16f && animeBadgeText != null && !animeBadgeText.isEmpty()) {
+                    drawStandaloneCornerBadge(
+                            canvas, animeBadgeText, targetRect.left + margin, targetRect.top + margin, false, badgeScale);
+                }
+                if (clampedSplit < 0.84f && realBadgeText != null && !realBadgeText.isEmpty()) {
+                    drawStandaloneCornerBadge(
+                            canvas, realBadgeText, targetRect.right - margin, targetRect.bottom - margin - 34f * badgeScale, true, badgeScale);
+                }
+            }
+            return;
+        }
+
         float clampedSplit = Math.max(0.05f, Math.min(0.95f, splitFrac));
         float splitX = targetRect.left + targetRect.width() * clampedSplit;
         canvas.save();
@@ -744,7 +828,7 @@ public class SceneCompareView extends View {
             cancelResetAlignmentAnimator();
             // If the second finger arrived shortly after ACTION_DOWN, restore single-finger move
             if (event.getEventTime() - lastSingleTouchDownMs <= PINCH_STAGGER_WINDOW_MS) {
-                if (compareMode == MODE_CURTAIN) {
+                if (compareMode == MODE_CURTAIN || compareMode == MODE_DIAGONAL) {
                     splitFraction = splitBeforeTouchDown;
                     if (progressListener != null) {
                         progressListener.onProgressChanged(splitFraction);
@@ -852,7 +936,7 @@ public class SceneCompareView extends View {
             return true;
         }
 
-        if (compareMode == MODE_CURTAIN) {
+        if (compareMode == MODE_CURTAIN || compareMode == MODE_DIAGONAL) {
             if (action == MotionEvent.ACTION_DOWN) {
                 cancelIntroDemo();
                 lastSingleTouchDownMs = event.getEventTime();
@@ -1008,14 +1092,20 @@ public class SceneCompareView extends View {
         drawRealBitmapAligned(canvas, realBitmap, bitmapPaint);
 
         float curtainWeight;
+        float diagonalWeight;
         float overlayWeight;
         if (modeTransitionProgress >= 0.999f || previousCompareMode == compareMode) {
             curtainWeight = compareMode == MODE_CURTAIN ? 1f : 0f;
+            diagonalWeight = compareMode == MODE_DIAGONAL ? 1f : 0f;
             overlayWeight = compareMode == MODE_OVERLAY ? 1f : 0f;
         } else {
             float progress = clamp01(modeTransitionProgress);
-            curtainWeight = compareMode == MODE_CURTAIN ? progress : (1f - progress);
-            overlayWeight = compareMode == MODE_OVERLAY ? progress : (1f - progress);
+            curtainWeight = (compareMode == MODE_CURTAIN ? progress : 0f)
+                    + (previousCompareMode == MODE_CURTAIN ? (1f - progress) : 0f);
+            diagonalWeight = (compareMode == MODE_DIAGONAL ? progress : 0f)
+                    + (previousCompareMode == MODE_DIAGONAL ? (1f - progress) : 0f);
+            overlayWeight = (compareMode == MODE_OVERLAY ? progress : 0f)
+                    + (previousCompareMode == MODE_OVERLAY ? (1f - progress) : 0f);
         }
 
         if (overlayWeight > 0.005f) {
@@ -1023,6 +1113,9 @@ public class SceneCompareView extends View {
         }
         if (curtainWeight > 0.005f) {
             drawCurtainLayer(canvas, w, h, curtainWeight);
+        }
+        if (diagonalWeight > 0.005f) {
+            drawDiagonalLayer(canvas, w, h, diagonalWeight);
         }
 
         if (isPinchPanning) {
@@ -1098,6 +1191,83 @@ public class SceneCompareView extends View {
         float rightBadgeAlpha = clamp01((0.92f - splitFraction) / 0.10f) * layerAlpha;
         drawCornerBadge(canvas, referenceLabel, dp(12f), dp(12f), false, leftBadgeAlpha);
         drawCornerBadge(canvas, "实拍巡礼", w - dp(12f), dp(12f), true, rightBadgeAlpha);
+    }
+
+    private void drawDiagonalLayer(Canvas canvas, int w, int h, float layerAlpha) {
+        float cx = frameRect.left + frameRect.width() * splitFraction;
+        float cy = frameRect.centerY();
+        float dx = frameRect.height() * DIAGONAL_TILT_RATIO;
+        float topX = cx + dx;
+        float bottomX = cx - dx;
+
+        diagonalClipPath.reset();
+        diagonalClipPath.moveTo(frameRect.left, frameRect.top);
+        diagonalClipPath.lineTo(topX, frameRect.top);
+        diagonalClipPath.lineTo(bottomX, frameRect.bottom);
+        diagonalClipPath.lineTo(frameRect.left, frameRect.bottom);
+        diagonalClipPath.close();
+
+        canvas.save();
+        canvas.clipPath(diagonalClipPath);
+        if (layerAlpha >= 0.999f) {
+            bitmapPaint.setAlpha(255);
+            drawBitmapCenterCrop(canvas, animeBitmap, bitmapPaint);
+        } else {
+            overlayBitmapPaint.setAlpha(scaleAlpha(255, layerAlpha));
+            drawBitmapCenterCrop(canvas, animeBitmap, overlayBitmapPaint);
+        }
+        canvas.restore();
+
+        float len = (float) Math.hypot(topX - bottomX, frameRect.height());
+        float angleDeg = (float) Math.toDegrees(Math.atan2(frameRect.height(), bottomX - topX)) - 90f;
+
+        canvas.save();
+        canvas.clipRect(frameRect);
+        canvas.translate(cx, cy);
+        canvas.rotate(angleDeg);
+        dividerGlowMatrix.reset();
+        dividerGlowShader.setLocalMatrix(dividerGlowMatrix);
+        dividerGlowPaint.setAlpha(scaleAlpha(255, layerAlpha));
+        canvas.drawRect(-dividerGlowHalf, -len * 0.55f, dividerGlowHalf, len * 0.55f, dividerGlowPaint);
+        dividerLinePaint.setAlpha(scaleAlpha(255, layerAlpha));
+        canvas.drawLine(0f, -len * 0.55f, 0f, len * 0.55f, dividerLinePaint);
+        canvas.restore();
+
+        float handleRadius = handleRadiusRest
+                + (handleRadiusPressed - handleRadiusRest) * handlePressProgress;
+        if (handlePressProgress > 0.005f) {
+            float haloRadius = handleRadius + handleHaloExpand * handlePressProgress;
+            float haloScale = haloRadius / handleHaloBaseRadius;
+            handleHaloMatrix.setScale(haloScale, haloScale);
+            handleHaloMatrix.postTranslate(cx, cy);
+            handleHaloShader.setLocalMatrix(handleHaloMatrix);
+            handleHaloPaint.setAlpha(scaleAlpha(255, handlePressProgress * layerAlpha));
+            canvas.drawCircle(cx, cy, haloRadius, handleHaloPaint);
+        }
+
+        handleFillPaint.setAlpha(scaleAlpha(ALPHA_HANDLE_FILL, layerAlpha));
+        int strokeBaseAlpha = ALPHA_HANDLE_STROKE_REST
+                + Math.round((255 - ALPHA_HANDLE_STROKE_REST) * handlePressProgress);
+        handleStrokePaint.setAlpha(scaleAlpha(strokeBaseAlpha, layerAlpha));
+        canvas.drawCircle(cx, cy, handleRadius, handleFillPaint);
+        canvas.drawCircle(cx, cy, handleRadius, handleStrokePaint);
+
+        float chevronScale = 1f + 0.08f * handlePressProgress;
+        float a = dp(5f) * chevronScale;
+        float offset = dp(6f) * chevronScale;
+        arrowPaint.setAlpha(scaleAlpha(255, layerAlpha));
+        canvas.save();
+        canvas.rotate(angleDeg, cx, cy);
+        canvas.drawLine(cx - offset + a * 0.6f, cy - a, cx - offset - a * 0.4f, cy, arrowPaint);
+        canvas.drawLine(cx - offset - a * 0.4f, cy, cx - offset + a * 0.6f, cy + a, arrowPaint);
+        canvas.drawLine(cx + offset - a * 0.6f, cy - a, cx + offset + a * 0.4f, cy, arrowPaint);
+        canvas.drawLine(cx + offset + a * 0.4f, cy, cx + offset - a * 0.6f, cy + a, arrowPaint);
+        canvas.restore();
+
+        float leftBadgeAlpha = clamp01((splitFraction - 0.08f) / 0.10f) * layerAlpha;
+        float rightBadgeAlpha = clamp01((0.92f - splitFraction) / 0.10f) * layerAlpha;
+        drawCornerBadge(canvas, referenceLabel, dp(12f), dp(12f), false, leftBadgeAlpha);
+        drawCornerBadge(canvas, "实拍巡礼", w - dp(12f), h - dp(40f), true, rightBadgeAlpha);
     }
 
     private void drawOverlayLayer(Canvas canvas, float layerAlpha) {

@@ -38,6 +38,8 @@ public final class SceneCompareExportHelper {
     public static final int LAYOUT_CURTAIN = 0;
     public static final int LAYOUT_STACKED = 1;
     public static final int LAYOUT_SIDE_BY_SIDE = 2;
+    public static final int LAYOUT_DIAGONAL = 3;
+    public static final int LAYOUT_FILMSTRIP = 4;
 
     public static final String FOOTER_BRAND_BADGE = "✦ 巡礼相机";
 
@@ -209,7 +211,10 @@ public final class SceneCompareExportHelper {
 
     @NonNull
     public static CompositeLayoutMetrics computeLayout(int layoutMode, int refWidth, int refHeight) {
-        int safeLayout = (layoutMode == LAYOUT_STACKED || layoutMode == LAYOUT_SIDE_BY_SIDE)
+        int safeLayout = (layoutMode == LAYOUT_STACKED
+                || layoutMode == LAYOUT_SIDE_BY_SIDE
+                || layoutMode == LAYOUT_DIAGONAL
+                || layoutMode == LAYOUT_FILMSTRIP)
                 ? layoutMode
                 : LAYOUT_CURTAIN;
         float rawAspect = (refWidth > 0 && refHeight > 0)
@@ -243,6 +248,13 @@ public final class SceneCompareExportHelper {
             primaryPanel = new Box(contentLeft, mediaTop, contentLeft + panelWidth, mediaTop + panelHeight);
             float rightLeft = primaryPanel.right + PANEL_GAP;
             secondaryPanel = new Box(rightLeft, mediaTop, contentRight, mediaTop + panelHeight);
+            mediaBottom = primaryPanel.bottom;
+        } else if (safeLayout == LAYOUT_FILMSTRIP) {
+            float innerFilmWidth = contentWidth - 116f;
+            float clampedAspect = Math.max(1.45f, Math.min(2.10f, rawAspect));
+            float singleFrameHeight = Math.round(innerFilmWidth / clampedAspect);
+            float totalFilmHeight = singleFrameHeight * 3f + 36f * 2f + 44f * 2f;
+            primaryPanel = new Box(contentLeft, mediaTop, contentRight, mediaTop + totalFilmHeight);
             mediaBottom = primaryPanel.bottom;
         } else {
             float clampedAspect = Math.max(0.75f, Math.min(2.00f, rawAspect));
@@ -278,6 +290,12 @@ public final class SceneCompareExportHelper {
         }
         if (layoutMode == LAYOUT_SIDE_BY_SIDE) {
             return "左右双联";
+        }
+        if (layoutMode == LAYOUT_DIAGONAL) {
+            return "时空斜切";
+        }
+        if (layoutMode == LAYOUT_FILMSTRIP) {
+            return "35mm 胶片";
         }
         return "拉帘同框";
     }
@@ -460,15 +478,18 @@ public final class SceneCompareExportHelper {
         panelBorderPaint.setStrokeWidth(2f);
         panelBorderPaint.setColor(palette.stroke);
 
-        if (metrics.layoutMode == LAYOUT_CURTAIN) {
+        if (metrics.layoutMode == LAYOUT_CURTAIN || metrics.layoutMode == LAYOUT_DIAGONAL) {
             RectF panelRect = metrics.primaryPanelBox.toRectF();
+            int effectiveCompareMode = metrics.layoutMode == LAYOUT_DIAGONAL
+                    ? SceneCompareView.MODE_DIAGONAL
+                    : request.compareMode;
             drawRoundedPanel(canvas, panelRect, panelCorner, panelBgPaint, panelBorderPaint, () ->
                     SceneCompareView.renderCompositeToRect(
                             canvas,
                             panelRect,
                             request.animeBitmap,
                             request.realBitmap,
-                            request.compareMode,
+                            effectiveCompareMode,
                             request.splitFraction,
                             request.overlayAlpha,
                             request.realScale,
@@ -479,6 +500,9 @@ public final class SceneCompareExportHelper {
                             "实拍巡礼"
                     )
             );
+        } else if (metrics.layoutMode == LAYOUT_FILMSTRIP) {
+            RectF filmRect = metrics.primaryPanelBox.toRectF();
+            drawFilmstripPanel(canvas, filmRect, request, bmpPaint);
         } else {
             RectF animeRect = metrics.primaryPanelBox.toRectF();
             RectF realRect = metrics.secondaryPanelBox != null
@@ -590,6 +614,99 @@ public final class SceneCompareExportHelper {
         contentDrawer.run();
         canvas.restore();
         canvas.drawRoundRect(rect, cornerRadius, cornerRadius, borderPaint);
+    }
+
+    private static void drawFilmstripPanel(
+            @NonNull Canvas canvas,
+            @NonNull RectF filmRect,
+            @NonNull ExportRequest request,
+            @NonNull Paint bmpPaint
+    ) {
+        // Dark cinema 35mm film base with subtle warm charcoal sheen
+        Paint filmBase = new Paint(Paint.ANTI_ALIAS_FLAG);
+        filmBase.setColor(Color.parseColor("#111522"));
+        canvas.drawRoundRect(filmRect, 24f, 24f, filmBase);
+
+        Paint filmBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+        filmBorder.setStyle(Paint.Style.STROKE);
+        filmBorder.setStrokeWidth(2f);
+        filmBorder.setColor(Color.parseColor("#2E3754"));
+        canvas.drawRoundRect(filmRect, 24f, 24f, filmBorder);
+
+        // 35mm sprocket perforations on left & right rails
+        Paint sprocketPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sprocketPaint.setColor(Color.parseColor("#E6EAF5"));
+        float railOffset = 18f;
+        float holeW = 24f;
+        float holeH = 34f;
+        float pitch = 68f;
+        for (float y = filmRect.top + 32f; y + holeH <= filmRect.bottom - 24f; y += pitch) {
+            RectF leftHole = new RectF(filmRect.left + railOffset, y, filmRect.left + railOffset + holeW, y + holeH);
+            RectF rightHole = new RectF(filmRect.right - railOffset - holeW, y, filmRect.right - railOffset, y + holeH);
+            canvas.drawRoundRect(leftHole, 6f, 6f, sprocketPaint);
+            canvas.drawRoundRect(rightHole, 6f, 6f, sprocketPaint);
+        }
+
+        // 3 stacked cinema frames: 01A Reference, 02A Diagonal Synthesis, 03A Real Shot
+        float padH = 58f;
+        float padV = 44f;
+        float gap = 36f;
+        float frameW = filmRect.width() - padH * 2f;
+        float frameH = (filmRect.height() - padV * 2f - gap * 2f) / 3f;
+
+        Paint frameCodePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        frameCodePaint.setColor(Color.parseColor("#F5C469"));
+        frameCodePaint.setTextSize(20f);
+        frameCodePaint.setFakeBoldText(true);
+
+        Paint frameStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        frameStroke.setStyle(Paint.Style.STROKE);
+        frameStroke.setStrokeWidth(2f);
+        frameStroke.setColor(Color.parseColor("#3E4A70"));
+
+        String[] codes = { "01A  ·  ANIME FRAME", "02A  ·  TIME-WARP SPLIT", "03A  ·  PILGRIM SHOT" };
+        String[] tags = { "动画原片", "时空斜切", "实拍巡礼" };
+
+        for (int i = 0; i < 3; i++) {
+            float top = filmRect.top + padV + i * (frameH + gap);
+            RectF fRect = new RectF(filmRect.left + padH, top, filmRect.left + padH + frameW, top + frameH);
+            canvas.drawText(codes[i], fRect.left + 6f, top - 10f, frameCodePaint);
+
+            final int frameIdx = i;
+            drawRoundedPanel(canvas, fRect, 14f, filmBase, frameStroke, () -> {
+                if (frameIdx == 0) {
+                    SceneCompareView.drawAlignedCenterCrop(
+                            canvas, request.animeBitmap, fRect, 1f, 0f, 0f, bmpPaint);
+                } else if (frameIdx == 1) {
+                    SceneCompareView.renderCompositeToRect(
+                            canvas,
+                            fRect,
+                            request.animeBitmap,
+                            request.realBitmap,
+                            SceneCompareView.MODE_DIAGONAL,
+                            0.5f,
+                            request.overlayAlpha,
+                            request.realScale,
+                            request.realOffsetXFraction,
+                            request.realOffsetYFraction,
+                            false,
+                            null,
+                            null
+                    );
+                } else {
+                    SceneCompareView.drawAlignedCenterCrop(
+                            canvas,
+                            request.realBitmap,
+                            fRect,
+                            request.realScale,
+                            request.realOffsetXFraction,
+                            request.realOffsetYFraction,
+                            bmpPaint
+                    );
+                }
+                drawPanelTag(canvas, tags[frameIdx], fRect.right - 18f, fRect.top + 18f, true);
+            });
+        }
     }
 
     private static void drawPanelTag(

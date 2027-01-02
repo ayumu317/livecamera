@@ -125,6 +125,16 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     }
             );
 
+    private final ActivityResultLauncher<String> createPassportPdfLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.CreateDocument(PilgrimPassportPdfExporter.MIME_PDF),
+                    uri -> {
+                        if (uri != null) {
+                            performPassportPdfExport(uri);
+                        }
+                    }
+            );
+
     @Nullable
     private PilgrimRecord pendingCompareDiaryRecord;
     private final ActivityResultLauncher<String> pickCompareReferenceLauncher =
@@ -2343,9 +2353,11 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private void showExportActionSheet() {
         AppThemeStyler.showChoiceBottomSheet(
                 this,
-                "导出、扫描与备份手帐",
-                "扫描本机相册 EXIF 足迹、生成高清战绩长图、导出 GPX 或完整备份",
+                "护照翻页、导出与扫描",
+                "翻阅电子巡礼护照本、导出多页 PDF 手帐、扫描本机相册 EXIF 或备份",
                 new String[] {
+                        "翻阅巡礼护照本（翻页 / PDF）",
+                        "导出多页护照手帐本 (.pdf)",
                         "相册 EXIF 足迹扫描（零上传）",
                         "生成巡礼战绩长图",
                         "导出手帐数据文件",
@@ -2353,16 +2365,22 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                         "导出足迹 GPX 轨迹 (.gpx)"
                 },
                 new String[] {
+                        "左右滑页翻看封面、御朱印签证页与每站实拍纪念页",
+                        "零权限原生排版 A4 多页 PDF 纪念手帐本，便于打印留念",
                         "本机离线聚类带定位的相册实拍，一键批量识图或补录手帐",
                         "直存系统相册「巡礼相机」或分享高清竖版手帐长图",
                         "导出原本的巡礼记录归档文件以便备份分享",
                         "打包文字与实拍图，支持跨机无损去重恢复",
                         "将含坐标的巡礼足迹导出为标准 GPX 1.1 轨迹文件"
                 },
-                new String[] {"exif_scan", "long_image", "data_file", "backup_zip", "gpx_export"},
+                new String[] {"passport_book", "passport_pdf", "exif_scan", "long_image", "data_file", "backup_zip", "gpx_export"},
                 "",
                 selected -> {
-                    if ("exif_scan".equals(selected)) {
+                    if ("passport_book".equals(selected)) {
+                        openPassportFlipbookSheet();
+                    } else if ("passport_pdf".equals(selected)) {
+                        launchPassportPdfExport();
+                    } else if ("exif_scan".equals(selected)) {
                         openDiaryAlbumExifScanner();
                     } else if ("long_image".equals(selected)) {
                         openDiaryLongImageSheet();
@@ -2375,6 +2393,52 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     }
                 }
         );
+    }
+
+    private void openPassportFlipbookSheet() {
+        PilgrimPassportBookSheet.show(
+                this,
+                new ArrayList<>(currentRecords),
+                this::launchPassportPdfExport
+        );
+    }
+
+    private void launchPassportPdfExport() {
+        try {
+            String fileName = PilgrimPassportPdfExporter.buildSuggestedFileName(System.currentTimeMillis());
+            createPassportPdfLauncher.launch(fileName);
+        } catch (Exception e) {
+            AppFeedbackBarHelper.show(this, "未找到可用的系统文件保存器", AppFeedbackBarHelper.Tone.ERROR);
+        }
+    }
+
+    private void performPassportPdfExport(@NonNull Uri targetUri) {
+        final List<PilgrimRecord> snapshot = new ArrayList<>(currentRecords);
+        AppFeedbackBarHelper.show(this, "正在排版并生成多页 PDF 巡礼护照本…", AppFeedbackBarHelper.Tone.NEUTRAL);
+        backgroundExecutor.execute(() -> {
+            try {
+                PilgrimPassportPdfExporter.ExportPlan plan = PilgrimPassportPdfExporter.exportToUri(
+                        getApplicationContext(),
+                        snapshot,
+                        targetUri,
+                        null
+                );
+                runSafelyOnUiThread(() -> {
+                    UiMotionHelper.confirm(layoutDiaryHeader);
+                    AppFeedbackBarHelper.show(
+                            PilgrimDiaryActivity.this,
+                            "已导出 " + plan.totalPages + " 页巡礼护照 PDF（含 " + plan.includedRecordCount + " 条足迹）",
+                            AppFeedbackBarHelper.Tone.SUCCESS
+                    );
+                });
+            } catch (Exception e) {
+                runSafelyOnUiThread(() -> AppFeedbackBarHelper.show(
+                        PilgrimDiaryActivity.this,
+                        "PDF 护照本导出失败，请稍后重试",
+                        AppFeedbackBarHelper.Tone.ERROR
+                ));
+            }
+        });
     }
 
     private void openDiaryAlbumExifScanner() {

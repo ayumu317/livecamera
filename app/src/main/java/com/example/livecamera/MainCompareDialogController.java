@@ -247,6 +247,7 @@ final class MainCompareDialogController {
         TextView tvSub = content.findViewById(R.id.tvCompareSubtitle);
         MaterialButton btnClose = content.findViewById(R.id.btnCompareClose);
         MaterialButton btnCurtain = content.findViewById(R.id.btnCompareCurtain);
+        MaterialButton btnDiagonal = content.findViewById(R.id.btnCompareDiagonal);
         MaterialButton btnOverlay = content.findViewById(R.id.btnCompareOverlay);
         MaterialButton btnExport = content.findViewById(R.id.btnCompareExport);
         MaterialButton btnGhostCamera = content.findViewById(R.id.btnCompareGhostCamera);
@@ -288,12 +289,19 @@ final class MainCompareDialogController {
         }
 
         Runnable syncModeButtons = () -> {
-            boolean isCurtain = compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN;
+            int mode = compareView.getCompareMode();
+            boolean isCurtain = mode == SceneCompareView.MODE_CURTAIN;
+            boolean isDiagonal = mode == SceneCompareView.MODE_DIAGONAL;
+            boolean isOverlay = mode == SceneCompareView.MODE_OVERLAY;
             btnCurtain.setBackgroundTintList(ColorStateList.valueOf(isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
             btnCurtain.setTextColor(isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
-            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(!isCurtain ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
-            btnOverlay.setTextColor(!isCurtain ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
-            tvSliderLabel.setText(isCurtain ? "拉帘位置" : "参考图透明度");
+            if (btnDiagonal != null) {
+                btnDiagonal.setBackgroundTintList(ColorStateList.valueOf(isDiagonal ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
+                btnDiagonal.setTextColor(isDiagonal ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
+            }
+            btnOverlay.setBackgroundTintList(ColorStateList.valueOf(isOverlay ? palette.primaryButtonBg : Color.parseColor("#26FFFFFF")));
+            btnOverlay.setTextColor(isOverlay ? palette.primaryButtonFg : Color.parseColor("#CBD5F5"));
+            tvSliderLabel.setText(isDiagonal ? "斜切位置" : (isCurtain ? "拉帘位置" : "参考图透明度"));
             int pct = Math.round(compareView.getActiveProgress() * 100f);
             seekBar.setProgress(pct);
             tvPercent.setText(pct + "%");
@@ -305,6 +313,13 @@ final class MainCompareDialogController {
             compareView.setCompareMode(SceneCompareView.MODE_CURTAIN);
             syncModeButtons.run();
         });
+        if (btnDiagonal != null) {
+            btnDiagonal.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
+                compareView.setCompareMode(SceneCompareView.MODE_DIAGONAL);
+                syncModeButtons.run();
+            });
+        }
         btnOverlay.setOnClickListener(v -> {
             UiMotionHelper.tick(v);
             compareView.setCompareMode(SceneCompareView.MODE_OVERLAY);
@@ -327,7 +342,8 @@ final class MainCompareDialogController {
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 if (!fromUser) return;
                 float fraction = progress / 100f;
-                if (compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN) {
+                if (compareView.getCompareMode() == SceneCompareView.MODE_CURTAIN
+                        || compareView.getCompareMode() == SceneCompareView.MODE_DIAGONAL) {
                     compareView.setSplitFraction(fraction);
                 } else {
                     compareView.setOverlayAlpha(fraction);
@@ -347,6 +363,9 @@ final class MainCompareDialogController {
         btnClose.setOnClickListener(v -> dialog.dismiss());
         UiMotionHelper.attachSpringPress(btnClose);
         UiMotionHelper.attachSpringPress(btnCurtain);
+        if (btnDiagonal != null) {
+            UiMotionHelper.attachSpringPress(btnDiagonal);
+        }
         UiMotionHelper.attachSpringPress(btnOverlay);
         if (btnExport != null) {
             UiMotionHelper.attachSpringPress(btnExport);
@@ -700,16 +719,28 @@ final class MainCompareDialogController {
             root.addView(insightCard, insightLp);
         }
 
-        final int[] selectedLayout = {SceneCompareExportHelper.LAYOUT_CURTAIN};
-        String[] layoutNames = {"拉帘同框", "上下双联", "左右双联"};
+        int initialLayout = compareView.getCompareMode() == SceneCompareView.MODE_DIAGONAL
+                ? SceneCompareExportHelper.LAYOUT_DIAGONAL
+                : SceneCompareExportHelper.LAYOUT_CURTAIN;
+        final int[] selectedLayout = {initialLayout};
+        String[] layoutNames = {"拉帘同框", "时空斜切", "35mm 胶片", "上下双联", "左右双联"};
         int[] layoutValues = {
                 SceneCompareExportHelper.LAYOUT_CURTAIN,
+                SceneCompareExportHelper.LAYOUT_DIAGONAL,
+                SceneCompareExportHelper.LAYOUT_FILMSTRIP,
                 SceneCompareExportHelper.LAYOUT_STACKED,
                 SceneCompareExportHelper.LAYOUT_SIDE_BY_SIDE
         };
 
-        LinearLayout layoutRow = new LinearLayout(activity);
-        layoutRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout layoutRow1 = new LinearLayout(activity);
+        layoutRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout layoutRow2 = new LinearLayout(activity);
+        layoutRow2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams row2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        row2Lp.topMargin = dp(activity, 8);
+        layoutRow2.setLayoutParams(row2Lp);
+
         MaterialButton[] layoutButtons = new MaterialButton[layoutNames.length];
         Runnable syncLayoutChoices = () -> {
             for (int i = 0; i < layoutButtons.length; i++) {
@@ -728,15 +759,18 @@ final class MainCompareDialogController {
             MaterialButton btn = new MaterialButton(activity);
             btn.setText(layoutNames[i]);
             btn.setAllCaps(false);
-            btn.setTextSize(13f);
+            btn.setSingleLine(true);
+            btn.setTextSize(12.5f);
             btn.setTypeface(btn.getTypeface(), Typeface.BOLD);
             btn.setCornerRadius(dp(activity, 14));
             btn.setInsetTop(0);
             btn.setInsetBottom(0);
-            btn.setMinimumHeight(dp(activity, 40));
-            btn.setMinHeight(dp(activity, 40));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(activity, 40), 1f);
-            if (i > 0) {
+            btn.setMinimumHeight(dp(activity, 38));
+            btn.setMinHeight(dp(activity, 38));
+            btn.setPadding(dp(activity, 8), dp(activity, 4), dp(activity, 8), dp(activity, 4));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(activity, 38), 1f);
+            boolean firstInRow = (i == 0 || i == 3);
+            if (!firstInRow) {
                 lp.setMarginStart(dp(activity, 8));
             }
             btn.setLayoutParams(lp);
@@ -747,10 +781,15 @@ final class MainCompareDialogController {
                 syncLayoutChoices.run();
             });
             layoutButtons[i] = btn;
-            layoutRow.addView(btn);
+            if (i < 3) {
+                layoutRow1.addView(btn);
+            } else {
+                layoutRow2.addView(btn);
+            }
         }
         syncLayoutChoices.run();
-        root.addView(layoutRow);
+        root.addView(layoutRow1);
+        root.addView(layoutRow2);
 
         LinearLayout actionRow = new LinearLayout(activity);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
