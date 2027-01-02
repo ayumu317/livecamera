@@ -337,32 +337,41 @@ public final class AgentModelPickerSheet {
             Toast.makeText(activity, "请先完善渠道配置", Toast.LENGTH_SHORT).show();
             return;
         }
-        new androidx.appcompat.app.AlertDialog.Builder(activity).setTitle("选择测试渠道")
-                .setItems(labels.toArray(new String[0]), (d, index) -> {
-                    AgentModelSettings.ResolvedEndpoint ep = endpoints.get(index);
-                    new androidx.appcompat.app.AlertDialog.Builder(activity)
-                            .setTitle(labels.get(index))
-                            .setMessage("发送「请只回复 OK」验证生成权限，可能产生费用。不发送对话、照片或位置，不切换模型。")
-                            .setNegativeButton("取消", null)
-                            .setPositiveButton("开始测试", (dialog, which) -> {
-                                Toast.makeText(activity, "正在测试生成权限…", Toast.LENGTH_SHORT).show();
-                                new OpenCodeDirectClient(activity).completeSinglePrompt(ep, UUID.randomUUID().toString(),
-                                        "Reply briefly.", "请只回复 OK", new OpenCodeDirectClient.SingleCompletionCallback() {
-                                            private void show(String message) {
-                                                handler.post(() -> {
-                                                    if (!activity.isFinishing() && !activity.isDestroyed())
-                                                        new androidx.appcompat.app.AlertDialog.Builder(activity)
-                                                                .setTitle(labels.get(index)).setMessage(message)
-                                                                .setPositiveButton("知道了", null).show();
-                                                });
-                                            }
-                                            public void onSuccess(String text) { show("已收到模型回复，生成可用。"); }
-                                            public void onFailure(Exception error) {
-                                                show(error instanceof java.io.IOException ? error.getMessage() : "未能验证生成权限。");
-                                            }
-                                        });
-                            }).show();
-                }).setNegativeButton("取消", null).show();
+        PilgrimThemedDialogHelper.showStyled(
+                activity,
+                PilgrimThemedDialogHelper.createBuilder(activity, "选择测试渠道")
+                        .setItems(labels.toArray(new String[0]), (d, index) -> {
+                            AgentModelSettings.ResolvedEndpoint ep = endpoints.get(index);
+                            PilgrimThemedDialogHelper.showStyled(
+                                    activity,
+                                    PilgrimThemedDialogHelper.createBuilder(activity, labels.get(index))
+                                            .setMessage("发送「请只回复 OK」验证生成权限，可能产生费用。不发送对话、照片或位置，不切换模型。")
+                                            .setNegativeButton("取消", null)
+                                            .setPositiveButton("开始测试", (dialog, which) -> {
+                                                Toast.makeText(activity, "正在测试生成权限…", Toast.LENGTH_SHORT).show();
+                                                new OpenCodeDirectClient(activity).completeSinglePrompt(ep, UUID.randomUUID().toString(),
+                                                        "Reply briefly.", "请只回复 OK", new OpenCodeDirectClient.SingleCompletionCallback() {
+                                                            private void show(String message) {
+                                                                handler.post(() -> {
+                                                                    if (!activity.isFinishing() && !activity.isDestroyed())
+                                                                        PilgrimThemedDialogHelper.showStyled(
+                                                                                activity,
+                                                                                PilgrimThemedDialogHelper.createBuilder(activity, labels.get(index))
+                                                                                        .setMessage(message)
+                                                                                        .setPositiveButton("知道了", null)
+                                                                        );
+                                                                });
+                                                            }
+                                                            public void onSuccess(String text) { show("已收到模型回复，生成可用。"); }
+                                                            public void onFailure(Exception error) {
+                                                                show(error instanceof java.io.IOException ? error.getMessage() : "未能验证生成权限。");
+                                                            }
+                                                        });
+                                            })
+                            );
+                        })
+                        .setNegativeButton("取消", null)
+        );
     }
 
     private static void addQuickModelSwitchSection(

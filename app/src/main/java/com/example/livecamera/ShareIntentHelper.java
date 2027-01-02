@@ -40,12 +40,16 @@ public final class ShareIntentHelper {
     public static final String ACTION_QUICK_LAUNCH = "com.example.livecamera.action.QUICK_LAUNCH";
     public static final String EXTRA_LAUNCH_TARGET = "extra_quick_launch_target";
     public static final String EXTRA_TRAVEL_PLAN_ID = "extra_quick_launch_travel_plan_id";
+    public static final String EXTRA_SOLAR_SPOT_NAME = "extra_quick_launch_solar_spot_name";
+    public static final String EXTRA_SOLAR_TARGET_LAT = "extra_quick_launch_solar_lat";
+    public static final String EXTRA_SOLAR_TARGET_LNG = "extra_quick_launch_solar_lng";
     private static final String EXTRA_HANDLED_ONCE = "extra_s1_incoming_intent_handled";
 
     public static final String TARGET_CAMERA = "camera";
     public static final String TARGET_DIARY = "diary";
     public static final String TARGET_AGENT = "agent";
     public static final String TARGET_TRAVEL_PLAN = "travel_plan";
+    public static final String TARGET_SOLAR_CAMERA = "solar_camera";
 
     public static final class ParsedIncomingIntent {
         public enum Kind {
@@ -185,6 +189,49 @@ public final class ShareIntentHelper {
     }
 
     @NonNull
+    public static Intent buildSolarCameraLaunchIntent(
+            @NonNull Context context,
+            @Nullable String spotName,
+            double latitude,
+            double longitude
+    ) {
+        Intent intent = buildQuickLaunchIntent(context, TARGET_SOLAR_CAMERA, 0);
+        if (spotName != null && !spotName.trim().isEmpty()) {
+            intent.putExtra(EXTRA_SOLAR_SPOT_NAME, spotName.trim());
+        }
+        if (PhotoExifMetadataHelper.isValidCoordinate(latitude, longitude)) {
+            intent.putExtra(EXTRA_SOLAR_TARGET_LAT, latitude);
+            intent.putExtra(EXTRA_SOLAR_TARGET_LNG, longitude);
+        }
+        return intent;
+    }
+
+    @NonNull
+    public static Intent buildInternalBatchIdentifyIntent(
+            @NonNull Context context,
+            @NonNull List<Uri> photoUris
+    ) {
+        Intent intent = new Intent(context, MainActivity.class);
+        ArrayList<Uri> clean = new ArrayList<>();
+        for (Uri uri : photoUris) {
+            if (uri != null && clean.size() < BatchIdentifyQueueHelper.MAX_BATCH_SIZE) {
+                clean.add(uri);
+            }
+        }
+        if (clean.size() == 1) {
+            intent.setAction(Intent.ACTION_SEND);
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_STREAM, clean.get(0));
+        } else {
+            intent.setAction(Intent.ACTION_SEND_MULTIPLE);
+            intent.setType("image/*");
+            intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, clean);
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return intent;
+    }
+
+    @NonNull
     public static String normalizeQuickLaunchTarget(@Nullable String rawTarget) {
         if (rawTarget == null) {
             return "";
@@ -193,7 +240,8 @@ public final class ShareIntentHelper {
         if (TARGET_CAMERA.equals(normalized)
                 || TARGET_DIARY.equals(normalized)
                 || TARGET_AGENT.equals(normalized)
-                || TARGET_TRAVEL_PLAN.equals(normalized)) {
+                || TARGET_TRAVEL_PLAN.equals(normalized)
+                || TARGET_SOLAR_CAMERA.equals(normalized)) {
             return normalized;
         }
         return "";
@@ -290,6 +338,9 @@ public final class ShareIntentHelper {
         intent.putExtra(EXTRA_HANDLED_ONCE, true);
         intent.removeExtra(EXTRA_LAUNCH_TARGET);
         intent.removeExtra(EXTRA_TRAVEL_PLAN_ID);
+        intent.removeExtra(EXTRA_SOLAR_SPOT_NAME);
+        intent.removeExtra(EXTRA_SOLAR_TARGET_LAT);
+        intent.removeExtra(EXTRA_SOLAR_TARGET_LNG);
     }
 
     @Nullable

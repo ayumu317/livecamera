@@ -180,6 +180,14 @@ public class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> compareCustomImagePickerLauncher;
     @Nullable
     private MainCompareDialogController.CustomComparePickerSession activeComparePickerSession;
+    @Nullable
+    private ActivityResultLauncher<String[]> exifScanPermissionLauncher;
+    @Nullable
+    private ActivityResultLauncher<String> exifManualPickerLauncher;
+    @Nullable
+    private Runnable pendingExifScanPermissionCallback;
+    @Nullable
+    private java.util.function.Consumer<List<Uri>> pendingExifManualPickerCallback;
     private View btnResultGhostCamera;
     private MaterialCardView cardBatchQueueStrip;
     private TextView tvBatchQueueStatus;
@@ -1133,6 +1141,8 @@ public class MainActivity extends AppCompatActivity {
                     openGhostCameraFromHome(false);
                 } else if (itemId == R.id.nav_compare_studio) {
                     openCompareStudioFromHome(null);
+                } else if (itemId == R.id.nav_exif_scanner) {
+                    openAlbumExifScannerSheet();
                 } else if (itemId == R.id.nav_pick_image) {
                     galleryLauncher.launch("image/*");
                 } else if (itemId == R.id.nav_settings) {
@@ -1302,6 +1312,28 @@ public class MainActivity extends AppCompatActivity {
                         activeComparePickerSession.realUri = uri;
                     }
                     activeComparePickerSession.syncUi(this);
+                }
+        );
+
+        exifScanPermissionLauncher = registerForActivityResult(
+                new ActivityResultContracts.RequestMultiplePermissions(),
+                result -> {
+                    Runnable pending = pendingExifScanPermissionCallback;
+                    pendingExifScanPermissionCallback = null;
+                    if (pending != null) {
+                        pending.run();
+                    }
+                }
+        );
+
+        exifManualPickerLauncher = registerForActivityResult(
+                new ActivityResultContracts.GetMultipleContents(),
+                uris -> {
+                    java.util.function.Consumer<List<Uri>> pending = pendingExifManualPickerCallback;
+                    pendingExifManualPickerCallback = null;
+                    if (pending != null && uris != null && !uris.isEmpty()) {
+                        pending.accept(uris);
+                    }
                 }
         );
     }
@@ -8620,6 +8652,15 @@ public class MainActivity extends AppCompatActivity {
         if (parsed.kind == ShareIntentHelper.ParsedIncomingIntent.Kind.NONE) {
             return;
         }
+        String solarSpotName = intent != null
+                ? intent.getStringExtra(ShareIntentHelper.EXTRA_SOLAR_SPOT_NAME)
+                : "";
+        double solarTargetLat = intent != null
+                ? intent.getDoubleExtra(ShareIntentHelper.EXTRA_SOLAR_TARGET_LAT, Double.NaN)
+                : Double.NaN;
+        double solarTargetLng = intent != null
+                ? intent.getDoubleExtra(ShareIntentHelper.EXTRA_SOLAR_TARGET_LNG, Double.NaN)
+                : Double.NaN;
         ShareIntentHelper.clearHandledIntentExtras(intent);
         if (parsed.kind == ShareIntentHelper.ParsedIncomingIntent.Kind.QUICK_LAUNCH) {
             if (ShareIntentHelper.TARGET_CAMERA.equals(parsed.quickLaunchTarget)) {
@@ -8639,6 +8680,8 @@ public class MainActivity extends AppCompatActivity {
                 }
                 startActivity(travelIntent);
                 UiMotionHelper.applyForwardTransition(this);
+            } else if (ShareIntentHelper.TARGET_SOLAR_CAMERA.equals(parsed.quickLaunchTarget)) {
+                openSolarGhostCameraFromWidget(solarSpotName, solarTargetLat, solarTargetLng);
             }
             return;
         }
@@ -8747,6 +8790,88 @@ public class MainActivity extends AppCompatActivity {
                 },
                 this::showToast
         );
+    }
+
+    private void openAlbumExifScannerSheet() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AlbumExifScannerSheet.show(this, new AlbumExifScannerSheet.Callback() {
+            @Override
+            public void onSendToBatchIdentify(@NonNull List<Uri> photoUris, @NonNull String regionLabel) {
+                if (photoUris.isEmpty()) {
+                    return;
+                }
+                loadBatchImageUris(photoUris, false, false);
+                AppFeedbackBarHelper.show(
+                        MainActivity.this,
+                        "已载入「" + regionLabel + "」" + photoUris.size() + " 张照片到批量队列",
+                        AppFeedbackBarHelper.Tone.SUCCESS
+                );
+            }
+
+            @Override
+            public void onImportedToDiary(int importedCount, @NonNull String regionLabel) {
+                AppFeedbackBarHelper.show(
+                        MainActivity.this,
+                        "已导入 " + importedCount + " 条「" + regionLabel + "」巡礼足迹到手帐",
+                        AppFeedbackBarHelper.Tone.SUCCESS
+                );
+            }
+
+            @Override
+            public void onRequestScanPermission(@NonNull Runnable onPermissionResult) {
+                if (exifScanPermissionLauncher == null) {
+                    onPermissionResult.run();
+                    return;
+                }
+                pendingExifScanPermissionCallback = onPermissionResult;
+                List<String> perms = new ArrayList<>();
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    perms.add(Manifest.permission.READ_MEDIA_IMAGES);
+                } else {
+                    perms.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    perms.add(Manifest.permission.ACCESS_MEDIA_LOCATION);
+                }
+                exifScanPermissionLauncher.launch(perms.toArray(new String[0]));
+            }
+
+            @Override
+            public void onPickManualPhotos(@NonNull java.util.function.Consumer<List<Uri>> onUrisPicked) {
+                if (exifManualPickerLauncher == null) {
+                    return;
+                }
+                pendingExifManualPickerCallback = onUrisPicked;
+                exifManualPickerLauncher.launch("image/*");
+            }
+        });
+    }
+
+    private void openSolarGhostCameraFromWidget(
+            @Nullable String spotName,
+            double targetLat,
+            double targetLng
+    ) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        Intent intent = new Intent(this, GhostOverlayCameraActivity.class);
+        String resolvedTitle = isBlank(spotName) ? "黄金追光叠影相机" : spotName.trim();
+        intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_TITLE, resolvedTitle);
+        intent.putExtra(GhostOverlayCameraActivity.EXTRA_SPOT_SUBTITLE, "离线太阳方位 · 黄金追光模式");
+        intent.putExtra(GhostOverlayCameraActivity.EXTRA_OPEN_IN_HOME_ON_CAPTURE, true);
+        if (PhotoExifMetadataHelper.isValidCoordinate(targetLat, targetLng)) {
+            intent.putExtra(GhostOverlayCameraActivity.EXTRA_TARGET_LATITUDE, targetLat);
+            intent.putExtra(GhostOverlayCameraActivity.EXTRA_TARGET_LONGITUDE, targetLng);
+        }
+        if (ghostCameraLauncher != null) {
+            ghostCameraLauncher.launch(intent);
+        } else {
+            startActivity(intent);
+        }
+        UiMotionHelper.applyForwardTransition(this);
     }
 
     private void openGhostCameraFromHome(boolean preferCurrentReference) {

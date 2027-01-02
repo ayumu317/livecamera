@@ -50,6 +50,11 @@
                 android:title="同框对照 / 拉帘视频" />
 
             <item
+                android:id="@+id/nav_exif_scanner"
+                android:icon="@drawable/ic_gallery_photo"
+                android:title="相册 EXIF 足迹扫描" />
+
+            <item
                 android:id="@+id/nav_pick_image"
                 android:icon="@drawable/ic_gallery_photo"
                 android:title="重新选择图片" />

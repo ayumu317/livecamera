@@ -67,7 +67,11 @@ final class TravelFieldActions {
     }
 
     private MaterialAlertDialogBuilder box(String text) {
-        return new MaterialAlertDialogBuilder(host).setTitle(title + text).setNegativeButton("取消", null);
+        return PilgrimThemedDialogHelper.createBuilder(host, title + text).setNegativeButton("取消", null);
+    }
+
+    private AlertDialog showBox(MaterialAlertDialogBuilder builder) {
+        return PilgrimThemedDialogHelper.showStyled(host, builder);
     }
 
     void start(String prompt) {
@@ -104,8 +108,8 @@ final class TravelFieldActions {
         TravelFieldQuery kind = match(prompt, true);
         if (kind == CHOOSE) {
             TravelFieldQuery[] options = {WALK, CLIMB, WEATHER, STREET, INDOOR, COMPARE, TRANSPORT};
-            box("选择现场查询").setItems(new String[]{"步行与开放时间", "分段爬升", "天气", "入口街景", "雨天室内备选", "比较路线与返程", "公交与步行比较"},
-                    (d, i) -> run(options[i], prompt)).show();
+            showBox(box("选择现场查询").setItems(new String[]{"步行与开放时间", "分段爬升", "天气", "入口街景", "雨天室内备选", "比较路线与返程", "公交与步行比较"},
+                    (d, i) -> run(options[i], prompt)));
         } else if (kind != null) run(kind, prompt);
     }
 
@@ -153,11 +157,11 @@ final class TravelFieldActions {
             if (dialogue.draft!=null && ids.isEmpty())
                 for(int dayIndex=0;dayIndex<dialogue.draft.requests.size();dayIndex++)
                     options.add("第"+(dayIndex+1)+"天（含住宿衔接或返程）");
-            box(dialogue.draft==null?"按计划站序选择交通范围":"选择直达段或整天行程")
+            showBox(box(dialogue.draft==null?"按计划站序选择交通范围":"选择直达段或整天行程")
                     .setItems(options.toArray(new String[0]),(d,i)->{
                         if (i<paths.size()) transportPath(prompt,paths.get(i));
                         else transportDay(prompt,i-paths.size());
-                    }).show();
+                    }));
         } catch (IllegalArgumentException problem) { reply.accept(problem.getMessage()); }
     }
 
@@ -173,7 +177,7 @@ final class TravelFieldActions {
                 scope.append(name);
             }
             String[] choices={"到最后一站为止","最后一站游览后回到起点","选择其他返程地点"};
-            box("确认交通比较范围").setItems(new String[]{scope+"\n"+choices[0],choices[1],choices[2]},(d,i)->{
+            showBox(box("确认交通比较范围").setItems(new String[]{scope+"\n"+choices[0],choices[1],choices[2]},(d,i)->{
                 if (!active.getAsBoolean()) return;
                 if (i==0) { transportZones(prompt,req,names); return; }
                 if (names.size()>=5) { reply.accept("含返程最多4段，请缩短路线后重试。"); return; }
@@ -182,9 +186,11 @@ final class TravelFieldActions {
                     names.add(names.get(0));
                     transportZones(prompt,req,names);
                 } else {
-                    EditText query=new EditText(host);
-                    query.setHint("城市和具体返程地点");
-                    box("返程地点").setView(query).setPositiveButton("查找地点",(dialog,which)->{
+                    AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(host);
+                    LinearLayout wrapper = PilgrimThemedDialogHelper.createFormContainer(host);
+                    EditText query = PilgrimThemedDialogHelper.createRoundedInput(host, palette, "", "城市和具体返程地点");
+                    wrapper.addView(query);
+                    showBox(box("返程地点").setView(wrapper).setPositiveButton("查找地点",(dialog,which)->{
                         String name=query.getText().toString().trim();
                         if(!active.getAsBoolean() || name.isEmpty())return;
                         chooseLocation(name,"返程点",(point,label)->{
@@ -192,9 +198,9 @@ final class TravelFieldActions {
                             names.add(label);
                             transportZones(prompt,req,names);
                         });
-                    }).show();
+                    }));
                 }
-            }).show();
+            }));
         } catch(IllegalArgumentException problem) { reply.accept(problem.getMessage()); }
     }
 
@@ -207,53 +213,53 @@ final class TravelFieldActions {
         },true);
     }
 
-    private EditText transportInput(LinearLayout form,String label,String value) {
-        TextView name=new TextView(host);
-        name.setText(label);
-        form.addView(name);
-        EditText field=new EditText(host);
-        field.setSingleLine(true);
-        field.setText(value);
-        field.setHint(label.contains("时区")?"例如 Asia/Tokyo":"yyyy-MM-dd HH:mm");
+    private EditText transportInput(LinearLayout form, AppThemeStyler.Palette palette, String label, String value) {
+        form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, label));
+        EditText field = PilgrimThemedDialogHelper.createRoundedInput(
+                host,
+                palette,
+                value,
+                label.contains("时区") ? "例如 Asia/Tokyo" : "yyyy-MM-dd HH:mm"
+        );
         form.addView(field);
         return field;
     }
 
     private void transportTimes(String prompt,JsonObject path,List<String> names,String first,String last) {
-        LinearLayout form=new LinearLayout(host);
-        form.setOrientation(LinearLayout.VERTICAL);
-        int pad=Math.round(20*host.getResources().getDisplayMetrics().density);
-        form.setPadding(pad,0,pad,0);
-        TextView hint=new TextView(host);
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(host);
+        LinearLayout form = PilgrimThemedDialogHelper.createFormContainer(host);
         StringBuilder route=new StringBuilder("按以下顺序比较，计入中途停留，终点只计抵达。");
         for(int i=0;i<names.size();i++) {
             route.append("\n").append(i+1).append(". ").append(names.get(i));
             if(i>0 && i<names.size()-1)route.append(" · 停留 ")
                     .append(str(path.getAsJsonArray("stops").get(i-1).getAsJsonObject(),"stay_minutes")).append("分钟");
         }
-        hint.setText(route+(transportDefaults==null?"":"\n初始时间取自当前草稿，可在下面调整。")
-                +"\n请核对两地当地时间与时区。仅试算，不会写入行程。");
-        form.addView(hint);
+        form.addView(PilgrimThemedDialogHelper.createInfoCard(
+                host,
+                palette,
+                route + (transportDefaults == null ? "" : "\n初始时间取自当前草稿，可在下面调整。")
+                        + "\n请核对两地当地时间与时区。仅试算，不会写入行程。"
+        ));
         long now=System.currentTimeMillis();
-        EditText a=transportInput(form,"出发地时区",first);
-        EditText from=transportInput(form,"当地出发时间",transportDefaults==null?TransportOptions.suggested(prompt,first,now,false)
+        EditText a=transportInput(form,palette,"出发地时区",first);
+        EditText from=transportInput(form,palette,"当地出发时间",transportDefaults==null?TransportOptions.suggested(prompt,first,now,false)
                 :TransportOptions.draftTime(transportDefaults,"depart_at",first));
-        EditText b=transportInput(form,"终点时区",last);
+        EditText b=transportInput(form,palette,"终点时区",last);
         boolean required=transportDefaults!=null || TransportOptions.requiresDeadline(prompt);
-        EditText to=transportInput(form,required?"最晚到达时间（必填）":"最晚到达时间（可选）",
+        EditText to=transportInput(form,palette,required?"最晚到达时间（必填）":"最晚到达时间（可选）",
                 transportDefaults==null?TransportOptions.suggested(prompt,last,now,true)
                 :TransportOptions.draftTime(transportDefaults,"return_by",last));
         List<EditText> stays=new ArrayList<>();
         for(int i=1;i<names.size()-1;i++) {
-            EditText stay=transportInput(form,names.get(i)+" · 停留分钟（含用餐、拍照）",
+            EditText stay=transportInput(form,palette,names.get(i)+" · 停留分钟（含用餐、拍照）",
                     str(path.getAsJsonArray("stops").get(i-1).getAsJsonObject(),"stay_minutes"));
             stay.setHint("1–180");
             stay.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             stays.add(stay);
         }
-        android.widget.ScrollView scroll=new android.widget.ScrollView(host);
+        android.widget.ScrollView scroll=new android.widget.ScrollView(PilgrimThemedDialogHelper.themedContext(host));
         scroll.addView(form);
-        AlertDialog dialog=box("公交与步行比较").setView(scroll).setPositiveButton("查询交通方案",null).show();
+        AlertDialog dialog=showBox(box("公交与步行比较").setView(scroll).setPositiveButton("查询交通方案",null));
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!active.getAsBoolean())return;
             String origin=a.getText().toString().trim(),dest=b.getText().toString().trim();
@@ -274,7 +280,7 @@ final class TravelFieldActions {
                     int skip=TransportOptions.skipCandidate(req,result);
                     if(skip<0 || !active.getAsBoolean())return;
                     String name=names.get(skip+1);
-                    box("现有方案均超时").setMessage("「"+name+"」是中途停留最长的站点。要另查一次跳过它的路线吗？实际节省时间取决于班次和绕行，原行程保留。")
+                    showBox(box("现有方案均超时").setMessage("「"+name+"」是中途停留最长的站点。要另查一次跳过它的路线吗？实际节省时间取决于班次和绕行，原行程保留。")
                             .setPositiveButton("试算备选",(d,w)->{
                                 if(!active.getAsBoolean())return;
                                 JsonObject alternative=req.deepCopy();
@@ -284,7 +290,7 @@ final class TravelFieldActions {
                                 post(alternative,adjusted->reply.accept("试算跳过「"+name+"」。"
                                         +TransportOptions.savings(result,adjusted)+"\n"
                                         +TransportOptions.describe(adjusted,shorter,origin,dest,start,end)));
-                            }).show();
+                            }));
                 });
             } catch(IllegalArgumentException error) { Toast.makeText(host,error.getMessage(),Toast.LENGTH_LONG).show(); }
         });
@@ -299,8 +305,8 @@ final class TravelFieldActions {
                     if (!active.getAsBoolean()) return;
                     String parsed = RouteInterpretation.parse(text, prompt);
                     if (parsed.isEmpty()) { clarify(); return; }
-                    box("核对本轮调整").setMessage(parsed + "。其余条件沿用，暂不写入。")
-                            .setPositiveButton("继续试算", (d,w) -> applyConstraints(parsed)).show();
+                    showBox(box("核对本轮调整").setMessage(parsed + "。其余条件沿用，暂不写入。")
+                            .setPositiveButton("继续试算", (d,w) -> applyConstraints(parsed)));
                 });
             }
             public void onFailure(Exception error) {
@@ -333,11 +339,11 @@ final class TravelFieldActions {
                 publish(edit.next);
                 reply.accept("草稿第"+dialogue.versions.version()+"版 · "+edit.next.change+"。未重算地图，未写入。锁定仅在本次试算内生效。");
             } else if (edit.rain) {
-                box("请选择一个室外站点").setItems(edit.rainChoices(),(d,i)->{
+                showBox(box("请选择一个室外站点").setItems(edit.rainChoices(),(d,i)->{
                     if (!active.getAsBoolean() || dialogue.draft!=edit.base) return;
                     edit.rainChoice(i);
                     enterLocation(edit);
-                }).show();
+                }));
             } else if (edit.query==null) {
                 verifyEdit(edit,0,new StringBuilder());
             } else if (edit.query.isEmpty()) {
@@ -349,11 +355,13 @@ final class TravelFieldActions {
     }
 
     private void enterLocation(TripRevision edit) {
-        EditText field=new EditText(host);
-        field.setHint("城市和具体地点名称");
-        box(edit.hotel?"更换住宿点":edit.rain?"选择室内备选":"选择替换或新增地点").setView(field)
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(host);
+        LinearLayout wrapper = PilgrimThemedDialogHelper.createFormContainer(host);
+        EditText field = PilgrimThemedDialogHelper.createRoundedInput(host, palette, "", "城市和具体地点名称");
+        wrapper.addView(field);
+        showBox(box(edit.hotel?"更换住宿点":edit.rain?"选择室内备选":"选择替换或新增地点").setView(wrapper)
                 .setMessage("请输入具体地点，室内条件和营业状态需自行核实。")
-                .setPositiveButton("查找地点",(d,w)->resolveEdit(edit,field.getText().toString().trim())).show();
+                .setPositiveButton("查找地点",(d,w)->resolveEdit(edit,field.getText().toString().trim())));
     }
 
     private void resolveEdit(TripRevision edit,String query) {
@@ -432,21 +440,23 @@ final class TravelFieldActions {
             reply.accept("请选首站和最多六个目的站，每天至少安排一个目的站。");
             return;
         }
-        LinearLayout form=new LinearLayout(host);
-        form.setOrientation(LinearLayout.VERTICAL);
-        EditText target=new EditText(host), limit=new EditText(host);
-        target.setHint("返程地点，留空返回首站");
-        limit.setHint("每晚预算和币种，如 8000 日元（可选）");
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(host);
+        LinearLayout form = PilgrimThemedDialogHelper.createFormContainer(host);
+        EditText target = PilgrimThemedDialogHelper.createRoundedInput(host, palette, "", "返程地点，留空返回首站");
+        EditText limit = PilgrimThemedDialogHelper.createRoundedInput(host, palette, "", "每晚预算和币种，如 8000 日元（可选）");
         if (money.find()) limit.setText(money.group());
-        for (EditText field : new EditText[]{target,limit}) { field.setSingleLine(true); form.addView(field); }
+        form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, "返程地点"));
+        form.addView(target);
+        form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, "每晚预算（可选）"));
+        form.addView(limit);
         if (replan && !str(saved,"finish").equals(stops.get(0).getAttractionName()))
             target.setText(str(saved,"finish").split(" · ",2)[0]);
         String today=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());
         String from=replan ? str(saved,"from") : TripSchedule.date(today,1)+" 09:00";
         String by=replan ? str(saved,"by") : TripSchedule.date(today,nights+1)+" 18:00";
-        android.widget.ScrollView scroll = new android.widget.ScrollView(host);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(PilgrimThemedDialogHelper.themedContext(host));
         scroll.addView(form);
-        box(replan ? "重排已保存行程" : "分日住宿规划")
+        showBox(box(replan ? "重排已保存行程" : "分日住宿规划")
                 .setMessage((replan ? TripSchedule.summary(saved)+"\n沿用原钟点，请按手机时区核对日期和地点。\n" : "")
                         +"下一步可修改日期。填预算后，启用的模型会根据预算、相邻站名和时间推荐区域，不查询房价。")
                 .setView(scroll).setPositiveButton("核对时间",(d,w)->{
@@ -460,7 +470,7 @@ final class TravelFieldActions {
                     dialogue.confirm(from,by);
                     dialogue.destination=target.getText().toString().trim();
                     resolveFinish();
-                }).show();
+                }));
     }
 
     private void applyConstraints(String prompt) {
@@ -498,7 +508,7 @@ final class TravelFieldActions {
                     String[] labels = new String[choices.size()];
                     for (int i=0; i<choices.size(); i++)
                         labels[i] = choices.get(i).getName() + "\n" + choices.get(i).getAddress();
-                    box("选择" + purpose).setItems(labels, (d,i) -> {
+                    showBox(box("选择" + purpose).setItems(labels, (d,i) -> {
                         if (!active.getAsBoolean()) return;
                         LocationSearchClient.LocationResult choice = choices.get(i);
                         JsonObject finish = new JsonObject();
@@ -509,7 +519,7 @@ final class TravelFieldActions {
                             finish.addProperty("longitude",choice.getLongitude());
                         }
                         selected.accept(finish, labels[i].replace("\n"," · ").trim());
-                    }).show();
+                    }));
                 });
             }
         });
@@ -534,7 +544,7 @@ final class TravelFieldActions {
             if (kind == WEATHER || kind == STREET) {
                 if (selected.size() == 1) single(kind, selected.get(0));
                 else if (stops.size() == 1) single(kind, 0);
-                else box("选择查询站点").setItems(labels(), (d, index) -> single(kind, index)).show();
+                else showBox(box("选择查询站点").setItems(labels(), (d, index) -> single(kind, index)));
                 return;
             }
             if (stops.size() < 2) {
@@ -618,10 +628,10 @@ final class TravelFieldActions {
                 String note = name + "附近街景，朝向未核实。"
                         + (date.isEmpty() ? "拍摄日期未知。" : "拍摄于 " + date) + "\nGoogle Maps";
                 reply.accept(title + note);
-                box("入口街景").setMessage(note).setPositiveButton("查看街景", (dialog, which) -> {
+                showBox(box("入口街景").setMessage(note).setPositiveButton("查看街景", (dialog, which) -> {
                     req.addProperty("tool", "photo");
                     post(req, photo -> showPhoto(name, photo));
-                }).show();
+                }));
             });
         }
     }
@@ -638,12 +648,11 @@ final class TravelFieldActions {
             reply.accept("街景图片暂时无法显示。");
             return;
         }
-        ImageView view = new ImageView(host);
-        view.setImageBitmap(bitmap);
-        view.setAdjustViewBounds(true);
-        view.setContentDescription(name + "附近街景，朝向未核实");
-        box(name).setMessage("Google Maps  " + str(data, "copyright")).setView(view)
-                .setNegativeButton("关闭", null).show();
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(host);
+        LinearLayout preview = PilgrimThemedDialogHelper.wrapImagePreview(
+                host, palette, bitmap, name + "附近街景，朝向未核实");
+        showBox(box(name).setMessage("Google Maps  " + str(data, "copyright")).setView(preview)
+                .setNegativeButton("关闭", null));
     }
 
     private void climb(List<TourTravelAttractionResult> route, int i, StringBuilder out) {
@@ -665,7 +674,7 @@ final class TravelFieldActions {
     private void indoor() {
         String[] labels = labels();
         boolean[] keep = new boolean[labels.length - 1];
-        box("从首站出发，勾选已确认的室内站点")
+        showBox(box("从首站出发，勾选已确认的室内站点")
                 .setMultiChoiceItems(Arrays.copyOfRange(labels, 1, labels.length), keep, (d, i, checked) -> keep[i] = checked)
                 .setPositiveButton("试排备选", (d, which) -> {
                     if (!active.getAsBoolean()) return;
@@ -677,7 +686,7 @@ final class TravelFieldActions {
                     } catch (IllegalArgumentException invalid) {
                         reply.accept(invalid.getMessage());
                     }
-                }).show();
+                }));
     }
 
     private void preview(List<TourTravelAttractionResult> route, boolean indoor) {
@@ -717,28 +726,36 @@ final class TravelFieldActions {
         local.setLenient(false);
         SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
         utc.setTimeZone(TimeZone.getTimeZone("UTC"));
-        LinearLayout form = new LinearLayout(host);
-        form.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(20 * host.getResources().getDisplayMetrics().density);
-        form.setPadding(pad, pad / 2, pad, 0);
+        AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(host);
+        LinearLayout form = PilgrimThemedDialogHelper.createFormContainer(host);
         String zone = local.getTimeZone().getID();
-        TextView hint = new TextView(host);
-        hint.setText(description + (finish == null ? "" : "\n返程点「" + finishName + "」，确认另存后保留地点名称与地址") + "\n" + (route ? "从首个所列站点出发" : "预报时刻")
-                + " · 手机时区 " + zone + "\n格式 YYYY-MM-DD HH:mm");
-        form.addView(hint);
-        EditText start = new EditText(host);
-        start.setSingleLine(true);
-        start.setText(continuing ? dialogue.departure() : local.format(new Date()));
+        form.addView(PilgrimThemedDialogHelper.createInfoCard(
+                host,
+                palette,
+                description + (finish == null ? "" : "\n返程点「" + finishName + "」，确认另存后保留地点名称与地址")
+                        + "\n" + (route ? "从首个所列站点出发" : "预报时刻")
+                        + " · 手机时区 " + zone + "\n格式 YYYY-MM-DD HH:mm"
+        ));
+        form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, route ? "出发时间" : "预报时刻"));
+        EditText start = PilgrimThemedDialogHelper.createRoundedInput(
+                host,
+                palette,
+                continuing ? dialogue.departure() : local.format(new Date()),
+                "YYYY-MM-DD HH:mm"
+        );
         form.addView(start);
-        EditText end = new EditText(host);
+        EditText end = PilgrimThemedDialogHelper.createRoundedInput(
+                host,
+                palette,
+                continuing ? dialogue.deadline() : "",
+                compare ? "请填写最晚到达终点时间" : "最晚到达终点时间（留空为单程）"
+        );
         if (route) {
-            end.setSingleLine(true);
-            if (continuing) end.setText(dialogue.deadline());
-            end.setHint(compare ? "请填写最晚到达终点时间" : "最晚到达终点时间（留空为单程）");
+            form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, "最晚到达终点时间"));
             form.addView(end);
         }
-        AlertDialog dialog = box(route ? "确认步行时间" : "确认预报时刻").setView(form)
-                .setPositiveButton("查询", null).show();
+        AlertDialog dialog = showBox(box(route ? "确认步行时间" : "确认预报时刻").setView(form)
+                .setPositiveButton("查询", null));
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (!active.getAsBoolean()) return;
             String from = start.getText().toString().trim(), to = end.getText().toString().trim();
@@ -780,9 +797,9 @@ final class TravelFieldActions {
                             return;
                         }
                         if (enough) {
-                            box("跨天步行安排").setMessage("住宿分日按原顺序核对两天路线，不比较删站，不预订。连续步行不安排休息。")
+                            showBox(box("跨天步行安排").setMessage("住宿分日按原顺序核对两天路线，不比较删站，不预订。连续步行不安排休息。")
                                 .setPositiveButton("住宿分日", (d,w) -> divide(utc.format(a),utc.format(b),local,utc))
-                                .setNeutralButton("连续步行", (d,w) -> query.run(utc.format(a),utc.format(b),TripSchedule.summary(schedule))).show();
+                                .setNeutralButton("连续步行", (d,w) -> query.run(utc.format(a),utc.format(b),TripSchedule.summary(schedule))));
                             return;
                         }
                         if (wantsNight) { reply.accept("除起点外每天至少一站，请调整后重试。"); return; }
@@ -821,38 +838,48 @@ final class TravelFieldActions {
                     +"」 · 次日从住宿点去「"+path.get(end).getAttractionName()+"」"
                     +(old!=null && old.get("after").getAsInt()==end ? "（原安排）":"");
         }
-        box("选择分日位置 · "+day).setItems(options,(d,index) -> {
+        showBox(box("选择分日位置 · "+day).setItems(options,(d,index) -> {
             if (!active.getAsBoolean()) return;
             int after = previous+index+1;
-            LinearLayout form = new LinearLayout(host);
-            form.setOrientation(LinearLayout.VERTICAL);
-            EditText hotel = new EditText(host), in = new EditText(host), out = new EditText(host);
-            hotel.setHint("住宿点名称和城市");
-            for (EditText field : new EditText[]{hotel,in,out}) {
-                field.setSingleLine(true);
-                form.addView(field);
-            }
-            in.setHint("首日最晚到店，如 21:00");
-            out.setHint("次日出发，如 08:30");
+            AppThemeStyler.Palette palette = AppThemeStyler.resolvePalette(host);
+            LinearLayout form = PilgrimThemedDialogHelper.createFormContainer(host);
+            TextView advice = PilgrimThemedDialogHelper.createAccentHintCard(host, palette, "");
+            advice.setVisibility(budget.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+            form.addView(advice);
+
+            form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, "住宿地点"));
+            EditText hotel = PilgrimThemedDialogHelper.createRoundedInput(host, palette, "", "住宿点名称和城市");
+            form.addView(hotel);
+
+            form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, i > 0 ? "当晚最晚到店时间" : "首日最晚到店时间"));
+            EditText in = PilgrimThemedDialogHelper.createRoundedInput(
+                    host,
+                    palette,
+                    "",
+                    i > 0 ? "当晚最晚到店，如 21:00" : "首日最晚到店，如 21:00"
+            );
+            form.addView(in);
+
+            form.addView(PilgrimThemedDialogHelper.createFieldLabel(host, palette, "次日出发时间"));
+            EditText out = PilgrimThemedDialogHelper.createRoundedInput(host, palette, "", "次日出发，如 08:30");
+            form.addView(out);
+
             if (old!=null) {
                 hotel.setText(str(old,"hotel").split(" · ",2)[0]);
                 in.setText(str(old,"checkIn").substring(11));
                 out.setText(str(old,"resume").substring(11));
             }
-            if (i>0) in.setHint("当晚最晚到店，如 21:00");
             if (old==null && !budget.isEmpty()) {
                 in.setText("21:00");
                 out.setText("08:30");
             }
-            TextView advice=new TextView(host);
-            form.addView(advice,0);
-            android.widget.ScrollView scroll = new android.widget.ScrollView(host);
+            android.widget.ScrollView scroll = new android.widget.ScrollView(PilgrimThemedDialogHelper.themedContext(host));
             scroll.addView(form);
-            AlertDialog dialog = box("住宿安排 · 第"+(i+1)+"晚").setMessage(options[index]+"\n"+day+" → "+tomorrow+" · "+str(schedule,"zone"))
-                    .setView(scroll).setPositiveButton("查找住宿点",null).show();
+            AlertDialog dialog = showBox(box("住宿安排 · 第"+(i+1)+"晚").setMessage(options[index]+"\n"+day+" → "+tomorrow+" · "+str(schedule,"zone"))
+                    .setView(scroll).setPositiveButton("查找住宿点",null));
             if (!budget.isEmpty()) {
-                android.widget.Button again = new android.widget.Button(host);
-                again.setText("按当前时间重新推荐");
+                com.google.android.material.button.MaterialButton again =
+                        PilgrimThemedDialogHelper.createSoftPillButton(host, palette, "按当前时间重新推荐");
                 form.addView(again);
                 Runnable refresh = () -> recommend(dialog,advice,path.get(after-1).getAttractionName(),
                         path.get(after).getAttractionName(),in.getText().toString(),out.getText().toString());
@@ -895,7 +922,7 @@ final class TravelFieldActions {
                     in.setError("请按 HH:mm 填写，当晚到店晚于当天出发，最后一天出发早于返程时限。");
                 }
             });
-        }).show();
+        }));
     }
 
     private void recommend(AlertDialog dialog,TextView view,String first,String next,String in,String out) {

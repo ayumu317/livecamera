@@ -1856,11 +1856,35 @@ public class TravelPlanActivity extends AppCompatActivity {
         }
         String planName = valueOrDefault(currentOverview.getPlan().getPlanName(), "巡礼行程");
         String nextStopName = "";
+        TourTravelAttractionResult nextCoordStop = null;
+        TourTravelAttractionResult firstCoordStop = null;
         for (TourTravelAttractionResult stop : stops) {
-            if (stop != null && departureHelper != null && !departureHelper.isStopChecked(selectedPlanId, stop)) {
-                nextStopName = valueOrDefault(stop.getAttractionName(), "");
-                break;
+            if (stop == null) {
+                continue;
             }
+            boolean hasCoords = TravelDepartureHelper.hasValidCoordinates(stop);
+            if (hasCoords && firstCoordStop == null) {
+                firstCoordStop = stop;
+            }
+            if (departureHelper != null && !departureHelper.isStopChecked(selectedPlanId, stop)) {
+                if (nextStopName.isEmpty()) {
+                    nextStopName = valueOrDefault(stop.getAttractionName(), "");
+                }
+                if (hasCoords && nextCoordStop == null) {
+                    nextCoordStop = stop;
+                }
+            }
+        }
+        TourTravelAttractionResult solarStop = nextCoordStop != null ? nextCoordStop : firstCoordStop;
+        if (solarStop != null && solarStop.getLatitude() != null && solarStop.getLongitude() != null) {
+            PilgrimSolarWidgetHelper.saveActivePlanTarget(
+                    this,
+                    selectedPlanId,
+                    planName,
+                    valueOrDefault(solarStop.getAttractionName(), planName),
+                    solarStop.getLatitude(),
+                    solarStop.getLongitude()
+            );
         }
         List<DepartureNotificationHelper.StopEntry> stopEntries =
                 DepartureNotificationHelper.fromAttractions(stops);

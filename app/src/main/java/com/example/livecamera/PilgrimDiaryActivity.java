@@ -140,6 +140,33 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     }
             );
 
+    @Nullable
+    private Runnable pendingExifScanPermissionCallback;
+    @Nullable
+    private java.util.function.Consumer<List<Uri>> pendingExifManualPickerCallback;
+    private final ActivityResultLauncher<String[]> exifScanPermissionLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.RequestMultiplePermissions(),
+                    result -> {
+                        Runnable pending = pendingExifScanPermissionCallback;
+                        pendingExifScanPermissionCallback = null;
+                        if (pending != null) {
+                            pending.run();
+                        }
+                    }
+            );
+    private final ActivityResultLauncher<String> exifManualPickerLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.GetMultipleContents(),
+                    uris -> {
+                        java.util.function.Consumer<List<Uri>> pending = pendingExifManualPickerCallback;
+                        pendingExifManualPickerCallback = null;
+                        if (pending != null && uris != null && !uris.isEmpty()) {
+                            pending.accept(uris);
+                        }
+                    }
+            );
+
     private View layoutDiaryHeader;
     private View layoutDiaryTools;
     private android.widget.EditText etDiarySearch;
@@ -2199,6 +2226,18 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     stats.latestTimestamp
             );
             PilgrimPolaroidWidgetHelper.savePolaroidEntries(appContext, records);
+            if (latestRecord != null && !isBlank(latestRecord.localImageUri)) {
+                PhotoExifMetadataHelper.ExifPhotoInfo cachedExif =
+                        exifGpsCache.get(latestRecord.localImageUri.trim());
+                if (cachedExif != null && cachedExif.isValid()) {
+                    PilgrimSolarWidgetHelper.saveDiaryFallbackSpot(
+                            appContext,
+                            chooseFirstNonBlank(latestRecord.locationName, latestRecord.animeName, "巡礼足迹"),
+                            cachedExif.latitude,
+                            cachedExif.longitude
+                    );
+                }
+            }
             PilgrimAppWidgetProvider.requestRefresh(appContext);
         } catch (Exception ignored) {
             // Never disrupt diary rendering when syncing home widget
@@ -2304,24 +2343,28 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
     private void showExportActionSheet() {
         AppThemeStyler.showChoiceBottomSheet(
                 this,
-                "导出与备份巡礼手帐",
-                "生成高清竖版战绩长图、导出 GPX 轨迹或进行完整 ZIP 备份恢复",
+                "导出、扫描与备份手帐",
+                "扫描本机相册 EXIF 足迹、生成高清战绩长图、导出 GPX 或完整备份",
                 new String[] {
+                        "相册 EXIF 足迹扫描（零上传）",
                         "生成巡礼战绩长图",
                         "导出手帐数据文件",
                         "完整备份与恢复 (.zip)",
                         "导出足迹 GPX 轨迹 (.gpx)"
                 },
                 new String[] {
+                        "本机离线聚类带定位的相册实拍，一键批量识图或补录手帐",
                         "直存系统相册「巡礼相机」或分享高清竖版手帐长图",
                         "导出原本的巡礼记录归档文件以便备份分享",
                         "打包文字与实拍图，支持跨机无损去重恢复",
                         "将含坐标的巡礼足迹导出为标准 GPX 1.1 轨迹文件"
                 },
-                new String[] {"long_image", "data_file", "backup_zip", "gpx_export"},
+                new String[] {"exif_scan", "long_image", "data_file", "backup_zip", "gpx_export"},
                 "",
                 selected -> {
-                    if ("long_image".equals(selected)) {
+                    if ("exif_scan".equals(selected)) {
+                        openDiaryAlbumExifScanner();
+                    } else if ("long_image".equals(selected)) {
                         openDiaryLongImageSheet();
                     } else if ("backup_zip".equals(selected)) {
                         openBackupRestoreSheet();
@@ -2332,6 +2375,50 @@ public class PilgrimDiaryActivity extends AppCompatActivity {
                     }
                 }
         );
+    }
+
+    private void openDiaryAlbumExifScanner() {
+        AlbumExifScannerSheet.show(this, new AlbumExifScannerSheet.Callback() {
+            @Override
+            public void onSendToBatchIdentify(@NonNull List<Uri> photoUris, @NonNull String regionLabel) {
+                if (photoUris.isEmpty()) {
+                    return;
+                }
+                startActivity(ShareIntentHelper.buildInternalBatchIdentifyIntent(PilgrimDiaryActivity.this, photoUris));
+                UiMotionHelper.applyForwardTransition(PilgrimDiaryActivity.this);
+            }
+
+            @Override
+            public void onImportedToDiary(int importedCount, @NonNull String regionLabel) {
+                loadRecords();
+                AppFeedbackBarHelper.show(
+                        PilgrimDiaryActivity.this,
+                        "已从「" + regionLabel + "」导入 " + importedCount + " 条巡礼手帐",
+                        AppFeedbackBarHelper.Tone.SUCCESS
+                );
+            }
+
+            @Override
+            public void onRequestScanPermission(@NonNull Runnable onPermissionResult) {
+                pendingExifScanPermissionCallback = onPermissionResult;
+                List<String> perms = new ArrayList<>();
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    perms.add(android.Manifest.permission.READ_MEDIA_IMAGES);
+                } else {
+                    perms.add(android.Manifest.permission.READ_EXTERNAL_STORAGE);
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    perms.add(android.Manifest.permission.ACCESS_MEDIA_LOCATION);
+                }
+                exifScanPermissionLauncher.launch(perms.toArray(new String[0]));
+            }
+
+            @Override
+            public void onPickManualPhotos(@NonNull java.util.function.Consumer<List<Uri>> onUrisPicked) {
+                pendingExifManualPickerCallback = onUrisPicked;
+                exifManualPickerLauncher.launch("image/*");
+            }
+        });
     }
 
     private void launchDiaryGpxExport() {

@@ -107,6 +107,7 @@ public class PilgrimAppWidgetProvider extends AppWidgetProvider {
             Log.w(TAG, "Unable to request widget refresh", e);
         }
         PilgrimPolaroidWidgetProvider.requestRefresh(safeContext);
+        PilgrimSolarWidgetProvider.requestRefresh(safeContext);
     }
 
     public static boolean isPinWidgetSupported(@Nullable Context context) {

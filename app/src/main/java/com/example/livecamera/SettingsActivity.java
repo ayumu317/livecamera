@@ -68,6 +68,7 @@ public class SettingsActivity extends AppCompatActivity {
     private MaterialSwitch swScreenshotBanner;
     private View rowAddHomeWidget;
     private View rowAddPolaroidWidget;
+    private View rowAddSolarWidget;
     private View rowSaveAction;
     private View rowColorTheme;
     private View dividerManagementBackend;
@@ -183,6 +184,7 @@ public class SettingsActivity extends AppCompatActivity {
         swScreenshotBanner = rowScreenshotBanner == null ? null : rowScreenshotBanner.findViewById(R.id.swSettingToggle);
         rowAddHomeWidget = findViewById(R.id.rowAddHomeWidget);
         rowAddPolaroidWidget = findViewById(R.id.rowAddPolaroidWidget);
+        rowAddSolarWidget = findViewById(R.id.rowAddSolarWidget);
         rowSaveAction = findViewById(R.id.rowSaveAction);
         rowColorTheme = findViewById(R.id.rowColorTheme);
         dividerManagementBackend = findViewById(R.id.dividerManagementBackend);
@@ -282,6 +284,19 @@ public class SettingsActivity extends AppCompatActivity {
                         requested
                                 ? "已请求在桌面添加「圣地拍立得」小组件"
                                 : "请在手机桌面双指捏合 → 添加小组件中选择「圣地拍立得」",
+                        Toast.LENGTH_SHORT
+                ).show();
+            });
+        }
+        if (rowAddSolarWidget != null) {
+            rowAddSolarWidget.setOnClickListener(view -> {
+                UiMotionHelper.tick(view);
+                boolean requested = PilgrimSolarWidgetProvider.requestPinWidget(this);
+                Toast.makeText(
+                        this,
+                        requested
+                                ? "已请求在桌面添加「黄金追光」小组件"
+                                : "请在手机桌面双指捏合 → 添加小组件中选择「黄金追光 · 下一站日照」",
                         Toast.LENGTH_SHORT
                 ).show();
             });
@@ -441,6 +456,18 @@ public class SettingsActivity extends AppCompatActivity {
                     R.drawable.ic_gallery_photo,
                     "2×2 圣地拍立得相框",
                     "在桌面挂出巡礼打卡拍立得照片，点角标可切换下一张",
+                    "添加到桌面",
+                    "新",
+                    null,
+                    false
+            );
+        }
+        if (rowAddSolarWidget != null) {
+            bindSettingRow(
+                    rowAddSolarWidget,
+                    R.drawable.ic_compass_domestic,
+                    "4×2 黄金追光小组件",
+                    "离线推算下一站黄金时刻、日出日落与蓝调时间，一键追光拍",
                     "添加到桌面",
                     "新",
                     null,

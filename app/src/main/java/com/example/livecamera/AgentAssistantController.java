@@ -1846,8 +1846,29 @@ public final class AgentAssistantController {
         inner.addView(actions);
         if (showModelShortcut && !modelSettings.getCustomProfiles().isEmpty()) {
             MaterialButton once = new MaterialButton(activity);
+            once.setTag(AppThemeStyler.TAG_KEEP_STYLE);
             once.setText("选备用模型 · 仅本次");
+            once.setAllCaps(false);
+            once.setTextSize(12f);
+            once.setTypeface(null, Typeface.BOLD);
+            once.setCornerRadius(dp(12));
+            once.setMinHeight(dp(36));
+            once.setInsetTop(0);
+            once.setInsetBottom(0);
+            once.setElevation(0f);
+            once.setStateListAnimator(null);
+            once.setPadding(dp(14), dp(6), dp(14), dp(6));
+            once.setBackgroundTintList(ColorStateList.valueOf(palette.surfaceElevated));
+            once.setTextColor(palette.isDark ? palette.primary : palette.primaryButtonBg);
+            once.setStrokeWidth(Math.max(1, dp(1)));
+            once.setStrokeColor(ColorStateList.valueOf(palette.stroke));
+            LinearLayout.LayoutParams onceLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            onceLp.topMargin = dp(8);
+            once.setLayoutParams(onceLp);
+            UiMotionHelper.attachSpringPress(once);
             once.setOnClickListener(v -> {
+                UiMotionHelper.tick(v);
                 if (!valid.getAsBoolean()) {
                     Toast.makeText(activity, "会话已变化，请重新提问", Toast.LENGTH_SHORT).show();
                     return;
@@ -1874,32 +1895,39 @@ public final class AgentAssistantController {
             profiles.add(profile);
             labels.add(profile.channelName() + " · " + profile.label + " ›");
         }
-        new androidx.appcompat.app.AlertDialog.Builder(activity)
-                .setTitle("本次使用哪个渠道？")
-                .setItems(labels.toArray(new String[0]), (dialog, index) -> {
-                    if (index == 0) {
-                        confirmBackup(null, send);
-                        return;
-                    }
-                    AgentModelSettings.CustomModelProfile profile = profiles.get(index - 1);
-                    List<AgentModelSettings.ModelOption> models = modelSettings.modelsForProfile(profile);
-                    String[] names = new String[models.size()];
-                    for (int i = 0; i < names.length; i++) names[i] = models.get(i).id;
-                    new androidx.appcompat.app.AlertDialog.Builder(activity)
-                            .setTitle(profile.channelName() + " · 仅本次")
-                            .setItems(names, (d, selected) -> confirmBackup(
-                                    modelSettings.endpointFor(profile, names[selected]), send))
-                            .setNegativeButton("取消", null).show();
-                }).setNegativeButton("取消", null).show();
+        PilgrimThemedDialogHelper.showStyled(
+                activity,
+                PilgrimThemedDialogHelper.createBuilder(activity, "本次使用哪个渠道？")
+                        .setItems(labels.toArray(new String[0]), (dialog, index) -> {
+                            if (index == 0) {
+                                confirmBackup(null, send);
+                                return;
+                            }
+                            AgentModelSettings.CustomModelProfile profile = profiles.get(index - 1);
+                            List<AgentModelSettings.ModelOption> models = modelSettings.modelsForProfile(profile);
+                            String[] names = new String[models.size()];
+                            for (int i = 0; i < names.length; i++) names[i] = models.get(i).id;
+                            PilgrimThemedDialogHelper.showStyled(
+                                    activity,
+                                    PilgrimThemedDialogHelper.createBuilder(activity, profile.channelName() + " · 仅本次")
+                                            .setItems(names, (d, selected) -> confirmBackup(
+                                                    modelSettings.endpointFor(profile, names[selected]), send))
+                                            .setNegativeButton("取消", null)
+                            );
+                        })
+                        .setNegativeButton("取消", null)
+        );
     }
 
     private void confirmBackup(@Nullable AgentModelSettings.ResolvedEndpoint ep,
                                java.util.function.Consumer<AgentModelSettings.ResolvedEndpoint> send) {
-        new androidx.appcompat.app.AlertDialog.Builder(activity)
-                .setTitle(ModelPolicy.label(ep, ""))
-                .setMessage("将重新发送原问题、对话上下文和相关地点或行程信息，可能再次调用工具并产生费用。仅限本轮，不更改默认模型。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("同意并发送", (d, which) -> send.accept(ep)).show();
+        PilgrimThemedDialogHelper.showStyled(
+                activity,
+                PilgrimThemedDialogHelper.createBuilder(activity, ModelPolicy.label(ep, ""))
+                        .setMessage("将重新发送原问题、对话上下文和相关地点或行程信息，可能再次调用工具并产生费用。仅限本轮，不更改默认模型。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("同意并发送", (d, which) -> send.accept(ep))
+        );
     }
 
     private void appendSceneEvidenceToFeed(@NonNull TourAgentModels.SceneEvidence evidence) {

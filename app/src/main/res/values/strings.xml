@@ -69,4 +69,6 @@
     <string name="geo_uri_agent_label">巡礼助手 · 查周边圣地</string>
     <string name="widget_polaroid_label">圣地拍立得相框</string>
     <string name="widget_polaroid_description">2×2 桌面相框轮播你的巡礼打卡照片，点一下换下一张</string>
+    <string name="widget_solar_label">黄金追光 · 下一站日照</string>
+    <string name="widget_solar_description">4×2 桌面离线推算下一站黄金时刻、日出日落与蓝调时间，一键追光叠影拍</string>
 </resources>
